@@ -288,6 +288,8 @@ func _cond(k: String, v: Variant, scope: Dictionary, root: String, from: String)
 			return tag != "" and effects != null and effects.has_modifier(tag, str(v))
 		"is_revolutionary":
 			return not _yes(v)
+		"has_custom_ideas":
+			return not _yes(v)          # só nações históricas: ninguém tem ideias personalizadas
 		"has_dlc":
 			return true
 		# estamentos
@@ -333,6 +335,12 @@ func _cond(k: String, v: Variant, scope: Dictionary, root: String, from: String)
 		"exists":
 			var t := _country(str(v), root, from)
 			return t != "" and not map.provinces_of(t).is_empty()
+	# tag ou id de província como escopo (PAP = { ... }, 1 = { ... })
+	if v is Array:
+		if k.length() == 3 and k == k.to_upper() and map.countries.has(k):
+			return _test(v, {"tag": k}, root, from)
+		if k.is_valid_int() and int(k) > 0 and int(k) < map.provinces.size():
+			return _test(v, {"pid": int(k)}, root, from)
 	var r: Variant = null
 	if pid >= 0:
 		r = _prov_cond(k, v, pid, root, from)
@@ -458,7 +466,28 @@ func _country_cond(k: String, v: Variant, tag: String, root: String, from: Strin
 			var dyn := str(c.get("monarch", {}).get("dynasty", ""))
 			return dyn != "" and dyn == (str(map.countries[o].get("monarch", {}).get("dynasty", "")) if o != "" else s)
 		"government_rank":
-			return s.is_valid_float() and int(c.get("rank", 1)) >= int(float(s))
+			# sem government_rank no histórico: 2, como a aba Diplomacia (APROXIMAÇÃO já usada no jogo)
+			return s.is_valid_float() and (int(c["rank"]) if c.get("rank") != null else 2) >= int(float(s))
+		"adm", "dip", "mil":            # nota do governante
+			return s.is_valid_float() and int(c.get("monarch", {}).get(k, 0)) >= int(float(s))
+		"advisor":                      # conselheiro contratado do tipo
+			if power == null or power.advisors == null:
+				return null
+			for a in (power.advisors.hired.get(tag, {}) as Dictionary).values():
+				if a is Dictionary and str(a.get("type", "")) == s:
+					return true
+			return false
+		"has_opinion":                  # has_opinion = { who = X value = N }: opinião deste país sobre X ≥ N
+			if not (v is Array) or diplo == null:
+				return null
+			var who := ""
+			var val := 0.0
+			for x in v:
+				if x[0] == "who":
+					who = _country(str(x[1]), root, from)
+				elif x[0] == "value" and str(x[1]).is_valid_float():
+					val = float(str(x[1]))
+			return null if who == "" else diplo.opinion(tag, who) >= val
 		"adm_power", "dip_power", "mil_power":
 			return s.is_valid_float() and power.points(tag, k.substr(0, 3)) >= float(s)
 		"treasury":

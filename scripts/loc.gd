@@ -52,7 +52,7 @@ static func rich(key: String, vars: Dictionary, fallback := "") -> String:
 	var s: String = table.get(key, "")
 	if s == "":
 		s = fallback
-	s = _icon.sub(s, "", true).replace("\\n", "\n")
+	s = s.replace("\\n", "\n")
 	for k in vars:
 		s = s.replace("$%s$" % k, str(vars[k]))
 		var re := RegEx.create_from_string("\\$%s\\|([^$]*)\\$" % k)
@@ -119,12 +119,37 @@ static func num(v: float) -> String:
 	return ("-" if n < 0 else "") + s + out
 
 
-## Nome de um efeito (modificador) do EU4.
+## Nome de um efeito (modificador) do EU4, como as dicas do EU4 o mostram: MODIFIER_X, YEARLY_X
+## ("Yearly Prestige"), X, X_MOD ("Monthly Autonomy Change") e a chave em minúsculas, nessa ordem;
+## [Country.Get<Estamento>Name] vira o nome do estamento ("Clergy Loyalty Equilibrium").
 static func modifier(key: String, fallback := "") -> String:
-	for k in ["MODIFIER_" + key.to_upper(), key, key.to_upper()]:
+	var u := key.to_upper()
+	for k in ["MODIFIER_" + u, "YEARLY_" + u, u, u + "_MOD", key]:
 		if table.has(k):
-			return clean(table[k])
+			return scope_names(clean(table[k]))
 	return fallback
+
+
+const ESTATE_OF_NAME := {"Clergy": "estate_church", "Church": "estate_church", "Nobility": "estate_nobles",
+		"Nobles": "estate_nobles", "Burghers": "estate_burghers"}
+
+
+## [Root.GetClergyName] / [Country.GetNobilityOrFallbackName] -> nome do estamento (localização do EU4).
+static func scope_names(s: String) -> String:
+	var re := RegEx.create_from_string("\\[(?:Root|Country|From)\\.Get(\\w+?)(?:OrFallback)?Name\\]")
+	var m := re.search(s)
+	while m:
+		var w := m.get_string(1)
+		var name: String = t(ESTATE_OF_NAME[w], w) if ESTATE_OF_NAME.has(w) else w
+		s = s.substr(0, m.get_start()) + name + s.substr(m.get_end())
+		m = re.search(s)
+	return s
+
+
+## Texto cru da chave (com os códigos de cor §X e os ícones £x£), ou `fallback`.
+static func raw(key: String, fallback := "") -> String:
+	var s: String = table.get(key, fallback)
+	return s.replace("\\n", "\n")
 
 
 ## Texto fixo de uma tela: vazio se a chave não existe ou se o texto depende de variáveis ($VAL$, [Root...]).

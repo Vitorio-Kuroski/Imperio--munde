@@ -1200,7 +1200,7 @@ GUI_FILES = ["topbar", "speed_controls", "minimappanel", "provinceview", "countr
              "countryeconomyview", "countryreligionview",
              "macrobuildinterface_override", "macrobuildinterface", "countrydiplomacyview", "countrystabilityview",
              "unitpanel_card", "unitpanel_main", "unitpanel_sub", "peaceview", "frontend", "countrydecisionsview", "countrytradeview", "countryestatesview", "estate_privileges", "core"]   # o _override vem antes: as janelas dele valem
-GUI_EXTRA_PREFIXES = ("privilege_",)   # sprites usados pelo codigo do EU4, nao pelos .gui (privilegios)
+GUI_EXTRA_PREFIXES = ("privilege_", "GFX_text_")   # sprites usados pelo codigo do EU4, nao pelos .gui (privilegios)
 GUI_EXTRA_SPRITES = ["GFX_policy_icon_frame_free", "ToolTip", "GFX_crownland", "GFX_sale_of_titles", "GFX_summon_the_diet", "GFX_seize_land", "GFX_estate_loyalty_L", "GFX_estate_influence_L", "GFX_estate_territory_L", "GFX_diplomacy_action_economy", "GFX_mapmode_political", "GFX_mapmode_terrain", "GFX_mapmode_culture", "GFX_mapmode_religion",
                      "GFX_mapmode_trade_goods", "GFX_mapmode_trade", "GFX_mapmode_areas", "GFX_mapmode_institutions",
                      "GFX_mapmode_diplomatic", "GFX_scroll_up", "GFX_scroll_down", "GFX_scroll_drager",
@@ -1775,7 +1775,7 @@ def main():
     # localizacao em ingles (todos os arquivos; a primeira definicao de cada chave vale, como no jogo)
     loc = {}
     for f in find_loc(root, "*_l_english.yml"):
-        for m in re.finditer(r'^\s*([A-Za-z0-9_]+):\d*\s+"(.*)"\s*$', read_text(f), re.M):
+        for m in re.finditer(r'^\s*([A-Za-z0-9_.\-]+):\d*\s+"(.*)"\s*$', read_text(f), re.M):   # chaves com ponto: titulos de eventos
             loc.setdefault(m.group(1), m.group(2))
 
     # a localizacao inteira vai para data/eu4/loc.txt (o jogo usa nos nomes e nas telas)

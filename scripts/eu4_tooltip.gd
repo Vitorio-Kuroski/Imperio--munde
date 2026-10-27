@@ -116,7 +116,7 @@ func show_text(text: String) -> void:
 	sc = maxf(1.0, floorf(sc))
 	_panel.scale = Vector2(sc, sc)
 	var inner := _wrap
-	_label.text = Loc.bbcode(text, _colors)
+	_render(text)
 	# largura: a da linha mais longa, até a maxWidth do EU4 (o texto quebra nela)
 	_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	_label.custom_minimum_size.x = 0
@@ -128,6 +128,53 @@ func show_text(text: String) -> void:
 	_panel.reset_size()
 	_panel.show()
 	_place()
+
+
+## Escreve o texto com as cores do EU4 (§X…§!, uma pilha) e os ícones de texto (£nome£ =
+## sprite GFX_text_nome, na altura da linha, como as dicas do EU4: £yes£ ✓, £no£ ✗).
+func _render(text: String) -> void:
+	_label.clear()
+	var stack := 0
+	var buf := ""
+	var i := 0
+	var n := text.length()
+	var line_h: int = _label.get_theme_font_size("normal_font_size")
+	while i < n:
+		var ch := text[i]
+		if ch == "§" and i + 1 < n:
+			if buf != "":
+				_label.add_text(buf)
+				buf = ""
+			var c := text[i + 1]
+			if c == "!":
+				if stack > 0:
+					_label.pop()
+					stack -= 1
+			elif _colors.has(c):
+				_label.push_color(_colors[c])
+				stack += 1
+			i += 2
+			continue
+		if ch == "£":
+			var j := text.find("£", i + 1)
+			var sp := text.find(" ", i + 1)
+			if j > i and (sp < 0 or j < sp):
+				var name := text.substr(i + 1, j - i - 1)
+				var tex: Texture2D = gui.sprite_frame("GFX_text_" + name) if gui.sprites.has("GFX_text_" + name) else null
+				if tex:
+					if buf != "":
+						_label.add_text(buf)
+						buf = ""
+					var h := maxi(12, line_h)
+					_label.add_image(tex, roundi(float(tex.get_width()) * h / float(tex.get_height())), h)
+				i = j + 1
+				continue
+		buf += ch
+		i += 1
+	if buf != "":
+		_label.add_text(buf)
+	for k in stack:
+		_label.pop()
 
 
 func _place() -> void:

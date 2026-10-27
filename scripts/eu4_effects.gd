@@ -550,6 +550,13 @@ func describe(tree: Array, root: String, from := "") -> Array:
 	return out
 
 
+## Linhas da dica de efeitos como o EU4 as escreve (localização do EU4 com §G/§R/§Y): PRESTIGE_EFFECT
+## ("Gain §G10§! Prestige."), MODIFIER_ADDED ("Sweden gets '§YX§!' until the end of the game, giving
+## the following effects:" + os efeitos + ONLY_RELIGIOUS_MODIFIER), OPINION_CHANGE (um por país do
+## escopo: "Denmark's opinion of Sweden changed by §R-60§!."), REFORM_DESIRE_EFFECT, TAG_CHANGE,
+## MISSIONS_SWAPPED, custom_tooltip (texto da chave)... Escopos de país (every_neighbor_country,
+## tag) viram uma linha por país, como o EU4; os de província ficam com o cabeçalho. Marcas
+## (set_country_flag...) e efeitos escondidos não aparecem.
 func _desc(items: Array, scope: Dictionary, root: String, from: String, out: Array, depth: int) -> void:
 	var chain_done := false
 	var pad := "  ".repeat(depth)
@@ -568,12 +575,40 @@ func _desc(items: Array, scope: Dictionary, root: String, from: String, out: Arr
 					_desc(v, scope, root, from, out, depth)
 				chain_done = true
 				continue
+			"hidden_effect", "set_country_flag", "clr_country_flag", "set_global_flag", "clr_global_flag":
+				chain_done = false
+				continue
 		chain_done = false
+		if v is Array and k in ITER and ("country" in k):
+			for sc in _scopes(k, v, scope, root, from):   # uma linha por país, como o EU4
+				_desc(_without_limit(v), sc, root, from, out, depth)
+			continue
+		if v is Array and k.length() == 3 and k == k.to_upper() and key_of(k) != "":
+			_desc(_without_limit(v), {"tag": key_of(k)}, root, from, out, depth)
+			continue
+		if v is Array and k in ["ROOT", "FROM"]:
+			_desc(_without_limit(v), {"tag": root if k == "ROOT" else from}, root, from, out, depth)
+			continue
+		if str(v) == "yes" and not (v is Array):
+			var se: Variant = Eu4Data.merged("common/scripted_effects").get(k)
+			if se is Array and not JSON.stringify(se).contains("$"):
+				_desc(se, scope, root, from, out, depth)
+				continue
+		# região/área com uma reivindicação/núcleo: uma linha só, como o EU4 ("X gains a permanent claim on Y")
+		if v is Array and (map.regions.has(k) or map.areas.has(k)):
+			var body := _without_limit(v)
+			if body.size() == 1 and str(body[0][0]) in ["add_permanent_claim", "add_claim"]:
+				var w := str(body[0][1])
+				var claimant := root if w == "ROOT" else (from if w == "FROM" else key_of(w))
+				out.append(pad + Loc.rich("TARGET_GETS_NEW_PERMANENT_CLAIM_EFFECT", {"WHO": _cname(claimant) if claimant != "" else Loc.t(w, w), "NEW": Loc.t(k, k)},
+						"§Y$WHO$§! ganha uma reivindicação permanente sobre §Y$NEW$§!."))
+				continue
 		var line := _line(k, v, scope, root, from)
 		if line != "":
-			out.append(pad + line)
+			for l in line.split("\n"):
+				out.append(pad + l)
 		elif v is Array and (k in ITER or k == "capital_scope" or map.areas.has(k) or map.regions.has(k) \
-				or map.superregions.has(k) or k in ["ROOT", "FROM", "owner"]):
+				or map.superregions.has(k) or k == "owner"):
 			var sub := []
 			_desc(_without_limit(v), scope, root, from, sub, depth + 1)
 			if not sub.is_empty():
@@ -581,42 +616,144 @@ func _desc(items: Array, scope: Dictionary, root: String, from: String, out: Arr
 				out.append_array(sub)
 
 
+## Escopos (países ou províncias) de um every_/random_ que cumprem o limit.
+func _scopes(k: String, v: Array, scope: Dictionary, root: String, from: String) -> Array:
+	var tag := _owner(scope)
+	var list := []
+	match k.trim_prefix("every_").trim_prefix("random_"):
+		"country":
+			for t in map.countries:
+				if not map.provinces_of(t).is_empty():
+					list.append({"tag": t})
+		"subject_country":
+			for s in (diplomacy.subjects(tag) if diplomacy else []):
+				list.append({"tag": s[0]})
+		"neighbor_country":
+			for t in cbs._neighbors(tag):
+				list.append({"tag": t})
+	list = list.filter(func(sc): return _limit(v, sc, root, from))
+	if k.begins_with("random_") and list.size() > 1:
+		list = [list[0]]
+	return list
+
+
 func _scope_name(k: String) -> String:
-	match k:
-		"every_owned_province":
-			return Loc.s("Todas as províncias próprias (que cumprem)", "Every owned province (that matches)")
-		"capital_scope":
-			return Loc.s("Capital", "Capital")
-		"random_owned_province":
-			return Loc.s("Uma província própria", "A random owned province")
+	if map.areas.has(k):
+		return Eu4Triggers.y(str(map.areas[k]["name"]))
+	if map.regions.has(k):
+		return Eu4Triggers.y(str(map.regions[k]["name"]))
+	if map.superregions.has(k):
+		return Eu4Triggers.y(str(map.superregions[k].get("name", k)) if map.superregions[k] is Dictionary else k)
 	return Loc.t(k, Eu4Importer.pretty_key(k))
+
+
+func _cname(tag: String) -> String:
+	return str(map.countries.get(tag, {}).get("name", tag))
+
+
+## "Gain §G10§! Prestige." / "Lose §R5§! Prestige." (chave com $DIRECTION$ $VALUE$ do EU4).
+func _gain(key: String, n: float, good_up := true, fallback := "") -> String:
+	var up := n >= 0.0
+	var col := "G" if up == good_up else "R"
+	return Loc.rich(key, {"DIRECTION": Loc.t("GAIN", "Ganha") if up else Loc.t("LOSE", "Perde"),
+			"VALUE": "§%s%s§!" % [col, _numtxt(absf(n))]}, fallback)
+
+
+static func _numtxt(n: float) -> String:
+	return str(int(n)) if n == floorf(n) else ("%.2f" % n).replace(".", Loc.dec)
+
+
+static var _absolute := []
+
+
+## Valor de um modificador como o EU4: absolutos com 2 casas, percentuais com 1, com sinal, em verde
+## (bom) ou vermelho (ruim). APROXIMAÇÃO: o que é absoluto e o que é bom vem de listas do projeto
+## (`absolutos` de data/ideias_pt.json, `Eu4EstatesTab.good`): o EU4 guarda isso no motor.
+static func mod_value(k: String, v: float) -> String:
+	if _absolute.is_empty() and FileAccess.file_exists("res://data/ideias_pt.json"):
+		var d = JSON.parse_string(FileAccess.get_file_as_string("res://data/ideias_pt.json"))
+		if d is Dictionary:
+			_absolute = d.get("absolutos", [])
+	var t := ("%+.2f" % v) if k in _absolute else ("%+.1f%%" % (v * 100.0))
+	return "§%s%s§!" % ["G" if Eu4EstatesTab.good(k, v) else "R", t.replace(".", Loc.dec)]
+
+
+## Linhas "Nome: §G+10.0%§!" dos efeitos de um modificador de common/event_modifiers (ordem do arquivo).
+func modifier_lines(name: String) -> Array:
+	var out := []
+	var tree: Variant = Eu4Data.merged("common/event_modifiers").get(name)
+	for kv in (tree if tree is Array else []):
+		if str(kv[1]).is_valid_float():
+			var k := str(kv[0])
+			out.append("%s: %s" % [Loc.modifier(k, Eu4Importer.pretty_key(k)), mod_value(k, float(str(kv[1])))])
+	return out
+
+
+func _mod_religious(name: String) -> bool:
+	var tree: Variant = Eu4Data.merged("common/event_modifiers").get(name)
+	for kv in (tree if tree is Array else []):
+		if str(kv[0]) == "religion" and str(kv[1]) == "yes":
+			return true
+	return false
 
 
 func _line(k: String, v: Variant, scope: Dictionary, root: String, from: String) -> String:
 	var s := str(v)
 	var n := _num(v)
+	var tag := _owner(scope)
 	match k:
 		"add_prestige":
-			return Loc.s("Prestígio %s", "Prestige %s") % _sg(n)
+			return _gain("PRESTIGE_EFFECT", n, true, "$DIRECTION$ $VALUE$ de prestígio.")
 		"add_stability":
-			return Loc.s("Estabilidade %+d", "Stability %+d") % int(n)
+			return _gain("STABILITY_EFFECT", n, true, "$DIRECTION$ $VALUE$ de estabilidade.")
 		"add_treasury":
-			return Loc.s("Tesouro %s ducados", "Treasury %s ducats") % _sg(n)
-		"add_years_of_income":
-			return Loc.s("Tesouro %s anos de renda", "Treasury %s years of income") % _sg(n)
-		"add_adm_power", "add_dip_power", "add_mil_power":
-			return "%s %+d" % [k.substr(4, 3).to_upper(), int(n)]
+			return _gain("TREASURY_EFFECT", n, true, "$DIRECTION$ $VALUE$ ducados.")
+		"add_adm_power":
+			return _gain("ADM_POWER_EFFECT", n, true, "$DIRECTION$ $VALUE$ de poder administrativo.")
+		"add_dip_power":
+			return _gain("DIP_POWER_EFFECT", n, true, "$DIRECTION$ $VALUE$ de poder diplomático.")
+		"add_mil_power":
+			return _gain("MIL_POWER_EFFECT", n, true, "$DIRECTION$ $VALUE$ de poder militar.")
 		"add_legitimacy":
-			return Loc.s("Legitimidade %s", "Legitimacy %s") % _sg(n)
+			return _gain("LEGITIMACY_EFFECT", n, true, "$DIRECTION$ $VALUE$ de legitimidade.")
 		"add_republican_tradition":
-			return Loc.s("Tradição republicana %s", "Republican tradition %s") % _sg(n)
+			return _gain("ADD_REPUBLIC_TRAD", n, true, "$DIRECTION$ $VALUE$ de tradição republicana.")
 		"add_devotion":
-			return Loc.s("Devoção %s", "Devotion %s") % _sg(n)
+			return _gain("DEVOTION_EFFECT", n, true, "$DIRECTION$ $VALUE$ de devoção.")
+		"add_corruption":
+			return _gain("ADD_CORRUPTION", n, false, "$DIRECTION$ $VALUE$ de corrupção.")
+		"add_mercantilism":
+			return _gain("ADD_MERCANTILISM", n, true, "$DIRECTION$ $VALUE$ de mercantilismo.")
+		"add_papal_influence":
+			return _gain("ADD_PAPAL_INFLUENCE", n, true, "$DIRECTION$ $VALUE$ de influência papal.")
+		"add_reform_desire":
+			var up := n >= 0.0
+			return Loc.rich("REFORM_DESIRE_EFFECT", {"DIRECTION": Loc.t("GAIN", "Ganha") if up else Loc.t("LOSE", "Perde"),
+					"PERC": "§%s%s§!" % ["R" if up else "G", ("%.2f%%" % absf(n * 100.0)).replace(".", Loc.dec)]},
+					"Catolicismo: $DIRECTION$ $PERC$ de desejo de reforma.")
+		"add_years_of_income":
+			return _gain("TREASURY_EFFECT", n * 12.0 * float(economy.income(tag).get("total", 0.0)) if economy else n, true,
+					"$DIRECTION$ $VALUE$ ducados.")
+		"add_opinion":
+			var who := tag
+			var mod := ""
+			for kv in v if v is Array else []:
+				if kv[0] == "who":
+					var w := str(kv[1])
+					who = root if w == "ROOT" else (from if w == "FROM" else key_of(w))
+				elif kv[0] == "modifier":
+					mod = str(kv[1])
+			var val := float(map.opinion_modifiers.get(mod, {}).get("opinion", 0))
+			return Loc.rich("OPINION_CHANGE", {"ACTIVE": _cname(tag), "PASSIVE": _cname(who),
+					"MUCH": "§%s%s§!" % ["G" if val >= 0.0 else "R", "%+d" % int(val) if val != 0.0 else "0"]},
+					"§Y$ACTIVE$§! muda a opinião sobre §Y$PASSIVE$§! em $MUCH$.")
 		"change_tag":
-			return Loc.s("O país passa a ser %s", "Country becomes %s") % Loc.t(s, s)
-		"set_government_rank":
-			return Loc.s("Posto do governo: %d", "Government rank: %d") % int(n)
-		"add_country_modifier":
+			return Loc.rich("TAG_CHANGE", {"NEW": Eu4Triggers.y(Loc.t(s, s))}, "O país passa a ser $NEW$.")
+		"swap_non_generic_missions":
+			return Loc.t("MISSIONS_SWAPPED", "Novas missões")
+		"custom_tooltip":
+			return Loc.scope_names(Loc.raw(s, "").replace("[Root.GetName]", _cname(tag)))
+		"add_country_modifier", "add_ruler_modifier":
 			var name := ""
 			var dur := -1
 			for kv in v if v is Array else []:
@@ -624,36 +761,91 @@ func _line(k: String, v: Variant, scope: Dictionary, root: String, from: String)
 					name = str(kv[1])
 				elif kv[0] == "duration":
 					dur = int(_num(kv[1]))
-			var mods := mod_def(name)
-			var txt := Loc.s("Modificador «%s»", "Modifier \"%s\"") % Loc.t(name, Eu4Importer.pretty_key(name))
-			if dur >= 0:
-				txt += Loc.s(" por %d dias", " for %d days") % dur
-			var parts := []
-			for m in mods:
-				parts.append("%s %s" % [Loc.modifier(m, Eu4Importer.pretty_key(m)), _sg(mods[m])])
-			return txt + ((" (" + ", ".join(parts) + ")") if not parts.is_empty() else "")
+			var time := Loc.t("MODIFIER_ADDED_TIME_FOREVER", "até o fim do jogo")
+			if dur >= 0 and clock:
+				var dd := eu4_date_after(clock.year, clock.month, clock.day, dur)
+				time = Loc.rich("MODIFIER_ADDED_TIME_DATE", {"DATE": Loc.date(dd[0], dd[1], dd[2])}, "até $DATE|Y$")
+			var txt := Loc.rich("MODIFIER_ADDED", {"WHERE": _cname(tag), "WHAT": Loc.t(name, Eu4Importer.pretty_key(name)),
+					"TIME": time, "EFFECT": "\n".join(modifier_lines(name))},
+					"$WHERE$ recebe '$WHAT|Y$' $TIME$, com os efeitos:\n$EFFECT$")
+			if _mod_religious(name):
+				txt += "\n" + Loc.raw("ONLY_RELIGIOUS_MODIFIER", "§YEste modificador some quando a religião do Estado muda.§!")
+			return txt + "\n"           # MODIFIER_ADDED termina com uma linha em branco
 		"remove_country_modifier":
-			return Loc.s("Perde o modificador «%s»", "Loses modifier \"%s\"") % Loc.t(s, Eu4Importer.pretty_key(s))
-		"change_religion":
-			return Loc.s("Religião: %s", "Religion: %s") % Loc.t(s, s)
-		"change_primary_culture":
-			return Loc.s("Cultura principal: %s", "Primary culture: %s") % Loc.t(s, s)
+			return Loc.t("DONT_HAVE_THE_MODIFIER", "Perde o modificador ") + Eu4Triggers.y(Loc.t(s, Eu4Importer.pretty_key(s)))
 		"add_accepted_culture":
-			return Loc.s("Aceita a cultura %s", "Accepts culture %s") % Loc.t(s, s)
-		"add_permanent_claim", "add_claim":
-			return Loc.s("Reivindicação para %s", "Claim for %s") % Loc.t(s, s)
-		"add_core":
-			return Loc.s("Núcleo para %s", "Core for %s") % Loc.t(s, s)
-		"add_base_tax", "add_base_production", "add_base_manpower":
-			return "%s %+d" % [Loc.t(k.trim_prefix("add_").to_upper(), Eu4Importer.pretty_key(k.trim_prefix("add_"))), int(n)]
+			return Loc.rich("ADD_ACCEPTED_CULTURE", {"NEW": Loc.t(s, s)}, "Aceita a cultura §Y$NEW$§!.")
+		"add_permanent_claim":
+			return Loc.rich("TARGET_GETS_NEW_PERMANENT_CLAIM_EFFECT", {"WHO": _cname(tag), "NEW": Loc.t(s, s)},
+					"§Y$WHO$§! ganha uma reivindicação permanente sobre §Y$NEW$§!.")
+		"country_event", "province_event":
+			var id := ""
+			for kv in v if v is Array else []:
+				if kv[0] == "id":
+					id = str(kv[1])
+			var ev_title := _event_title(id)
+			return Loc.rich("SPAWN_EVENT", {"WHICH": ev_title, "TIME": ""}, "Acontece o evento '§Y$WHICH$§!'.") if ev_title != "" else ""
+		"change_religion":
+			return Loc.t("RELIGION", "Religião") + ": " + Eu4Triggers.y(Loc.t(s, s))
+		"change_primary_culture":
+			return Loc.s("Cultura principal: ", "Primary culture: ") + Eu4Triggers.y(Loc.t(s, s))
+		"add_core", "add_claim":
+			return "%s: %s" % [Loc.t(k.to_upper(), Eu4Importer.pretty_key(k)), Eu4Triggers.y(Loc.t(s, s))]
+		"add_base_tax":
+			return _gain("CHANGE_BASE_TAX", n, true, "$DIRECTION$ $VALUE$ de imposto base em $WHERE$.").replace("$WHERE$", _scope_where(scope))
+		"add_base_production":
+			return _gain("CHANGE_BASE_PROD", n, true, "$DIRECTION$ $VALUE$ de produção base em $WHERE$.").replace("$WHERE$", _scope_where(scope))
+		"add_base_manpower":
+			return _gain("CHANGE_BASE_MP", n, true, "$DIRECTION$ $VALUE$ de efetivo base em $WHERE$.").replace("$WHERE$", _scope_where(scope))
 		"set_capital":
-			return Loc.s("Capital em %s", "Capital moves to %s") % (str(map.provinces[int(n)]["name"]) if int(n) > 0 and int(n) < map.provinces.size() else s)
-		"override_country_name":
-			return Loc.s("Nome do país: %s", "Country name: %s") % Loc.t(s, s)
+			return Loc.s("Capital em ", "Capital moves to ") + Eu4Triggers.y(str(map.provinces[int(n)]["name"]) if int(n) > 0 and int(n) < map.provinces.size() else s)
 		"change_government":
-			return Loc.s("Governo: %s", "Government: %s") % Loc.t(s, s)
+			return Loc.s("Governo: ", "Government: ") + Eu4Triggers.y(Loc.t(s, s))
 		"add_government_reform":
-			return Loc.s("Reforma: %s", "Reform: %s") % Loc.t(s, s)
+			return Loc.s("Reforma: ", "Reform: ") + Eu4Triggers.y(Loc.t(s, s))
+		"set_government_rank":
+			return Loc.s("Posto do governo: ", "Government rank: ") + Eu4Triggers.y(str(int(n)))
+	return ""
+
+
+const MONTH_DAYS := [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+
+
+## Data `days` dias depois, no calendário do EU4 (365 dias por ano, sem bissextos): [ano, mês, dia].
+static func eu4_date_after(y: int, m: int, d: int, days: int) -> Array:
+	y += days / 365
+	days %= 365
+	d += days
+	while d > MONTH_DAYS[m - 1]:
+		d -= MONTH_DAYS[m - 1]
+		m += 1
+		if m > 12:
+			m = 1
+			y += 1
+	return [y, m, d]
+
+
+func _scope_where(scope: Dictionary) -> String:
+	var pid := int(scope.get("pid", -1))
+	return Eu4Triggers.y(str(map.provinces[pid]["name"]) if pid > 0 and pid < map.provinces.size() else _cname(_owner(scope)))
+
+
+## Título de um evento (events/: title = chave da localização), "" se não houver.
+func _event_title(id: String) -> String:
+	if id == "":
+		return ""
+	for f in Eu4Data.folder("events").values():
+		for kv in f:
+			if (kv[0] == "country_event" or kv[0] == "province_event") and kv[1] is Array:
+				var eid := ""
+				var title := ""
+				for x in kv[1]:
+					if x[0] == "id":
+						eid = str(x[1])
+					elif x[0] == "title":
+						title = str(x[1])
+				if eid == id:
+					return Loc.t(title, title)
 	return ""
 
 

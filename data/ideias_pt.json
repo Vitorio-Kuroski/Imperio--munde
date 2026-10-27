@@ -261,6 +261,8 @@
   "church_power",
   "country_admin_power",
   "country_diplomatic_power",
-  "country_military_power"
+  "country_military_power",
+  "global_autonomy",
+  "local_autonomy"
  ]
 }

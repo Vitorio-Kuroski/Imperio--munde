@@ -165,8 +165,10 @@ func _fill_slots(tag: String, cat: String, mine: bool) -> void:
 		if b:
 			if i < free and view.gui.sprites.has("GFX_policy_icon_frame_free"):
 				b.setup(view.gui, "GFX_policy_icon_frame_free")
-			b.tooltip_text = (Loc.s("Vaga grátis", "Free slot") if i < free else Loc.s("Vaga (custa %d ponto por mês)", "Slot (costs %d point per month)") % 1) \
-					+ ("\n" + Loc.s("Clique para escolher uma política", "Click to pick a policy") if mine else "")
+			# dica do EU4: ADD_POLICY, a linha, POLICY_EXPLANATION e, na vaga grátis, FREE_POLICY_EXPLANATION em verde
+			b.tooltip_text = Loc.t("ADD_POLICY", "Adicionar política") + "\n--------------\n" \
+					+ Loc.raw("POLICY_EXPLANATION", "Políticas são modificadores do país.") \
+					+ ("\n§G+ " + Loc.raw("FREE_POLICY_EXPLANATION", "Esta política não terá custo.") + "§!" if i < free else "")
 			if mine:
 				b.pressed.connect(func():
 					_picking = true
@@ -216,7 +218,8 @@ func _fill_decisions(tag: String) -> void:
 	for d in _decisions:
 		if cbs and cbs.check(d["potential"], tag, tag) == true:
 			vis.append(d)
-	vis.sort_custom(func(x, y): return x["major"] and not y["major"])   # as "major" primeiro
+	# como o EU4: as "major" primeiro, depois em ordem alfabética do nome
+	vis.sort_custom(func(x, y): return (x["major"] and not y["major"]) if x["major"] != y["major"] else _title(x["id"]) < _title(y["id"]))
 	view.gui.fill_list(list, "", 0)
 	for d in vis:
 		var row := view.gui.add_item(list, "countrydecisionsview_major_decision_entry" if d["major"] else "countrydecisionsview_decision_entry")
@@ -233,22 +236,22 @@ func _fill_decisions(tag: String) -> void:
 			di.hide()
 		var title := _title(d["id"])
 		var tl := row.find_child("title", true, false) as Label
-		if tl:
+		if tl:                          # como o EU4: o nome mostra a descrição da decisão
 			tl.text = title
 			Eu4Gui.fit_label(tl)
+			tl.mouse_filter = Control.MOUSE_FILTER_PASS
+			tl.tooltip_text = Loc.scope_names(Loc.raw(d["id"] + "_desc", "").replace("[Root.GetName]", str(view.map.countries[tag]["name"])))
 		var ok: bool = cbs.check(d["allow"], tag, tag) == true
 		var info := row.find_child("info_icon", true, false) as Control
-		if info:
+		if info:                        # o "?" mostra os requisitos
 			info.mouse_filter = Control.MOUSE_FILTER_PASS
-			info.tooltip_text = title + "\n\n" + Loc.t(d["id"] + "_desc", "") + "\n\n" + Loc.s("Requisitos:", "Requirements:") + "\n" \
-					+ _requirements(d["allow"], tag, cbs)
+			info.tooltip_text = _requirements(d["allow"], tag, cbs)
 		var sel := row.find_child("select_button", true, false) as BaseButton
-		if sel:
+		if sel:                         # o envelope mostra os efeitos
 			var fx := _effects_text(d, tag)
 			var can := ok and tag == view.player and view.effects != null
 			sel.disabled = not can
-			sel.tooltip_text = (Loc.s("Os requisitos são cumpridos", "The requirements are met") if ok else Loc.s("Os requisitos não são cumpridos", "The requirements are not met")) \
-					+ ":\n" + _requirements(d["allow"], tag, cbs) + "\n\n" + Loc.s("Efeitos:", "Effects:") + "\n" + fx
+			sel.tooltip_text = fx
 			if can:
 				var did: String = d["id"]
 				sel.pressed.connect(func():
@@ -265,8 +268,7 @@ func _effects_text(d: Dictionary, tag: String) -> String:
 	if view.effects == null:
 		return ""
 	var lines: Array = view.effects.describe(d["effect"], tag)
-	return "
-".join(lines) if not lines.is_empty() else Loc.s("(só efeitos que este jogo ainda não mostra)", "(only effects this game does not show yet)")
+	return "\n".join(lines).strip_edges() if not lines.is_empty() else Loc.s("(só efeitos que este jogo ainda não mostra)", "(only effects this game does not show yet)")
 
 
 var _trig: Eu4Triggers

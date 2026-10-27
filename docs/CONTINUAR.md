@@ -38,6 +38,35 @@ jogo; aqui fica só o que não está nele.
   ±1 de cor, o que é aceito).
 - Mantenha o `CLAUDE.md` atualizado a cada recurso novo (é a documentação do projeto).
 
+## Em andamento (27/10/2026): aba Decisões como no EU4
+
+O usuário mandou 20 capturas do EU4 (Suécia, 1444) e pediu: "de volta a aba de decisões, vamos consertá-las,
+lembra usar arquivos do EU4 sem inventar nada". Já feito (commit "Aba Decisões: dicas como no EU4 (em andamento)"):
+- ordem: "major" primeiro, depois alfabética; dicas: nome = descrição, "?" = requisitos, envelope = efeitos;
+  vaga de política = ADD_POLICY + linha + POLICY_EXPLANATION (+ FREE_POLICY_EXPLANATION em verde);
+- `Eu4Triggers` reescrito (marcas £yes£/£no£, frases das chaves do EU4 com `Loc.raw`); `Eu4Effects.describe`
+  com escopos de país expandidos, efeitos prontos, reivindicação de região, MODIFIER_ADDED com data no
+  calendário do EU4 (`eu4_date_after`), linha do evento (`_event_title`); `Loc.raw`, `Loc.scope_names`,
+  ordem MODIFIER_/YEARLY_ em `Loc.modifier`; `CasusBelli` com adm/dip/mil, advisor, has_opinion, escopo de tag;
+  importadores trazem os sprites `GFX_text_*` e chaves de loc com ponto (**reimportar**).
+- Os textos já batem com as capturas (Form Scandinavian Nation, Statute in Restraint of Appeals).
+
+Falta:
+1. **Quebra de linha da dica** (`Eu4Tooltip._render`): o RichTextLabel quebra a linha antes de cada trecho
+   colorido que segue um texto terminado em espaço ("Administrative Technology at least" / "18",
+   "Owns core province:" / "Stockholm") e o texto passa da borda direita. O texto que chega está certo.
+   Testar com a tela ligada (no headless o RichTextLabel não monta as linhas: get_line_count = 0).
+   Ideias: montar um BBCode só (`append_text`) em vez de add_text/push_color por pedaço, ou medir a largura
+   pela fonte.
+2. Conferir as outras capturas (dicas de requisitos/efeitos e de política).
+3. Atualizar o `CLAUDE.md` (Eu4Triggers, Eu4Effects.describe, aba Decisões, Loc.raw/scope_names, ícones na dica,
+   importadores), commitar e perguntar se faz o push.
+- Script de teste (fora do repositório): `C:\Users\vitor\godot\_t_decisoes.gd` — copie para `scripts/_t.gd`
+  e rode `Godot_v4.7.2-stable_win64_console.exe --path . --rendering-driver opengl3 --resolution 1366x768 -s res://scripts/_t.gd`
+  (grava d1.png/d2.png em `C:\Users\vitor\AppData\Local\Temp\claude\shots\`; capturas do EU4 para comparar: c1.png, c2.png).
+- Aproximações conhecidas: ordem das linhas de requisitos e de modificadores segue o arquivo (o EU4 reordena);
+  cor bom/ruim e lista de absolutos vêm de listas do projeto.
+
 ## Como testar (o que funcionou nesta sessão)
 - Checar erros de script: `godot --headless --editor --path . --quit-after 50`.
 - Importador Python: `python3 tools/import_eu4.py "<pasta do EU4>"`.

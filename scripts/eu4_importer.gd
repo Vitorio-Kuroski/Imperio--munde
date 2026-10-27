@@ -693,7 +693,7 @@ func _import() -> String:
 	# ---- localização (opcional)
 	_set_status("Lendo países e culturas...")
 	var loc := {}
-	var loc_re := RegEx.create_from_string("(?m)^\\s*([A-Za-z0-9_]+):\\d*\\s+\"(.*)\"\\s*$")
+	var loc_re := RegEx.create_from_string("(?m)^\\s*([A-Za-z0-9_.\\-]+):\\d*\\s+\"(.*)\"\\s*$")   # chaves com ponto: títulos de eventos
 	for f in _list("localisation/"):
 		for m in loc_re.search_all(_text(f)):
 			if not loc.has(m.get_string(1)):
@@ -2046,7 +2046,7 @@ const COMBAT_TERRAINS := [
 		"GFX_combat_terrain_plains", "GFX_combat_terrain_savannah", "GFX_combat_terrain_steppe",
 		"GFX_combat_terrain_woods"]
 ## Sprites usados pelo jogo além dos citados nos .gui (botões dos modos de mapa).
-const GUI_EXTRA_PREFIXES := ["privilege_"]   # sprites usados pelo código do EU4, não pelos .gui
+const GUI_EXTRA_PREFIXES := ["privilege_", "GFX_text_"]   # sprites usados pelo código do EU4, não pelos .gui
 const GUI_EXTRA_SPRITES := ["GFX_policy_icon_frame_free", "ToolTip", "GFX_crownland", "GFX_sale_of_titles", "GFX_summon_the_diet", "GFX_seize_land", "GFX_estate_loyalty_L", "GFX_estate_influence_L", "GFX_estate_territory_L", "GFX_diplomacy_action_economy", "GFX_mapmode_political", "GFX_mapmode_terrain", "GFX_mapmode_culture",
 		"GFX_mapmode_religion", "GFX_mapmode_trade_goods", "GFX_mapmode_trade", "GFX_mapmode_areas",
 		"GFX_mapmode_institutions", "GFX_mapmode_diplomatic", "GFX_scroll_up", "GFX_scroll_down", "GFX_scroll_drager",
