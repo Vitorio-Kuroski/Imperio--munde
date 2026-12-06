@@ -77,7 +77,12 @@ func _terrain_defence(pid: int) -> int:
 # ------------------------------------------------------------------ início
 func _start_battles() -> void:
 	var by_loc := {}
+	var fighting := war.tags_at_war()
+	if fighting.is_empty() and battles.is_empty():
+		return
 	for a in army.armies.values():
+		if not fighting.has(a["tag"]) and not battles.has(int(a["loc"])):
+			continue
 		if a.get("retreat", false) or not a["path"].is_empty() and int(a["days"]) > 0:
 			continue
 		var pid := int(a["loc"])

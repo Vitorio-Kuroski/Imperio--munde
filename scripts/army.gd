@@ -694,6 +694,11 @@ func attrition_at(pid: int, tag: String) -> float:
 	var n := 0
 	for a in armies_at(pid):
 		n += a["regs"].size()
+	return _attrition_for(pid, tag, n)
+
+
+## Atrito com `n` regimentos na província (contados por quem chama).
+func _attrition_for(pid: int, tag: String, n: int) -> float:
 	var lim := supply_limit(pid, tag)
 	var att := 0.0
 	if n > lim and lim > 0.0:
@@ -704,11 +709,15 @@ func attrition_at(pid: int, tag: String) -> float:
 
 
 func _attrition() -> void:
+	var regs_at := {}                 # regimentos por província (todos os exércitos ali contam)
+	for a in armies.values():
+		var pid := int(a["loc"])
+		regs_at[pid] = int(regs_at.get(pid, 0)) + a["regs"].size()
 	var done := {}
 	for a in armies.values():
 		var key := "%d|%s" % [int(a["loc"]), a["tag"]]
 		if not done.has(key):
-			done[key] = attrition_at(int(a["loc"]), a["tag"])
+			done[key] = _attrition_for(int(a["loc"]), a["tag"], regs_at[int(a["loc"])])
 		var att: float = done[key]
 		if att <= 0.0:
 			continue
@@ -717,11 +726,14 @@ func _attrition() -> void:
 
 
 func _recover_morale() -> void:
+	var mxs := {}
 	for a in armies.values():
 		if combat and combat.in_battle(int(a["id"])):
 			continue
 		var tag: String = a["tag"]
-		var mx := max_morale(tag)
+		if not mxs.has(tag):
+			mxs[tag] = max_morale(tag)
+		var mx: float = mxs[tag]
 		var ctrl: String = war.controller_of(int(a["loc"])) if war else map.provinces[int(a["loc"])]["owner"]
 		var rate := _rule("morale_recovery_speed", 0.15) + (_rule("morale_recovery_speed_own_territory", 0.05) if ctrl == tag else 0.0)
 		for r in a["regs"]:

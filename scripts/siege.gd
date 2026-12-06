@@ -71,7 +71,10 @@ func phase_progress(pid: int) -> float:
 func _on_day() -> void:
 	# exércitos que podem cercar, por província
 	var by_loc := {}
+	var fighting := war.tags_at_war()
 	for a in army.armies.values():
+		if not fighting.has(a["tag"]):
+			continue
 		if not a["path"].is_empty() or a.get("retreat", false) or army.combat and army.combat.in_battle(int(a["id"])):
 			continue
 		var pid := int(a["loc"])

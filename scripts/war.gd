@@ -54,6 +54,17 @@ func at_war(tag: String) -> bool:
 	return false
 
 
+## Países em alguma guerra (tag -> true): só os exércitos deles podem lutar ou cercar.
+func tags_at_war() -> Dictionary:
+	var out := {}
+	for w in wars.values():
+		for t in w["attackers"]:
+			out[t] = true
+		for t in w["defenders"]:
+			out[t] = true
+	return out
+
+
 ## `a` e `b` estão em lados opostos de alguma guerra?
 func hostile(a: String, b: String) -> bool:
 	if a == b or a == "" or b == "":
