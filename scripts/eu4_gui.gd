@@ -816,9 +816,60 @@ class Button2 extends TextureButton:
 			mouse_entered.connect(_hover.bind(true))
 			mouse_exited.connect(_hover.bind(false))
 
+	## Apagado em cinza (Effect Disable/Greyed* do buttonstate.shader), por quem usa o botão.
+	var greyed := false:
+		set(v):
+			greyed = v
+			_state()
+
+	var _over := false
+	var _state_mat: ShaderMaterial
+
 	func _hover(on: bool) -> void:
-		if texture_hover == null:
-			self_modulate = Color(1.25, 1.2, 1.1) if on and not disabled else Color.WHITE
+		_over = on
+		_state()
+
+	## Estado como o gfx/FX/buttonstate.shader do EU4: mouse em cima +0,1, apertado −0,1 (só nos
+	## botões sem quadro próprio de mouse/apertado), cinza quando `greyed`.
+	func _state() -> void:
+		if not button_down.is_connected(_state):
+			button_down.connect(_state)
+			button_up.connect(_state)
+		var add := 0.0
+		if texture_hover == null and not disabled:
+			add = (-0.1 if is_pressed() else 0.1) if _over else 0.0
+		if _flag_rect != null and not greyed:
+			return
+		if add == 0.0 and not greyed:
+			if _state_mat:
+				material = null
+			return
+		if _state_mat == null:
+			_state_mat = ShaderMaterial.new()
+			_state_mat.shader = preload("res://shaders/button_state.gdshader")
+		_state_mat.set_shader_parameter("add", add)
+		_state_mat.set_shader_parameter("grey", greyed)
+		material = _state_mat
+
+
+## Botão ativo ou apagado como o EU4: o quadro "desativado" do sprite (4º) ou, sem ele, o cinza do
+## Effect Disable do gfx/FX/buttonstate.shader.
+static func set_enabled(b: BaseButton, on: bool) -> void:
+	b.disabled = not on
+	b.mouse_filter = Control.MOUSE_FILTER_PASS
+	var has_frame := b is TextureButton and (b as TextureButton).texture_disabled != null
+	b.modulate = Color.WHITE
+	b.self_modulate = Color.WHITE
+	if b is Button2:
+		(b as Button2).greyed = not on and not has_frame
+		(b as Button2)._state()
+	elif not on and not has_frame:
+		var m := ShaderMaterial.new()
+		m.shader = preload("res://shaders/button_state.gdshader")
+		m.set_shader_parameter("grey", true)
+		b.material = m
+	else:
+		b.material = null
 
 
 ## Texto de uma linha mais largo que a caixa do .gui ("116k" numa caixa de 36 px): diminui o rótulo

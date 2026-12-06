@@ -479,12 +479,11 @@ func _fill_declare() -> void:
 	if agr:
 		var why := view.diplo.why_not("declare_war", a, b)
 		view._set_button_text(agr, Loc.t("CONFIRM", "Confirmar"))
-		agr.disabled = why != ""
 		# como a dica do EU4: o motivo em vermelho (§R), uma linha em branco e a descrição
 		agr.tooltip_text = ("§R- " + why + "§!\n\n" if why != "" else "") + Loc.rich("WARDESC", {}, "Em guerra, suas tropas podem entrar "
 				+ "nas terras do inimigo. Ocupando províncias e exigindo-as na paz você as conquista. Sem casus belli a "
 				+ "estabilidade cai muito ao declarar.")
-		agr.modulate = Color(0.6, 0.6, 0.6) if why != "" else Color.WHITE
+		Eu4Gui.set_enabled(agr, why == "")
 
 
 func _belligerents(list: Control, tags: Array, item: String, ours: bool) -> void:

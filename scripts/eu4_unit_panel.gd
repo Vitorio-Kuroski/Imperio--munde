@@ -316,8 +316,7 @@ func refresh() -> void:
 			b.visible = mine
 			var why := army.why_not(tag, int(a["loc"]), ty) if a["path"].is_empty() \
 					else Loc.s("O exército está em marcha", "The army is moving")
-			b.disabled = why != ""
-			b.modulate = Color(0.45, 0.45, 0.45) if b.disabled else Color.WHITE
+			Eu4Gui.set_enabled(b, why == "")
 			b.tooltip_text = Loc.s("Recrutar %s aqui: %d ducados, 1000 homens, %d dias", "Recruit %s here: %d ducats, 1000 men, %d days") % [
 					u.get("name", ty), ceili(army.reg_cost(tag, ty)), army.reg_days(tag, ty)] + ("\n" + why if why != "" else "") \
 					+ _queue_text(int(a["loc"]), tag)
@@ -424,30 +423,9 @@ func _recruit(ty: String) -> void:
 		refresh()
 
 
-## Botão do EU4 ativo ou apagado (quadro "desativado" do sprite; sem ele, cinza como o EU4).
+## Botão do EU4 ativo ou apagado (`Eu4Gui.set_enabled`).
 static func _set_enabled(b: BaseButton, on: bool) -> void:
-	b.disabled = not on
-	b.mouse_filter = Control.MOUSE_FILTER_PASS
-	var has_frame := b is TextureButton and (b as TextureButton).texture_disabled != null
-	b.modulate = Color.WHITE
-	b.self_modulate = Color.WHITE
-	if not on and not has_frame:
-		b.material = _grey_mat()
-	else:
-		b.material = null
-
-
-static var _grey: ShaderMaterial
-
-
-## Tons de cinza como o PixelShaderGreyed do EU4 (gfx/FX/buttonstate.shader).
-static func _grey_mat() -> ShaderMaterial:
-	if _grey == null:
-		var sh := Shader.new()
-		sh.code = "shader_type canvas_item;\nvoid fragment() {\n\tvec4 c = COLOR;\n\tfloat g = dot(c.rgb, vec3(0.212671, 0.715160, 0.072169));\n\tCOLOR = vec4(vec3(g), c.a);\n}\n"
-		_grey = ShaderMaterial.new()
-		_grey.shader = sh
-	return _grey
+	Eu4Gui.set_enabled(b, on)
 
 
 ## Próximo/anterior exército do jogador (next/prev_unit_button).

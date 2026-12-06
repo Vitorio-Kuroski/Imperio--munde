@@ -97,7 +97,7 @@ func _missionary(row: Control, tag: String, pid: int) -> void:
 		btn.pressed.disconnect(cn["callable"])
 	if active:
 		view._txt(row, "send_missionary_text", Loc.t("RECALL", "Chamar"))
-		btn.disabled = false
+		Eu4Gui.set_enabled(btn, true)
 		btn.modulate = Color.WHITE
 		btn.tooltip_text = Loc.s("Convertendo: %d%% (%s%% por mês, %s ducados por mês)",
 				"Converting: %d%% (%s%% per month, %s ducats per month)") % [roundi(rel.progress(tag, pid)),
@@ -107,8 +107,7 @@ func _missionary(row: Control, tag: String, pid: int) -> void:
 			view.refresh())
 	else:
 		view._txt(row, "send_missionary_text", Loc.t("SEND", "Enviar"))
-		btn.disabled = not rel.can_send(tag, pid)
-		btn.modulate = Color(0.6, 0.6, 0.6) if btn.disabled else Color.WHITE
+		Eu4Gui.set_enabled(btn, rel.can_send(tag, pid))
 		btn.tooltip_text = Loc.s("Força líquida %s%% por mês (%d meses), %s ducados por mês",
 				"Net strength %s%% per month (%d months), %s ducats per month") % [AdvisorsWindow._n(s * 100.0),
 				ceili(100.0 / (s * 100.0)) if s > 0.0 else 0, AdvisorsWindow._n(rel.mission_cost(pid, tag))] if s > 0.0 \

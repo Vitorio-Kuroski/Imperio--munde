@@ -69,8 +69,7 @@ func setup(v: Eu4CountryView) -> bool:
 	root.add_child(_confirm)
 	var wt := root.find_child("raise_wartaxes", true, false) as BaseButton
 	if wt:
-		wt.disabled = true
-		wt.modulate = Color(0.75, 0.75, 0.75)
+		Eu4Gui.set_enabled(wt, false)
 		wt.tooltip_text = Loc.s("Impostos de guerra: só em guerra (o jogo ainda não tem guerras)",
 				"War taxes: only at war (the game has no wars yet)")
 	var rl := root.find_child("countryeconomyview_repayloan", true, false) as Control
