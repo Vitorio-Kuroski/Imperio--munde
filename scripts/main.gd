@@ -78,6 +78,50 @@ var import_thread: Thread
 
 
 func _ready() -> void:
+	# tela de carregamento do EU4 (gfx/loadingscreens/init) enquanto o mapa e os sistemas carregam
+	var splash := _loading_screen()
+	if splash:
+		await get_tree().process_frame
+		await get_tree().process_frame
+	_setup()
+	_loaded = true
+	if splash:
+		splash.queue_free()
+
+
+var _loaded := false                   # _setup terminou (antes disso _process e a entrada não rodam)
+
+
+## Tela de carregamento do EU4 (a init.bmp que o EU4 mostra ao abrir), se o EU4 foi importado com
+## gfx/loadingscreens: imagem cobrindo a tela, por cima de tudo.
+func _loading_screen() -> CanvasLayer:
+	var gfx: String = (MapView.map_paths()[1] as String).get_base_dir() + "/gfx"
+	var path := gfx + "/loadingscreens/init.png"
+	var tex: Texture2D = null
+	if path.begins_with("user://"):
+		if FileAccess.file_exists(path):
+			tex = ImageTexture.create_from_image(Image.load_from_file(path))
+	elif ResourceLoader.exists(path):
+		tex = load(path) as Texture2D
+	if tex == null:
+		return null
+	var layer := CanvasLayer.new()
+	layer.layer = 100
+	var bg := ColorRect.new()
+	bg.color = Color.BLACK
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	layer.add_child(bg)
+	var tr := TextureRect.new()
+	tr.texture = tex
+	tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	tr.set_anchors_preset(Control.PRESET_FULL_RECT)
+	layer.add_child(tr)
+	add_child(layer)
+	return layer
+
+
+func _setup() -> void:
 	map = MapView.new()
 	add_child(map)
 	map.load_map(MAP_SCALE)
@@ -973,6 +1017,8 @@ func _on_month_passed() -> void:
 
 # ------------------------------------------------------------------ loop e entrada
 func _process(delta: float) -> void:
+	if not _loaded:
+		return
 	if _poll_import():
 		return          # a cena está sendo recarregada com o mapa novo
 	clock.process(delta)
@@ -1156,6 +1202,8 @@ func _toast(text: String) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if not _loaded:
+		return
 	# exércitos: tocar no marcador seleciona; com um exército seu selecionado, um toque (sem
 	# arrastar) numa província manda marchar (botão direito também)
 	if event is InputEventMouseButton and player_tag != "" and event.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:

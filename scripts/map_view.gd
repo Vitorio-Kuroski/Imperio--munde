@@ -121,20 +121,23 @@ var map_dir := ""                  # pasta do province_ids.png e das texturas do
 var discovery: Discovery           # main.gd define (Terra Incógnita do jogador)
 
 
+## [map.json, province_ids.png] do mapa que será carregado (a mesma prioridade de `load_map`).
+static func map_paths() -> Array:
+	if Eu4Importer.has_import():
+		return [Eu4Importer.OUT_DIR + "/map.json", Eu4Importer.OUT_DIR + "/province_ids.png"]
+	if FileAccess.file_exists("res://data/eu4/map.json") and ResourceLoader.exists("res://assets/eu4/province_ids.png"):
+		return ["res://data/eu4/map.json", "res://assets/eu4/province_ids.png"]
+	if FileAccess.file_exists("res://data/world/map.json") and ResourceLoader.exists("res://assets/world/province_ids.png"):
+		return ["res://data/world/map.json", "res://assets/world/province_ids.png"]
+	return ["res://data/map.json", "res://assets/province_ids.png"]
+
+
 func load_map(map_scale: float) -> void:
 	# Prioridade: mapa do EU4 importado no jogo (user://eu4, ver Eu4Importer) >
 	# importado pelo tools/import_eu4.py (res://data/eu4) > mundo > mapa antigo da Europa.
-	var json_path := "res://data/map.json"
-	var ids_path := "res://assets/province_ids.png"
-	if Eu4Importer.has_import():
-		json_path = Eu4Importer.OUT_DIR + "/map.json"
-		ids_path = Eu4Importer.OUT_DIR + "/province_ids.png"
-	elif FileAccess.file_exists("res://data/eu4/map.json") and ResourceLoader.exists("res://assets/eu4/province_ids.png"):
-		json_path = "res://data/eu4/map.json"
-		ids_path = "res://assets/eu4/province_ids.png"
-	elif FileAccess.file_exists("res://data/world/map.json") and ResourceLoader.exists("res://assets/world/province_ids.png"):
-		json_path = "res://data/world/map.json"
-		ids_path = "res://assets/world/province_ids.png"
+	var paths := map_paths()
+	var json_path: String = paths[0]
+	var ids_path: String = paths[1]
 	source = json_path
 	print("Mapa carregado de: ", json_path)
 	var data = JSON.parse_string(FileAccess.get_file_as_string(json_path))

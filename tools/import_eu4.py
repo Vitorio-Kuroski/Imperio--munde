@@ -1413,8 +1413,9 @@ def cursor_hotspot(data):
 
 
 def make_extra_gfx(root, out="assets/eu4/gfx"):
-    """Cursores do EU4 (gfx/cursors/*.png, com o ponto de clique do .cur/.ani do mesmo nome, em
-    cursors.json) e as setas de movimento dos exercitos (gfx/mapitems/movearrow_*.dds), em PNG."""
+    """Cursores do EU4 (gfx/cursors/*.png, com o ponto de clique do .cur/.ani do mesmo nome), as
+    setas de movimento dos exercitos (gfx/mapitems/movearrow_*.dds) e as telas de carregamento
+    (gfx/loadingscreens: init.bmp e load_N.dds), em PNG, com a lista em gfx.json."""
     if os.path.isdir(out):
         shutil.rmtree(out)
     cdir = os.path.join(root, "gfx", "cursors")
@@ -1450,11 +1451,25 @@ def make_extra_gfx(root, out="assets/eu4/gfx"):
                     os.makedirs(os.path.dirname(dst), exist_ok=True)
                     im.save(dst)
                     items.append(n)
-    if cursors or items:
+    ldir = os.path.join(root, "gfx", "loadingscreens")
+    screens = []
+    if os.path.isdir(ldir):
+        names = {f.lower(): os.path.join(ldir, f) for f in os.listdir(ldir)}
+        for low in sorted(names):
+            stem, ext = os.path.splitext(low)
+            if ext not in (".dds", ".bmp", ".tga") or stem in screens:
+                continue
+            im = load_rgba(names[low], False)
+            if im is not None:
+                dst = os.path.join(out, "loadingscreens", stem + ".png")
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                im.convert("RGB").save(dst)
+                screens.append(stem)
+    if cursors or items or screens:
         os.makedirs(out, exist_ok=True)
         with open(os.path.join(out, "gfx.json"), "w", encoding="utf-8") as f:
-            json.dump({"cursors": cursors, "mapitems": items}, f, ensure_ascii=False)
-    return len(cursors), len(items)
+            json.dump({"cursors": cursors, "mapitems": items, "loadingscreens": screens}, f, ensure_ascii=False)
+    return len(cursors), len(items), len(screens)
 
 
 def make_ui(root):

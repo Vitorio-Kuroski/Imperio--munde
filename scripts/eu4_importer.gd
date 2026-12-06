@@ -98,7 +98,7 @@ func _walk(dir: String, depth: int) -> void:
 			continue
 		if low == "gfx":             # do gfx/ só interessam as bandeiras e os ícones da interface
 			for s2 in DirAccess.get_directories_at(dir + "/" + sub):
-				if s2.to_lower() in ["flags", "interface", "fonts", "cursors", "mapitems"]:
+				if s2.to_lower() in ["flags", "interface", "fonts", "cursors", "mapitems", "loadingscreens"]:
 					_walk(dir + "/" + sub + "/" + s2, depth + 1)
 			continue
 		_walk(dir + "/" + sub, depth + 1)
@@ -122,8 +122,9 @@ func _rel(p: String) -> String:
 		var j := 0 if low.begins_with("interface/") else low.rfind("/interface/") + 1
 		return p.substr(j)
 	# cursores (gfx/cursors: .png + .cur/.ani) e elementos do mapa (gfx/mapitems)
-	for sub in ["cursors", "mapitems"]:
-		var ok_ext: Array = ["png", "cur", "ani"] if sub == "cursors" else ["dds"]
+	for sub in ["cursors", "mapitems", "loadingscreens"]:
+		var ok_ext: Array = {"cursors": ["png", "cur", "ani"], "mapitems": ["dds"],
+				"loadingscreens": ["dds", "bmp", "tga"]}[sub]
 		if low.get_extension() in ok_ext:
 			if low.begins_with("gfx/%s/" % sub):
 				return low
@@ -1445,9 +1446,10 @@ func _river_walk(a: int, b: int, nb: Dictionary, val: Dictionary, done: Dictiona
 const MAP_ITEMS := ["movearrow_move", "movearrow_attack", "movearrow_retreat"]
 
 
-## Cursores do EU4 (gfx/cursors/*.png, com o ponto de clique do .cur/.ani do mesmo nome) e as setas
-## de movimento (gfx/mapitems/movearrow_*.dds) em gfx/ ao lado do mapa, com gfx.json (mesma saída
-## do tools/import_eu4.py make_extra_gfx).
+## Cursores do EU4 (gfx/cursors/*.png, com o ponto de clique do .cur/.ani do mesmo nome), as setas
+## de movimento (gfx/mapitems/movearrow_*.dds) e as telas de carregamento (gfx/loadingscreens:
+## init.bmp, load_N.dds) em gfx/ ao lado do mapa, com gfx.json (mesma saída do tools/import_eu4.py
+## make_extra_gfx).
 func _extra_gfx() -> void:
 	var out := OUT_DIR + "/gfx"
 	_remove_tree(out)
@@ -1479,11 +1481,29 @@ func _extra_gfx() -> void:
 				DirAccess.make_dir_recursive_absolute(out + "/mapitems")
 				img.save_png(out + "/mapitems/" + n + ".png")
 				items.append(n)
-	if not cursors.is_empty() or not items.is_empty():
+	var screens := []
+	for rel in _list("gfx/loadingscreens/"):
+		var r: String = rel
+		var stem := r.get_file().get_basename()
+		if not (r.get_extension() in ["dds", "bmp", "tga"]) or r.count("/") != 2 or stem in screens:
+			continue
+		var img: Image = null
+		if r.get_extension() == "bmp":
+			img = Image.new()
+			if img.load_bmp_from_buffer(_bytes(r)) != OK:
+				img = null
+		else:
+			img = _load_icon(r, false)
+		if img:
+			img.convert(Image.FORMAT_RGB8)
+			DirAccess.make_dir_recursive_absolute(out + "/loadingscreens")
+			img.save_png(out + "/loadingscreens/" + stem + ".png")
+			screens.append(stem)
+	if not cursors.is_empty() or not items.is_empty() or not screens.is_empty():
 		DirAccess.make_dir_recursive_absolute(out)
 		var f := FileAccess.open(out + "/gfx.json", FileAccess.WRITE)
 		if f:
-			f.store_string(JSON.stringify({"cursors": cursors, "mapitems": items}))
+			f.store_string(JSON.stringify({"cursors": cursors, "mapitems": items, "loadingscreens": screens}))
 
 
 ## Ponto de clique de um cursor do Windows: .cur (ICONDIR + 1ª entrada: x no byte 10, y no 12) ou o
