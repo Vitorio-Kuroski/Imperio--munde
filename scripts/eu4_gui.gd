@@ -838,7 +838,10 @@ class Button2 extends TextureButton:
 		var add := 0.0
 		if texture_hover == null and not disabled:
 			add = (-0.1 if is_pressed() else 0.1) if _over else 0.0
-		if _flag_rect != null and not greyed:
+		if _flag_rect != null:              # escudo: o maskedflag.shader faz o mesmo na bandeira
+			var fm := _flag_rect.material as ShaderMaterial
+			fm.set_shader_parameter("add", add)
+			fm.set_shader_parameter("grey", greyed)
 			return
 		if add == 0.0 and not greyed:
 			if _state_mat:
