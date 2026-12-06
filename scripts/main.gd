@@ -1064,6 +1064,13 @@ func _update_cursor() -> void:
 	if import_thread != null:
 		cursors.use("busy")
 		return
+	if macro_builder and macro_builder.building_mode():
+		var bp := -1 if _over_ui else map.province_at_mouse()
+		if bp < 0 or map.provinces[bp]["sea"] or map.hidden(bp):
+			cursors.use("normal")
+		else:
+			cursors.use("build_buildings" if macro_builder.can_build_at(bp) else "build_buildings_cant")
+		return
 	if not _my_army_selected():
 		cursors.use("normal")
 		return
@@ -1206,6 +1213,18 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	# exércitos: tocar no marcador seleciona; com um exército seu selecionado, um toque (sem
 	# arrastar) numa província manda marchar (botão direito também)
+	# tela "construir" com uma construção escolhida: um toque numa província constrói ali
+	if event is InputEventMouseButton and player_tag != "" and event.button_index == MOUSE_BUTTON_LEFT \
+			and macro_builder and macro_builder.building_mode():
+		if event.pressed:
+			_press_pos = event.position
+		elif event.position.distance_to(_press_pos) < 12.0:
+			var bp := map.province_at_mouse()
+			if bp >= 0 and not map.hidden(bp):
+				var why := macro_builder.build_at(bp)
+				if why != "":
+					_toast(why)
+		return
 	if event is InputEventMouseButton and player_tag != "" and event.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
 		if event.pressed:
 			_press_pos = event.position

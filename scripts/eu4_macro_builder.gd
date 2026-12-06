@@ -250,6 +250,38 @@ func _fill_grid() -> void:
 		status.text = Loc.s("Obras em andamento: %d", "Under construction: %d") % q
 
 
+## Construção escolhida na aba Construções: como no EU4, dá para clicar nas províncias no mapa
+## (cursor build_buildings / build_buildings_cant, ver main._update_cursor).
+func building_mode() -> bool:
+	return visible and tab == "buildings" and building != "" and player != ""
+
+
+func can_build_at(pid: int) -> bool:
+	if pid < 0 or pid >= map.provinces.size():
+		return false
+	var p: Dictionary = map.provinces[pid]
+	var bid := _bid_for(p)
+	return p["owner"] == player and bid != "" and construction.can_build(player, pid, bid)
+
+
+## Constrói na província clicada no mapa; devolve o motivo quando não dá ("" = construiu).
+func build_at(pid: int) -> String:
+	if pid < 0 or map.provinces[pid]["sea"]:
+		return ""
+	var p: Dictionary = map.provinces[pid]
+	if p["owner"] != player:
+		return Loc.s("A província não é sua", "Not your province")
+	var bid := _bid_for(p)
+	if bid == "":
+		return Loc.s("O produto da província não serve", "Wrong trade good")
+	var why := construction.why_not(player, pid, bid)
+	if why != "":
+		return why
+	construction.build(player, pid, bid)
+	refresh()
+	return ""
+
+
 func _manufactory_icon() -> Texture2D:
 	for bid in ["textile", "weapons", "wharf", "farm_estate", "mills", "plantations", "tradecompany"]:
 		var t := map.icon_texture("building:" + bid)
