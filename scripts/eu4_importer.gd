@@ -1443,7 +1443,7 @@ func _river_walk(a: int, b: int, nb: Dictionary, val: Dictionary, done: Dictiona
 
 # ------------------------------------------------------------------ cursores e elementos do mapa
 ## Setas de movimento dos exércitos de gfx/mapitems (mesma lista do tools/import_eu4.py).
-const MAP_ITEMS := ["movearrow_move", "movearrow_attack", "movearrow_retreat", "trade_route_arrow",
+const MAP_ITEMS := ["movearrow_move", "movearrow_attack", "movearrow_retreat", "trade_route_arrow", "trade_route_arrow_terrain",
 		"trade_route_arrow_normal"]
 
 

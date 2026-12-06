@@ -9,6 +9,9 @@ extends Node2D
 ## um filho por rota (o comprimento é uniforme do shader); escondida acima de
 ## DRAW_TRADEROUTES_CUTOFF_TRADE_MAPMODE (3000, NGraphics) de altura da câmera e cortada na Terra
 ## Incógnita do jogador (vértices com alfa = 1 − TI, refeito em `Discovery.view_changed`).
+## Nos outros modos de mapa (`trade_mode` falso) as rotas aparecem paradas com a
+## trade_route_arrow_terrain (Effect TradeRoute do mesmo shader) abaixo de DRAW_TRADEROUTES_CUTOFF
+## (400), sem os círculos dos nós.
 ## Largura: o EU4 usa vInfo.y do motor (não está nos arquivos); aqui ROUTE_INFO_Y fixo
 ## (APROXIMAÇÃO), metade da largura = vInfo.y × 2,5 como no vertex shader.
 
@@ -19,6 +22,12 @@ const ROUTE_INFO_Y := 1.0   # vInfo.y (APROXIMAÇÃO)
 
 var _tex: Texture2D
 var _normal: Texture2D
+var _terrain_tex: Texture2D
+var _cutoff_other := 400.0
+var trade_mode := false:
+	set(v):
+		trade_mode = v
+		_apply_mode()
 var _ribbons: Array = []    # Node2D por rota
 var _pids: Array = []       # províncias de cada ponto suavizado (alfa da Terra Incógnita)
 var _cutoff := 3000.0
@@ -41,7 +50,9 @@ func setup(m: MapView) -> void:
 	var items: Array = map.gfx_info.get("mapitems", [])
 	_tex = map.gfx_texture("mapitems/trade_route_arrow.png") if "trade_route_arrow" in items else null
 	_normal = map.gfx_texture("mapitems/trade_route_arrow_normal.png") if "trade_route_arrow_normal" in items else null
+	_terrain_tex = map.gfx_texture("mapitems/trade_route_arrow_terrain.png") if "trade_route_arrow_terrain" in items else null
 	_cutoff = float(Eu4Data.define("NGraphics", "DRAW_TRADEROUTES_CUTOFF_TRADE_MAPMODE", 3000.0))
+	_cutoff_other = float(Eu4Data.define("NGraphics", "DRAW_TRADEROUTES_CUTOFF", 400.0))
 	var loc_of := {}
 	for nid in map.trade_nodes:
 		var n: Dictionary = map.trade_nodes[nid]
@@ -82,10 +93,25 @@ func setup(m: MapView) -> void:
 			mat.set_shader_parameter("normal_tex", _normal)
 			mat.set_shader_parameter("has_normal", _normal != null)
 			mat.set_shader_parameter("scale", ROUTE_INFO_Y * 2.5)
+			mat.set_shader_parameter("info_y", ROUTE_INFO_Y)
 			rb.material = mat
 			rb.draw.connect(_draw_ribbon.bind(rb, i))
 			add_child(rb)
 			_ribbons.append(rb)
+	_apply_mode()
+	queue_redraw()
+
+
+## Com as texturas, a camada fica sempre ligada: rotas animadas no modo comércio, paradas nos outros.
+func has_static() -> bool:
+	return _terrain_tex != null and not _ribbons.is_empty()
+
+
+func _apply_mode() -> void:
+	for rb in _ribbons:
+		var mat := rb.material as ShaderMaterial
+		mat.set_shader_parameter("animated", trade_mode)
+		mat.set_shader_parameter("tex", _tex if trade_mode or _terrain_tex == null else _terrain_tex)
 	queue_redraw()
 
 
@@ -188,7 +214,7 @@ func _process(_delta: float) -> void:
 		_on_view_changed()
 	var cam := get_viewport().get_camera_2d()
 	if cam is MapCamera:
-		var show: bool = (cam as MapCamera).height <= _cutoff
+		var show: bool = (cam as MapCamera).height <= (_cutoff if trade_mode else _cutoff_other)
 		for rb in _ribbons:
 			rb.visible = show
 	var z := cam.zoom.x * global_scale.x if cam else 1.0
@@ -203,6 +229,8 @@ func _draw() -> void:
 	var px := 1.0 / _zoom          # 1 pixel da tela em pixels do mapa
 	var dark := Color(0.05, 0.05, 0.08, 0.85)
 	var light := Color(1.0, 0.97, 0.85, 0.95)
+	if not trade_mode:
+		return
 	for r in ([] if _tex else _routes):
 		var pts: PackedVector2Array = r[0]
 		draw_polyline(pts, dark, (LINE_PX + 2.0) * px, true)

@@ -1388,7 +1388,7 @@ def make_gui(root):
 
 
 # cursores e elementos do mapa do EU4 (gfx/cursors, gfx/mapitems) gravados em assets/eu4/gfx/
-MAP_ITEMS = ["movearrow_move", "movearrow_attack", "movearrow_retreat", "trade_route_arrow",
+MAP_ITEMS = ["movearrow_move", "movearrow_attack", "movearrow_retreat", "trade_route_arrow", "trade_route_arrow_terrain",
              "trade_route_arrow_normal"]
 
 

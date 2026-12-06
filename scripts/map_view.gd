@@ -623,7 +623,8 @@ func set_map_mode(mode: MapMode) -> void:
 	elif mode == MapMode.REGIOES:
 		bm = 5
 	if trade_flows:
-		trade_flows.visible = mode == MapMode.COMERCIO
+		trade_flows.trade_mode = mode == MapMode.COMERCIO
+		trade_flows.visible = trade_flows.trade_mode or trade_flows.has_static()
 	mat.set_shader_parameter("border_mode", bm)
 	mat.set_shader_parameter("terrain_view", mode == MapMode.TERRENO and has_terrain_textures)
 	for p in provinces:
