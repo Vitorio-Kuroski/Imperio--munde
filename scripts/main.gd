@@ -36,6 +36,7 @@ var main_menu: Eu4MainMenu          # menu principal do EU4 (primeira tela)
 var map_names: MapNames            # nomes dos países e províncias no mapa
 var eu4_gui: Eu4Gui          # tela de escolha de país do EU4 (frontend.gui)
 var army_layer: ArmyLayer          # marcadores dos exércitos no mapa
+var cursors := Eu4Cursors.new()    # cursores do mouse do EU4
 var fog_layer: FogLayer            # Terra Incógnita e névoa de guerra
 var unit_panel: Eu4UnitPanel       # painel do exército selecionado (telas do EU4)
 var selected_army := -1
@@ -80,6 +81,7 @@ func _ready() -> void:
 	map = MapView.new()
 	add_child(map)
 	map.load_map(MAP_SCALE)
+	cursors.setup(map)
 	power.setup(map, clock)
 	power.advisors = advisors
 	economy.setup(map, clock, power, advisors)
@@ -975,6 +977,7 @@ func _process(delta: float) -> void:
 		return          # a cena está sendo recarregada com o mapa novo
 	clock.process(delta)
 	_update_tooltip()
+	_update_cursor()
 
 	var dir := Vector2.ZERO
 	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
@@ -999,7 +1002,45 @@ func _update_tooltip() -> void:
 			or (tech_window.visible and tech_window.get_global_rect().has_point(m)) \
 			or (ideas_window.visible and ideas_window.get_global_rect().has_point(m)) \
 			or (advisors_window.visible and advisors_window.get_global_rect().has_point(m))
+	_over_ui = over_ui
 	tooltip.update_for(map, -1 if over_ui else map.province_at_mouse(), m)
+
+
+var _over_ui := false
+var _cursor_key := []                  # [exército, província, passo do caminho] do último cálculo
+var _cursor_name := "normal"
+
+
+## Cursor do EU4 conforme o que está sob o mouse (ver Eu4Cursors): com um exército do jogador
+## selecionado, marchar (friendly_move), entrar em terra inimiga (move_to_enemy_province), atacar
+## um exército inimigo (attack_move) ou sem caminho (cant_move); fora do mapa, "selected".
+func _update_cursor() -> void:
+	if import_thread != null:
+		cursors.use("busy")
+		return
+	if not _my_army_selected():
+		cursors.use("normal")
+		return
+	var pid := -1 if _over_ui else map.province_at_mouse()
+	if pid < 0 or map.provinces[pid]["sea"] or map.hidden(pid):
+		cursors.use("selected")
+		return
+	var a: Dictionary = army.armies[selected_army]
+	var key := [selected_army, pid, int(a["loc"]), army.armies.size()]
+	if key != _cursor_key:
+		_cursor_key = key
+		if pid == int(a["loc"]):
+			_cursor_name = "selected"
+		elif army.find_path(player_tag, int(a["loc"]), pid).is_empty():
+			_cursor_name = "cant_move"
+		else:
+			_cursor_name = "friendly_move"
+			for b in army.armies_at(pid):
+				if war.hostile(player_tag, b["tag"]) and (not discovery.enabled or discovery.visible_to_player(pid)):
+					_cursor_name = "attack_move"
+			if _cursor_name == "friendly_move" and war.hostile(player_tag, war.controller_of(pid)):
+				_cursor_name = "move_to_enemy_province"
+	cursors.use(_cursor_name)
 
 
 func _clamp_camera() -> void:

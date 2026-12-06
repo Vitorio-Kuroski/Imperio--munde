@@ -114,6 +114,8 @@ var ui_dir := ""                   # pasta das texturas de interface do EU4 (Eu4
 var river_lines: Array = []         # rios em linhas ([largura, x0, y0, ...], ver RiverLayer)
 var has_terrain_textures := false   # modo terreno com as texturas do EU4 (terrain.bmp ou colormap)
 var gui_dir := ""                  # pasta das telas do EU4 (Eu4Gui)
+var gfx_dir := ""                  # cursores e elementos do mapa do EU4 (gfx/, ver Eu4Importer._extra_gfx)
+var gfx_info := {}                 # gfx/gfx.json: cursors {nome: [x, y]}, mapitems [nome]
 var source := ""                   # de onde veio o mapa (caminho do map.json)
 var map_dir := ""                  # pasta do province_ids.png e das texturas do mapa
 var discovery: Discovery           # main.gd define (Terra Incógnita do jogador)
@@ -259,6 +261,10 @@ func load_map(map_scale: float) -> void:
 		_flags_tex = load(flags_path) as Texture2D
 	ui_dir = ids_path.get_base_dir() + "/ui"
 	gui_dir = ids_path.get_base_dir() + "/gui"
+	gfx_dir = ids_path.get_base_dir() + "/gfx"
+	if FileAccess.file_exists(gfx_dir + "/gfx.json"):
+		var gj: Variant = JSON.parse_string(FileAccess.get_file_as_string(gfx_dir + "/gfx.json"))
+		gfx_info = gj if gj is Dictionary else {}
 	# ícones da interface (icons.png: atlas com ICON_SIZE px por ícone)
 	var icons_path := ids_path.get_base_dir() + "/icons.png"
 	if icons_path.begins_with("user://"):
@@ -663,6 +669,14 @@ func map_texture(name: String) -> Texture2D:
 ## Província em Terra Incógnita para o jogador (não se seleciona nem mostra nada dela).
 func hidden(pid: int) -> bool:
 	return discovery != null and discovery.enabled and pid >= 0 and not discovery.knows(discovery.power.player, pid)
+
+
+## Textura de gfx/ ao lado do mapa ("mapitems/movearrow_move.png"), ou null.
+func gfx_texture(rel: String) -> Texture2D:
+	var path := gfx_dir + "/" + rel
+	if path.begins_with("user://"):
+		return ImageTexture.create_from_image(Image.load_from_file(path)) if FileAccess.file_exists(path) else null
+	return load(path) as Texture2D if ResourceLoader.exists(path) else null
 
 
 func select(pid: int) -> void:

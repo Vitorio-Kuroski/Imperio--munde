@@ -48,6 +48,7 @@ static func remove_import() -> void:
 			DirAccess.remove_absolute(OUT_DIR + "/ui/%s.png" % u[0])
 	_remove_tree(OUT_DIR + "/gui")
 	_remove_tree(OUT_DIR + "/eu4data")
+	_remove_tree(OUT_DIR + "/gfx")
 
 
 static func _remove_tree(dir: String) -> void:
@@ -97,7 +98,7 @@ func _walk(dir: String, depth: int) -> void:
 			continue
 		if low == "gfx":             # do gfx/ só interessam as bandeiras e os ícones da interface
 			for s2 in DirAccess.get_directories_at(dir + "/" + sub):
-				if s2.to_lower() in ["flags", "interface", "fonts"]:
+				if s2.to_lower() in ["flags", "interface", "fonts", "cursors", "mapitems"]:
 					_walk(dir + "/" + sub + "/" + s2, depth + 1)
 			continue
 		_walk(dir + "/" + sub, depth + 1)
@@ -120,6 +121,16 @@ func _rel(p: String) -> String:
 	if low.get_extension() == "gfx" and (low.begins_with("interface/") or low.contains("/interface/")):
 		var j := 0 if low.begins_with("interface/") else low.rfind("/interface/") + 1
 		return p.substr(j)
+	# cursores (gfx/cursors: .png + .cur/.ani) e elementos do mapa (gfx/mapitems)
+	for sub in ["cursors", "mapitems"]:
+		var ok_ext: Array = ["png", "cur", "ani"] if sub == "cursors" else ["dds"]
+		if low.get_extension() in ok_ext:
+			if low.begins_with("gfx/%s/" % sub):
+				return low
+			if low.contains("/gfx/%s/" % sub):
+				return low.substr(low.rfind("/gfx/%s/" % sub) + 1)
+			if low.begins_with("%s/" % sub):         # .zip feito da própria pasta gfx
+				return "gfx/" + low
 	if low.get_extension() in ["dds", "tga"] and (low.begins_with("gfx/interface/") or low.contains("/gfx/interface/")
 			or low.begins_with("interface/")):
 		if low.begins_with("interface/"):     # .zip feito da própria pasta gfx
@@ -838,6 +849,7 @@ func _import() -> String:
 	_make_flags(countries)
 	_make_ui()
 	_make_gui()
+	_extra_gfx()
 	var icons := _make_icons(trade_goods, religions, institutions, advisor_types, buildings, idea_groups,
 			national_ideas)
 	var provinces := []
@@ -1426,6 +1438,76 @@ func _river_walk(a: int, b: int, nb: Dictionary, val: Dictionary, done: Dictiona
 		line.append(q % w)
 		line.append(q / w)
 	return line
+
+
+# ------------------------------------------------------------------ cursores e elementos do mapa
+## Setas de movimento dos exércitos de gfx/mapitems (mesma lista do tools/import_eu4.py).
+const MAP_ITEMS := ["movearrow_move", "movearrow_attack", "movearrow_retreat"]
+
+
+## Cursores do EU4 (gfx/cursors/*.png, com o ponto de clique do .cur/.ani do mesmo nome) e as setas
+## de movimento (gfx/mapitems/movearrow_*.dds) em gfx/ ao lado do mapa, com gfx.json (mesma saída
+## do tools/import_eu4.py make_extra_gfx).
+func _extra_gfx() -> void:
+	var out := OUT_DIR + "/gfx"
+	_remove_tree(out)
+	var cursors := {}
+	for rel in _list("gfx/cursors/"):
+		var r: String = rel
+		if r.get_extension() != "png" or r.count("/") != 2:
+			continue
+		var img := Image.new()
+		if img.load_png_from_buffer(_bytes(r)) != OK:
+			continue
+		img.convert(Image.FORMAT_RGBA8)
+		var stem := r.get_file().get_basename()
+		DirAccess.make_dir_recursive_absolute(out + "/cursors")
+		img.save_png(out + "/cursors/" + stem + ".png")
+		var hot := [0, 0]
+		for ext in ["cur", "ani"]:
+			var src: String = "gfx/cursors/" + stem + "." + ext
+			if _index.has(src):
+				hot = cursor_hotspot(_bytes(src))
+				break
+		cursors[stem] = hot
+	var items := []
+	for n in MAP_ITEMS:
+		var src: String = "gfx/mapitems/" + n + ".dds"
+		if _index.has(src):
+			var img := _load_icon(src, false)
+			if img:
+				DirAccess.make_dir_recursive_absolute(out + "/mapitems")
+				img.save_png(out + "/mapitems/" + n + ".png")
+				items.append(n)
+	if not cursors.is_empty() or not items.is_empty():
+		DirAccess.make_dir_recursive_absolute(out)
+		var f := FileAccess.open(out + "/gfx.json", FileAccess.WRITE)
+		if f:
+			f.store_string(JSON.stringify({"cursors": cursors, "mapitems": items}))
+
+
+## Ponto de clique de um cursor do Windows: .cur (ICONDIR + 1ª entrada: x no byte 10, y no 12) ou o
+## 1º quadro de um .ani (RIFF ACON: LIST fram > chunk icon, que é um .cur).
+static func cursor_hotspot(data: PackedByteArray) -> Array:
+	if data.size() >= 12 and data.slice(0, 4).get_string_from_ascii() == "RIFF":
+		var cur := PackedByteArray()
+		var i := 12
+		while i + 8 <= data.size() and cur.is_empty():
+			var size := data.decode_u32(i + 4)
+			if data.slice(i, i + 4).get_string_from_ascii() == "LIST" and data.slice(i + 8, i + 12).get_string_from_ascii() == "fram":
+				var j := i + 12
+				var end := i + 8 + size
+				while j + 8 <= end:
+					var sz := data.decode_u32(j + 4)
+					if data.slice(j, j + 4).get_string_from_ascii() == "icon":
+						cur = data.slice(j + 8, j + 8 + sz)
+						break
+					j += 8 + sz + (sz & 1)
+			i += 8 + size + (size & 1)
+		data = cur
+	if data.size() >= 14 and data[2] == 2 and data[3] == 0:
+		return [data.decode_u16(10), data.decode_u16(12)]
+	return [0, 0]
 
 
 # ------------------------------------------------------------------ texturas do mapa

@@ -23,6 +23,7 @@ var selected := -1
 var _zoom := -1.0
 var _font: Font
 var _rects := {}                   # id -> Rect2 (mapa) do último desenho, para o clique
+var arrow: MoveArrow               # seta de movimento com a textura do EU4 (se importada)
 
 
 func setup(m: MapView, a: Army) -> void:
@@ -32,6 +33,9 @@ func setup(m: MapView, a: Army) -> void:
 	army.moved.connect(queue_redraw)
 	army.changed.connect(func(_t): queue_redraw())
 	z_index = 5
+	arrow = MoveArrow.new()
+	add_child(arrow)
+	arrow.setup(map)
 
 
 func _process(_d: float) -> void:
@@ -89,21 +93,37 @@ func _draw() -> void:
 		stacks[key].append(a)
 	# caminho do selecionado (por baixo dos marcadores)
 	var sel: Dictionary = army.armies.get(selected, {})
+	if arrow and (sel.is_empty() or sel["path"].is_empty()):
+		arrow.hide_path()
 	if not sel.is_empty() and not sel["path"].is_empty():
 		var pts := PackedVector2Array([_pos(sel)])
+		var full := PackedVector2Array([_center(int(sel["loc"]))])    # para a seta: desde a origem
 		for pid in sel["path"]:
 			var c := _center(int(pid))
 			if absf(c.x - pts[pts.size() - 1].x) > map.map_w * 0.5:
 				break
 			pts.append(c)
-		draw_polyline(pts, Color(0.1, 0.1, 0.1, 0.7), 4.0 * s, true)
-		draw_polyline(pts, Color(0.35, 0.85, 0.35), 2.2 * s, true)
+			full.append(c)
+		if arrow and arrow.usable:
+			var kind := "retreat" if sel.get("retreat", false) else "move"
+			if kind == "move" and war:
+				for pid in sel["path"]:
+					if war.hostile(sel["tag"], war.controller_of(int(pid))):
+						kind = "attack"
+					for b in army.armies_at(int(pid)):
+						if war.hostile(sel["tag"], b["tag"]):
+							kind = "attack"
+			arrow.show_path(full, float(sel["days"]) / maxf(1.0, float(sel["need"])), kind)
+		else:
+			draw_polyline(pts, Color(0.1, 0.1, 0.1, 0.7), 4.0 * s, true)
+			draw_polyline(pts, Color(0.35, 0.85, 0.35), 2.2 * s, true)
 		if pts.size() >= 2:
 			var e := pts[pts.size() - 1]
-			var dir := (e - pts[pts.size() - 2]).normalized()
-			var n := Vector2(-dir.y, dir.x)
-			draw_colored_polygon(PackedVector2Array([e + dir * 4 * s, e - dir * 7 * s + n * 5 * s, e - dir * 7 * s - n * 5 * s]),
-					Color(0.35, 0.85, 0.35))
+			if not (arrow and arrow.usable):
+				var dir := (e - pts[pts.size() - 2]).normalized()
+				var n := Vector2(-dir.y, dir.x)
+				draw_colored_polygon(PackedVector2Array([e + dir * 4 * s, e - dir * 7 * s + n * 5 * s, e - dir * 7 * s - n * 5 * s]),
+						Color(0.35, 0.85, 0.35))
 			draw_set_transform(e + Vector2(6, -6) * s, 0.0, Vector2(s, s))
 			draw_string_outline(_font, Vector2.ZERO, Loc.s("%d dias", "%d days") % army.eta(sel), HORIZONTAL_ALIGNMENT_LEFT,
 					-1, 14, 4, Color(0, 0, 0, 0.8))

@@ -1387,6 +1387,76 @@ def make_gui(root):
         json.dump({"files": trees, "sprites": sprites, "fonts": fonts, "textcolors": textcolors}, f, ensure_ascii=False)
 
 
+# cursores e elementos do mapa do EU4 (gfx/cursors, gfx/mapitems) gravados em assets/eu4/gfx/
+MAP_ITEMS = ["movearrow_move", "movearrow_attack", "movearrow_retreat"]
+
+
+def cursor_hotspot(data):
+    """Ponto de clique de um cursor do Windows: .cur (ICONDIR + 1a entrada: x no byte 10, y no 12)
+    ou o 1o quadro de um .ani (RIFF ACON: LIST fram > chunk icon, que e um .cur)."""
+    if data[:4] == b"RIFF":
+        i, cur = 12, None
+        while i + 8 <= len(data) and cur is None:
+            cid, size = data[i:i + 4], int.from_bytes(data[i + 4:i + 8], "little")
+            if cid == b"LIST" and data[i + 8:i + 12] == b"fram":
+                j, end = i + 12, i + 8 + size
+                while j + 8 <= end:
+                    if data[j:j + 4] == b"icon":
+                        cur = data[j + 8:j + 8 + int.from_bytes(data[j + 4:j + 8], "little")]
+                        break
+                    j += 8 + int.from_bytes(data[j + 4:j + 8], "little") + (int.from_bytes(data[j + 4:j + 8], "little") & 1)
+            i += 8 + size + (size & 1)
+        data = cur or b""
+    if len(data) >= 14 and data[2:4] == b"\x02\x00":
+        return [int.from_bytes(data[10:12], "little"), int.from_bytes(data[12:14], "little")]
+    return [0, 0]
+
+
+def make_extra_gfx(root, out="assets/eu4/gfx"):
+    """Cursores do EU4 (gfx/cursors/*.png, com o ponto de clique do .cur/.ani do mesmo nome, em
+    cursors.json) e as setas de movimento dos exercitos (gfx/mapitems/movearrow_*.dds), em PNG."""
+    if os.path.isdir(out):
+        shutil.rmtree(out)
+    cdir = os.path.join(root, "gfx", "cursors")
+    cursors = {}
+    if os.path.isdir(cdir):
+        names = {f.lower(): os.path.join(cdir, f) for f in os.listdir(cdir)}
+        for low in sorted(names):
+            if not low.endswith(".png"):
+                continue
+            stem = low[:-4]
+            im = load_rgba(names[low], False)
+            if im is None:
+                continue
+            dst = os.path.join(out, "cursors", stem + ".png")
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            im.save(dst)
+            hot = [0, 0]
+            for ext in (".cur", ".ani"):
+                if stem + ext in names:
+                    with open(names[stem + ext], "rb") as f:
+                        hot = cursor_hotspot(f.read())
+                    break
+            cursors[stem] = hot
+    mdir = os.path.join(root, "gfx", "mapitems")
+    items = []
+    if os.path.isdir(mdir):
+        names = {f.lower(): os.path.join(mdir, f) for f in os.listdir(mdir)}
+        for n in MAP_ITEMS:
+            if n + ".dds" in names:
+                im = load_rgba(names[n + ".dds"], False)
+                if im is not None:
+                    dst = os.path.join(out, "mapitems", n + ".png")
+                    os.makedirs(os.path.dirname(dst), exist_ok=True)
+                    im.save(dst)
+                    items.append(n)
+    if cursors or items:
+        os.makedirs(out, exist_ok=True)
+        with open(os.path.join(out, "gfx.json"), "w", encoding="utf-8") as f:
+            json.dump({"cursors": cursors, "mapitems": items}, f, ensure_ascii=False)
+    return len(cursors), len(items)
+
+
 def make_ui(root):
     """Molduras/botoes do EU4 em assets/eu4/ui/ (o jogo monta um tema com elas)."""
     out = "assets/eu4/ui"
@@ -2085,6 +2155,7 @@ def main():
     make_flags(root, countries)
     make_ui(root)
     make_gui(root)
+    make_extra_gfx(root)
     icons = make_icons(root, trade_goods, religions, institutions, advisor_types, buildings, idea_groups,
                        national_ideas)
 
