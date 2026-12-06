@@ -7,6 +7,7 @@ extends Node2D
 ## textura para as ARROW_PART (12) unidades de comprimento do shader: 12 × (altura ÷ 2) ÷ (largura ×
 ## 0,875) = 6,9 px do mapa (APROXIMAÇÃO: o EU4 monta a malha no motor). Filho do ArmyLayer, atrás
 ## dos marcadores. Sem as texturas, `usable` é falso e o ArmyLayer desenha a linha antiga.
+## Luz do arrow.shader com a movearrow_normals.dds (quando importada) e a direção da luz do mapa.
 
 const ARROW_PART := 12.0
 const BODY := 0.125
@@ -17,6 +18,7 @@ var usable := false
 var _pts := PackedVector2Array()
 var _dist := PackedFloat32Array()
 var _mat: ShaderMaterial
+var _map: MapView
 
 
 func setup(m: MapView) -> void:
@@ -28,10 +30,16 @@ func setup(m: MapView) -> void:
 	usable = textures.has("move")
 	if not usable:
 		return
+	_map = m
 	var t: Texture2D = textures["move"]
 	width = ARROW_PART * (t.get_height() * 0.5) / (t.get_width() * (1.0 - BODY))
 	_mat = ShaderMaterial.new()
 	_mat.shader = preload("res://shaders/move_arrow.gdshader")
+	var nt: Texture2D = null
+	if "movearrow_normals" in m.gfx_info.get("mapitems", []):
+		nt = m.gfx_texture("mapitems/movearrow_normals.png")
+	_mat.set_shader_parameter("normal_tex", nt)
+	_mat.set_shader_parameter("has_normal", nt != null)
 	material = _mat
 	show_behind_parent = true
 
@@ -60,6 +68,8 @@ func show_path(pts: PackedVector2Array, progress: float, kind: String) -> void:
 	_mat.set_shader_parameter("total_len", _dist[_dist.size() - 1])
 	_mat.set_shader_parameter("passed_len", next * clampf(progress, 0.0, 1.0))
 	_mat.set_shader_parameter("next_mark", next)
+	if _map and _map.mat:
+		_mat.set_shader_parameter("light_dir", _map.mat.get_shader_parameter("light_dir"))
 	visible = true
 	queue_redraw()
 
