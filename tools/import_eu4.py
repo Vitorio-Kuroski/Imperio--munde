@@ -2146,7 +2146,7 @@ def main():
     if os.path.isfile(ap_):
         for line in read_text(ap_).splitlines():
             q = line.split(";")
-            if len(q) >= 4 and q[0].isdigit() and q[1].isdigit():
+            if len(q) >= 4 and q[0].isdigit() and q[1].isdigit() and int(q[0]) > 0 and int(q[1]) > 0:
                 adjacencies.append({"from": int(q[0]), "to": int(q[1]), "type": q[2],
                                     "through": int(q[3]) if q[3].lstrip("-").isdigit() else -1})
 
