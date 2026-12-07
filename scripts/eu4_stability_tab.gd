@@ -11,15 +11,18 @@ const KEEP := ["countryview_bg", "close_button", "window_title", "stability", "s
 		"stability_value", "stability_boost", "warex", "warex_icon", "warex_progress", "warex_progress_frame",
 		"warex_progress_value", "reduce_warex", "warex_development_icon", "overex", "overex_icon",
 		"overex_progress_value", "sub_title", "national_unrest_icon", "base_unrest_value", "break_country",
-		"break_country_progress", "break_country_progress_frame", "revolters_listbox"]
+		"break_country_progress", "break_country_progress_frame", "revolters_listbox", "show_subject_revolts_label",
+		"show_subject_revolts"]
 ## O que fica atrás da janela "Handle them!" (no EU4 ela cobre o quadro de baixo).
 const LIST_PARTS := ["sub_title", "national_unrest_icon", "base_unrest_value", "break_country",
-		"break_country_progress", "break_country_progress_frame", "revolters_listbox"]
+		"break_country_progress", "break_country_progress_frame", "revolters_listbox", "show_subject_revolts_label",
+		"show_subject_revolts"]
 
 var view: Eu4CountryView
 var root: Control
 var _handle: Control               # cv_governmentrebels_handlerebels
 var _faction := {}                 # facção aberta na janela "Handle them!" ({} = lista)
+var _subject_revolts := false      # show_subject_revolts: também as revoltas dos súditos
 
 
 func setup(v: Eu4CountryView) -> bool:
@@ -52,6 +55,13 @@ func setup(v: Eu4CountryView) -> bool:
 		if bb:
 			bb.pressed.connect(func(): _faction = {}; _show_handle(false))
 		_hide_in(_handle, ["rebels_progress"])
+	var sr := root.find_child("show_subject_revolts", true, false) as Eu4Gui.Button2
+	if sr:
+		sr.set_frame(0)
+		sr.pressed.connect(func():
+			_subject_revolts = not _subject_revolts
+			sr.set_frame(1 if _subject_revolts else 0)
+			view.refresh())
 	return true
 
 
@@ -245,14 +255,25 @@ func _fill_rebels(tag: String) -> void:
 	if list == null:
 		return
 	view.gui.fill_list(list, "", 0)
-	for f in r.factions(tag):
-		var row := view.gui.add_item(list, "countrystabilityview_revolterlistitem" if f["active"]
-				else "countrystabilityview_nonactiverevolterlistitem")
-		if row:
-			_fill_row(row, tag, f)
+	var tip := Loc.t("SHOW_SUBJECT_REVOLTS_DESC", "Mostrar também as revoltas dos súditos.")
+	view._txt(root, "show_subject_revolts_label", Loc.t("SHOW_SUBJECT_REVOLTS", "Mostrar revoltas dos súditos"), tip)
+	var sr := root.find_child("show_subject_revolts", true, false) as Control
+	if sr:
+		sr.tooltip_text = tip
+	var owners := [tag]
+	if _subject_revolts and view.diplomacy:
+		for x in view.diplomacy.subjects(tag):
+			owners.append(str(x[0]))
+	for o in owners:
+		for f in r.factions(o):
+			var row := view.gui.add_item(list, "countrystabilityview_revolterlistitem" if f["active"]
+					else "countrystabilityview_nonactiverevolterlistitem")
+			if row:
+				_fill_row(row, o, f, o != tag)
 
 
-func _fill_row(row: Control, tag: String, f: Dictionary) -> void:
+## `subject`: revolta num súdito (ícone e escudo do súdito no lugar do "Handle them!").
+func _fill_row(row: Control, tag: String, f: Dictionary, subject := false) -> void:
 	var r: Rebels = view.rebels
 	var sh := row.find_child("revolter_shield", true, false) as Eu4Gui.Button2
 	if sh:
@@ -273,6 +294,18 @@ func _fill_row(row: Control, tag: String, f: Dictionary) -> void:
 		at.set_frame(0)
 	view._txt(row, "army_num", str(int(f["regs"])), Loc.s("Regimentos", "Regiments"))
 	_hide_in(row, ["subject_revolter_icon", "subject_revolter_shield"])
+	if subject:
+		var si := row.find_child("subject_revolter_icon", true, false) as Control
+		if si:
+			si.show()
+		var ss := row.find_child("subject_revolter_shield", true, false) as Eu4Gui.Button2
+		if ss:
+			ss.show()
+			var ft := view.map.flag_texture(tag)
+			var img := ft.get_image() if ft else null
+			ss.set_flag(ImageTexture.create_from_image(img) if img else null)
+			ss.tooltip_text = view.map.country_name(tag)
+			ss.pressed.connect(func(): view.show_country(tag))
 	if f["active"]:
 		var ld := row.find_child("army_leader", true, false) as Control
 		if ld:
@@ -286,7 +319,7 @@ func _fill_row(row: Control, tag: String, f: Dictionary) -> void:
 		view._txt(row, "provinces", str(f["provinces"].size()), Loc.s("Províncias com rebeldes", "Provinces with rebels"))
 	var b := row.find_child("handlethem", true, false) as BaseButton
 	if b:
-		b.visible = tag == view.player
+		b.visible = tag == view.player and not subject
 		b.tooltip_text = Loc.t("CV_REBEL_HANDLE_DESC", "Mostrar os meios de lidar com os rebeldes.")
 		if not Loc.active():
 			view._set_button_text(b, "Lidar com eles!")
