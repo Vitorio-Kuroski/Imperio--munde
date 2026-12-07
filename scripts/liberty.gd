@@ -33,6 +33,7 @@ var economy: Economy
 var legitimacy: Legitimacy
 var war: War                        # main.gd define (guerra de independência)
 var cbs: CasusBelli                 # main.gd define
+var rivals: Rivals                  # main.gd define (IA apoia súditos dos rivais)
 var support := {}                   # súdito -> [países que apoiam a independência dele]
 var temp := {}                      # súdito -> desejo temporário (agitação)
 var agitated := {}                  # súdito -> {by, until (ano × 12 + mês)}
@@ -218,6 +219,7 @@ func _on_month() -> void:
 	for sub in agitated:
 		temp[sub] = minf(cap, float(temp.get(sub, 0.0)) + rate)
 	_clean_support()
+	_ai_offer()
 	_ai_independence()
 
 
@@ -317,3 +319,65 @@ func _clean_support() -> void:
 				support[sub].erase(a)
 		if support[sub].is_empty():
 			support.erase(sub)
+
+
+## Pedir apoio (ASKSUPPORTINDEPENDENCETITLE, ASKSUPPORTINDEPENDENCENEWDESC): o súdito `sub` pede a `b`. A IA aceita
+## se o suserano é rival dela ou se a opinião dela sobre o súdito é ≥ AI_ASK_OPINION (APROXIMAÇÃO).
+const AI_ASK_OPINION := 50
+const AI_MAX_SUPPORT := 2           # apoios que um país da IA dá ao mesmo tempo (APROXIMAÇÃO)
+
+
+func why_not_ask(sub: String, b: String) -> String:
+	if sub == b or not map.countries.has(b):
+		return "?"
+	if is_supporting(b, sub):
+		return ""                                   # acabar com o apoio
+	var link := _link(sub)
+	if link.is_empty() or not diplomacy.overlord(b).is_empty():
+		return Loc.t("SUPPORT_INDEPENDENCE_ONLY_VASSAL_NONVASSAL", "Só entre um súdito e um país independente.")
+	var ov := str(link[0])
+	if ov == b:
+		return Loc.s("É o nosso suserano", "It is our overlord")
+	if war and not war.is_independence(sub, ov):
+		return Loc.t("DIPLO_NOT_VALID_FOR_SUPPORT_INDEPENDENCE", "Não é um alvo válido.").strip_edges()
+	var minr := float(Eu4Data.define("NDiplomacy", "MIN_RELATIONS_TO_SUPPORT_INDEPENDENCE", -25))
+	if diplo and (diplo.opinion(sub, b) < minr or diplo.opinion(b, sub) < minr):
+		return Loc.s("Opinião abaixo de %d", "Opinion below %d") % int(minr)
+	if b != power.player and not (rivals and rivals.is_rival(b, ov)) and (diplo == null or diplo.opinion(b, sub) < AI_ASK_OPINION):
+		return Loc.s("%s recusaria", "%s would refuse") % map.country_name(b)
+	return ""
+
+
+func toggle_ask(sub: String, b: String) -> void:
+	if is_supporting(b, sub):
+		support[sub].erase(b)
+		if support[sub].is_empty():
+			support.erase(sub)
+	elif why_not_ask(sub, b) == "":
+		if not support.has(sub):
+			support[sub] = []
+		support[sub].append(b)
+	_cache.erase(sub)
+
+
+## IA (cada país uma vez por ano, no seu mês; APROXIMAÇÃO das prioridades da IA do EU4): oferece apoio aos súditos
+## desleais dos seus rivais que aceitem.
+func _ai_offer() -> void:
+	if rivals == null:
+		return
+	var m := clock.month - 1
+	for a in map.countries:
+		if a == power.player or absi(hash(a)) % 12 != m or not diplomacy.overlord(a).is_empty() or not map.owns_any(a):
+			continue
+		var given := 0
+		for sub in support:
+			if a in support[sub]:
+				given += 1
+		for r in rivals.of(a):
+			for sv in diplomacy.subjects(r):
+				var sub := str(sv[0])
+				if given >= AI_MAX_SUPPORT:
+					break
+				if sub != power.player and not is_supporting(a, sub) and is_high(sub) and why_not_support(a, sub) == "":
+					toggle_support(a, sub)
+					given += 1

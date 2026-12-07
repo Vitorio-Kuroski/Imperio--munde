@@ -26,7 +26,7 @@ const ACTIONS := ["improve", "alliance", "royal_marriage", "guarantee", "break_a
 		"declare_war", "white_peace", "join_coalition", "leave_coalition", "build_spy_network", "support_rebels", "fabricate_claim",
 		"slander_merchants", "sabotage_recruitment", "sow_discontent", "sabotage_reputation", "corrupt_officials",
 		"infiltrate_administration", "steal_maps", "justify_trade_conflict", "agitate_for_liberty",
-		"support_independence"]
+		"support_independence", "ask_support_independence"]
 const IMPROVE_BASE := 3.0
 
 var liberty: Liberty                 # main.gd define (apoiar a independência)
@@ -319,6 +319,8 @@ func _why_not(action: String, actor: String, target: String) -> String:
 			return espionage.why_not_build(actor, target, free_diplomats(actor)) if espionage else "?"
 		"support_independence":
 			return liberty.why_not_support(actor, target) if liberty else "?"
+		"ask_support_independence":
+			return liberty.why_not_ask(actor, target) if liberty else "?"
 		"support_rebels":
 			return espionage.why_not_support(actor, target) if espionage else "?"
 		"fabricate_claim":
@@ -425,6 +427,11 @@ func act(action: String, actor: String, target: String) -> String:
 		"leave_coalition":
 			coalition.leave(actor, target)
 			msg = Loc.s("Você saiu da coalizão contra %s", "You left the coalition against %s") % name
+		"ask_support_independence":
+			var was2 := liberty.is_supporting(target, actor)
+			liberty.toggle_ask(actor, target)
+			msg = Loc.t("CANCELASKSUPPORTINDEPENDENCETITLE", "Fim do apoio à independência") + ": " + name if was2 \
+					else Loc.t("ASKSUPPORTINDEPENDENCETITLE", "Pedir apoio à independência") + ": " + name
 		"support_independence":
 			var was := liberty.is_supporting(actor, target)
 			liberty.toggle_support(actor, target)

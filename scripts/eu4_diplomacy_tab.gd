@@ -55,7 +55,8 @@ const ACTIONS := {"improve": ["IMPROVERELATIONTITLE", "Melhorar relações", "GF
 		"steal_maps": ["STEALMAPTITLE", "Roubar mapas", "GFX_diplomacy_action_covert"],
 		"justify_trade_conflict": ["JUSTIFY_TRADE_CONFLICTTITLE", "Justificar conflito comercial", "GFX_diplomacy_action_covert"],
 		"agitate_for_liberty": ["AGITATEFORLIBERTYTITLE", "Agitar pela liberdade", "GFX_diplomacy_action_covert"],
-		"support_independence": ["OFFERSUPPORTINDEPENDENCETITLE", "Apoiar independência", "GFX_diplomacy_action_alliance"]}
+		"support_independence": ["OFFERSUPPORTINDEPENDENCETITLE", "Apoiar independência", "GFX_diplomacy_action_alliance"],
+		"ask_support_independence": ["ASKSUPPORTINDEPENDENCETITLE", "Pedir apoio à independência", "GFX_diplomacy_action_alliance"]}
 ## Categorias da lista de ações do EU4, na ordem (chave DIPLOMACYACTION_CATEGORY_<id>, ícone) e as
 ## ações de cada uma (as nossas de DiploActions e, apagadas, as do EU4 que ainda não existem aqui).
 const CATEGORIES := [["alliance", "GFX_diplomacy_action_alliance"], ["influence", "GFX_diplomacy_action_influence"],
@@ -70,10 +71,9 @@ const CATEGORY_OF := {"alliance": "alliance", "break_alliance": "alliance", "joi
 		"sow_discontent": "covert", "sabotage_reputation": "covert", "corrupt_officials": "covert",
 		"infiltrate_administration": "covert", "steal_maps": "covert",
 		"justify_trade_conflict": "covert", "agitate_for_liberty": "covert",
-		"support_independence": "alliance"}
+		"support_independence": "alliance", "ask_support_independence": "alliance"}
 ## Ações do EU4 que o jogo ainda não tem: categoria -> [[chave do título, nome em português]].
-const TODO_ACTIONS := {"alliance": [["ASKSUPPORTINDEPENDENCETITLE", "Pedir apoio à independência"],
-			["OFFERCONDOTTIERITITLE", "Oferecer condottieri"]],
+const TODO_ACTIONS := {"alliance": [["OFFERCONDOTTIERITITLE", "Oferecer condottieri"]],
 		"influence": [["ENFORCEPEACETITLE", "Impor a paz"], ["VASSALTITLE", "Oferecer vassalagem"],
 			["CURRYFAVORSTITLE", "Pedir favores"], ["THREATENWARTITLE", "Ameaçar com guerra"],
 			["INFLUENCENATIONTITLE", "Influenciar nação"]],
@@ -826,6 +826,8 @@ func _action_row(row: Control, a: String, tag: String, player: String) -> void:
 				"declare_war": "Declare War", "join_coalition": "Join Coalition", "leave_coalition": "Leave Coalition"}.get(a, info[1]))
 		if a == "improve" and dip.is_improving(player, tag):
 			name = Loc.t("RECALL", "Chamar de volta") + " — " + Loc.t("MACRO_IMPROVE_RELATIONS", "Melhorar relações")
+		if a == "ask_support_independence" and dip.liberty and dip.liberty.is_supporting(tag, player):
+			name = Loc.t("CANCELASKSUPPORTINDEPENDENCETITLE", "Fim do apoio à independência")
 		if a == "support_independence" and dip.liberty and dip.liberty.is_supporting(player, tag):
 			name = Loc.t("CANCELOFFERSUPPORTINDEPENDENCETITLE", "Fim do apoio à independência")
 		if a == "build_spy_network" and dip.espionage and dip.espionage.is_building(player, tag):
@@ -857,6 +859,8 @@ func _action_row(row: Control, a: String, tag: String, player: String) -> void:
 			tip += String.chr(10) + dip.espionage.tooltip(player, tag)
 		elif dip.espionage and a == "fabricate_claim":
 			tip += String.chr(10) + Loc.t("FABRICATECLAIMDESC", "") + String.chr(10) + dip.espionage.fabricate_cost_tooltip(player, tag) 					+ String.chr(10) + dip.espionage.tooltip(player, tag)
+		elif dip.liberty and a == "ask_support_independence":
+			tip += String.chr(10) + Loc.clean(Loc.f("ASKSUPPORTINDEPENDENCENEWDESC", {"COUNTRY": view.map.country_name(tag)}, ""))
 		elif dip.liberty and a == "support_independence":
 			tip += String.chr(10) + Loc.clean(Loc.f("OFFERSUPPORTINDEPENDENCENEWDESC", {"COUNTRY": view.map.country_name(tag)}, "")) \
 					+ String.chr(10) + dip.liberty.tooltip(tag)
