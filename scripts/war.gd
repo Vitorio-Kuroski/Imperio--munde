@@ -346,6 +346,24 @@ func add_truce(a: String, b: String, years: float) -> void:
 	truces[_tkey(a, b)] = maxi(int(truces.get(_tkey(a, b), 0)), y * 10000 + m * 100 + clock.day)
 
 
+## Tratados anulados na paz (PEACE_ANNUL): sem aliança, garantia nem acesso militar entre os dois até a
+## data (ANNUL_TREATIES_YEARS, 10 anos; textos ANNUL_TREATIES_CANT_*).
+var annulled := {}                 # "A|B" -> AAAAMMDD
+
+
+func add_annul(a: String, b: String, years: float) -> void:
+	var months := roundi(years * 12.0)
+	var y := clock.year + (clock.month - 1 + months) / 12
+	var m := (clock.month - 1 + months) % 12 + 1
+	annulled[_tkey(a, b)] = maxi(int(annulled.get(_tkey(a, b), 0)), y * 10000 + m * 100 + clock.day)
+
+
+## Data (AAAAMMDD) até quando valem os tratados anulados entre os dois; 0 = nenhum.
+func annul_until(a: String, b: String) -> int:
+	var d := int(annulled.get(_tkey(a, b), 0))
+	return d if d > today() else 0
+
+
 func has_truce(a: String, b: String) -> bool:
 	return int(truces.get(_tkey(a, b), 0)) > today()
 

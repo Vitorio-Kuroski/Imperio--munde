@@ -3,7 +3,7 @@ extends Control
 ## Tela de paz do EU4 (peace_view, peaceview.gui): negociação do jogador com um país inimigo.
 ##  - Abas Exigir (demand_tab: o jogador recebe) e Oferecer (offer_tab: o jogador entrega).
 ##  - Categorias: províncias (secede_provinces), renunciar aos núcleos (give_up_cores), devolver núcleos
-##    (return_cores), libertar súditos (cancel_vassals) e tratados (treaties: vassalizar, conceder derrota);
+##    (return_cores), libertar súditos (cancel_vassals), anular tratados (annul_treaties) e tratados (treaties: vassalizar, conceder derrota);
 ##    as outras categorias do EU4 ainda não existem e ficam escondidas.
 ##  - Lista (peace_list de peace_entry): clicar põe/tira o termo; cada linha com a bandeira de quem
 ##    entrega, o custo em placar e o prestígio; ícone do objetivo de guerra nas províncias que ele
@@ -17,7 +17,7 @@ signal message(text: String)
 
 const HIDE := ["peace_icon_revokecores_glow", "peace_icon_returncores_glow",
 		"peace_icon_cancelvassal_glow", "release_nations", "peace_icon_releasenation", "peace_icon_releasenation_glow",
-		"annul_treaties", "peace_icon_annultreaty", "peace_icon_annultreaty_glow", "suggest_peace_button",
+		"peace_icon_annultreaty_glow", "suggest_peace_button",
 		"surrender_button", "dip_icon", "dip_value", "coalition_icon",
 		"overex_icon", "overex_value", "adm_icon", "adm_value", "better_offer_icon", "sort_overex", "sort_dip_cost",
 		"belligerents_box", "affected_allies", "affected_enemies", "player_shield_AL", "opponent_shield_AL",
@@ -79,12 +79,13 @@ func setup(g: Eu4Gui, m: MapView, p: Peace, w: War) -> bool:
 		category = "provinces"
 		refresh(), Loc.s("Províncias", "Provinces"))
 	for b in [["give_up_cores", "revoke"], ["peace_icon_revokecores", "revoke"], ["return_cores", "return"],
-			["peace_icon_returncores", "return"], ["cancel_vassals", "release"], ["peace_icon_cancelvassal", "release"]]:
+			["peace_icon_returncores", "return"], ["cancel_vassals", "release"], ["peace_icon_cancelvassal", "release"], ["annul_treaties", "annul"],
+			["peace_icon_annultreaty", "annul"]]:
 		var cat: String = b[1]
 		_button(b[0], func():
 			category = cat
 			refresh(), {"revoke": Loc.t("GIVE_UP_CORES", "Núcleos"), "return": Loc.t("PEACE_RETURN_CORES", "Devolver núcleos"),
-					"release": Loc.t("PEACE_CANCEL_VASSALLS", "Libertar súditos")}[cat])
+					"release": Loc.t("PEACE_CANCEL_VASSALLS", "Libertar súditos"), "annul": Loc.t("PEACE_ANNUL", "Anular tratados")}[cat])
 	_button("treaties", func():
 		category = "treaties"
 		refresh(), Loc.s("Tratados: vassalizar, conceder derrota", "Treaties: vassalize, concede defeat"))
@@ -172,7 +173,7 @@ func _clear() -> void:
 	var rec := player if mode == "demand" else enemy
 	var giv := enemy if mode == "demand" else player
 	deal = {"war": int(w.get("id", -1)), "receiver": rec, "giver": giv, "provinces": [], "vassal": false, "gold": 0,
-			"concede": false, "return_cores": [], "revoke": false, "release": []}
+			"concede": false, "return_cores": [], "revoke": false, "release": [], "annul": []}
 
 
 func _set_mode(m: String) -> void:
@@ -284,6 +285,10 @@ func _fill_list(w: Dictionary) -> void:
 			items.append(["release", t, Loc.clean(Loc.f("RELEASE_VASSAL_TOOLTIP", {"VASSAL": map.country_name(t),
 					"OVERLORD": map.country_name(giv)}, "$VASSAL$ deixa de ser súdito de $OVERLORD$.")),
 					peace.release_cost(t), peace.economy.development(t) * peace._d("PO_RELEASE_VASSAL_PRESTIGE", 0.25), t, false])
+	elif category == "annul":
+		for t in peace.annullable(rec, giv):
+			items.append(["annul", t, Loc.clean(Loc.f("ANNUL_TREATY_WITH", {"WHO": map.country_name(t)}, "Anular tratado com $WHO$")),
+					peace._d("PEACE_COST_ANNUL", 10), peace._d("PO_ANNUL_TREATY_PRESTIGE", 1), t, false])
 	elif category == "revoke":
 		var rv := peace.revocable(rec, giv)
 		if not rv.is_empty():
@@ -342,6 +347,8 @@ func _has(it: Array) -> bool:
 			return deal.get("revoke", false)
 		"release":
 			return str(it[1]) in deal.get("release", [])
+		"annul":
+			return str(it[1]) in deal.get("annul", [])
 		"return":
 			for x in deal.get("return_cores", []):
 				if int(x[0]) == int(it[1][0]):
@@ -363,6 +370,13 @@ func _toggle(it: Array) -> void:
 			deal["concede"] = not deal.get("concede", false)
 		"revoke":
 			deal["revoke"] = not deal.get("revoke", false)
+		"annul":
+			if not deal.has("annul"):
+				deal["annul"] = []
+			if str(it[1]) in deal["annul"]:
+				deal["annul"].erase(str(it[1]))
+			else:
+				deal["annul"].append(str(it[1]))
 		"release":
 			if not deal.has("release"):
 				deal["release"] = []

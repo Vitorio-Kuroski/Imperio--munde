@@ -216,6 +216,12 @@ func acceptance_score(action: String, actor: String, target: String) -> int:
 
 
 ## Ação do jogo -> ação do EU4 (common/diplomatic_actions), cujas condições também valem.
+func _annul_text(key: String, a: String, b: String) -> String:
+	var d := war.annul_until(a, b)
+	return Loc.clean(Loc.f(key, {"DATE": Loc.date(d / 10000, (d / 100) % 100, d % 100)},
+			"Tratados anulados até $DATE$."))
+
+
 const EU4_ACTION := {"improve": "improve_relation", "alliance": "allianceaction", "royal_marriage": "royal_marriage",
 		"guarantee": "guaranteeaction", "break_alliance": "break_alliance", "break_marriage": "break_marriage",
 		"insult": "insultaction", "declare_war": "declarewar", "white_peace": "requestpeace",
@@ -279,6 +285,8 @@ func _why_not(action: String, actor: String, target: String) -> String:
 				return Loc.t("THEY_RIVAL_US", "Eles nos têm como rival")
 			if allied:
 				return Loc.s("Já são aliados", "Already allied")
+			if war and war.annul_until(actor, target) > 0:
+				return _annul_text("ANNUL_TREATIES_CANT_ALLIANCE", actor, target)
 			var lim := int(_rules.get("min_relations_to_ally", -25))
 			if opinion(target, actor) < lim or opinion(actor, target) < lim:
 				return Loc.s("Opinião abaixo de %d", "Opinion below %d") % lim
@@ -294,6 +302,8 @@ func _why_not(action: String, actor: String, target: String) -> String:
 		"guarantee":
 			if target in diplomacy.guarantees(actor):
 				return Loc.s("Já garantido", "Already guaranteed")
+			if war and war.annul_until(actor, target) > 0:
+				return _annul_text("ANNUL_TREATIES_CANT_GUARANTEE", actor, target)
 			if diplomacy.overlord(target).size() > 0:
 				return Loc.s("É súdito de outro país", "Is a subject")
 		"break_alliance":

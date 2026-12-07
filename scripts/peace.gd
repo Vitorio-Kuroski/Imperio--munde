@@ -223,6 +223,17 @@ func release_cost(sub: String) -> float:
 	return economy.development(sub) * _d("PEACE_COST_RELEASE_VASSAL", 0.4)
 
 
+## Anular tratados (PEACE_ANNUL, ANNUL_TREATY_WITH): quem entrega rompe a aliança e as garantias com o
+## país escolhido e fica ANNUL_TREATIES_YEARS (10) anos sem refazê-las (`War.add_annul`). Custo
+## PEACE_COST_ANNUL (10) e prestígio PO_ANNUL_TREATY_PRESTIGE (1) por país.
+func annullable(receiver: String, giver: String) -> Array:
+	var out := []
+	for t in diplomacy.allies(giver) + diplomacy.guarantees(giver) + diplomacy.guarantors(giver):
+		if str(t) != receiver and not (str(t) in out) and map.owns_any(str(t)):
+			out.append(str(t))
+	return out
+
+
 func vassal_cost(giver: String) -> float:
 	return minf(100.0, economy.development(giver) * _d("PEACE_COST_BECOME_VASSAL", 0.8))
 
@@ -255,6 +266,7 @@ func cost(deal: Dictionary) -> float:
 		c += revoke_cost(deal["receiver"], deal["giver"])
 	for t in deal.get("release", []):
 		c += release_cost(str(t))
+	c += deal.get("annul", []).size() * _d("PEACE_COST_ANNUL", 10)
 	return c
 
 
@@ -272,6 +284,7 @@ func prestige_gain(deal: Dictionary) -> float:
 		g += revoke_prestige(deal["receiver"], deal["giver"])
 	for t in deal.get("release", []):
 		g += economy.development(str(t)) * _d("PO_RELEASE_VASSAL_PRESTIGE", 0.25)
+	g += deal.get("annul", []).size() * _d("PO_ANNUL_TREATY_PRESTIGE", 1)
 	return minf(g, _d("MAX_PEACE_TREATY_PRESTIGE", 100))
 
 
@@ -330,6 +343,15 @@ func sign(deal: Dictionary) -> void:
 	var bloc_before := giver_bloc(w, giv)
 	for t in deal.get("release", []):
 		diplomacy.release(str(t))
+	for t in deal.get("annul", []):
+		var o := str(t)
+		if o in diplomacy.allies(giv):
+			diplomacy.remove_relation("alliance", giv, o)
+		if o in diplomacy.guarantees(giv):
+			diplomacy.remove_relation("guarantee", giv, o)
+		if giv in diplomacy.guarantees(o):
+			diplomacy.remove_relation("guarantee", o, giv)
+		war.add_annul(giv, o, _d("ANNUL_TREATIES_YEARS", 10))
 	if deal.get("vassal", false):
 		diplomacy.add_relation("vassal", rec, giv)
 	# guerra de independência: o súdito que vence a paz fica livre (o suserano aceitou os termos)
@@ -480,6 +502,9 @@ func describe(deal: Dictionary) -> String:
 				return "%s → %s" % [map.provinces[int(x[0])]["name"], map.country_name(str(x[1]))])))
 	if deal.get("revoke", false):
 		parts.append(Loc.s("renunciar aos núcleos", "revoke cores"))
+	var ann: Array = deal.get("annul", [])
+	if not ann.is_empty():
+		parts.append(Loc.t("PEACE_ANNUL", "anular tratados") + ": " + ", ".join(ann.map(func(x): return map.country_name(str(x)))))
 	var rel: Array = deal.get("release", [])
 	if not rel.is_empty():
 		parts.append(Loc.t("PEACE_CANCEL_VASSALLS", "libertar súditos") + ": " + ", ".join(rel.map(func(x): return map.country_name(str(x)))))
