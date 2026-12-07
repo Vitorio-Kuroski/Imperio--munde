@@ -1223,6 +1223,7 @@ func _update_tooltip() -> void:
 
 
 var _over_ui := false
+var _ui_press := {}                    # botões do mouse apertados sobre uma tela (a soltura é ignorada)
 var _cursor_key := []                  # [exército, província, passo do caminho] do último cálculo
 var _cursor_name := "normal"
 
@@ -1452,6 +1453,15 @@ func _input(event: InputEvent) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if not _loaded:
 		return
+	# clique sobre uma tela (fundo, lista...) não chega ao mapa: os controles com MOUSE_FILTER_PASS
+	# deixam o evento não tratado passar até aqui; a soltura do mesmo clique também fica de fora
+	if event is InputEventMouseButton:
+		if event.pressed and get_viewport().gui_get_hovered_control() != null:
+			_ui_press[event.button_index] = true
+			return
+		if not event.pressed and _ui_press.has(event.button_index):
+			_ui_press.erase(event.button_index)
+			return
 	# "Fabricar reivindicação": um toque numa província a escolhe; o botão direito cancela
 	if event is InputEventMouseButton and claim_pick != "" and event.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
 		if event.pressed:
