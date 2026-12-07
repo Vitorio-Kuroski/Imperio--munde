@@ -32,7 +32,7 @@ const KEEP := ["provinceview_bg", "provinceview_foreign_bg", "trade_icon", "mili
 		"demographics_header", "military_header", "trade_header", "manpower", "manpower_value", "supply",
 		"supply_value", "goodsproduced", "goodsproduced_value", "resource_icon", "resource_price_value",
 		"resource_price_gold", "tradenode_button", "modifiers", "tradepower", "tradepower_value", "tradevalue",
-		"tradevalue_value"]
+		"tradevalue_value", "add_core_button"]
 ## Subjanelas que o jogo ainda não usa (têm elementos com os mesmos nomes dos de KEEP).
 const HIDE_WINDOWS := ["state_window", "buildings_window", "change_culture_view", "build_army_view", "build_navy_view",
 		"client_state_selection", "transfer_occupation_window", "tradegoods_province_window",
@@ -58,6 +58,7 @@ var army: Army                     # main.gd define (suprimento)
 var siege: Siege                   # forte e guarnição
 var autonomy: Autonomy             # autonomia local (botões e valor)
 var unrest: Unrest                 # agitação (valor e dica)
+var core_maker: Cores              # criar núcleo (add_core_button)
 var construction: Construction     # desenvolver
 var power: MonarchPower            # tecnologia militar, jogador
 var diplo: DiploActions            # opinião
@@ -135,6 +136,11 @@ func setup(g: Eu4Gui, m: MapView, inst: Institutions) -> bool:
 		if b:
 			Eu4UnitPanel._set_enabled(b, false)
 			b.tooltip_text = _off
+	var acb := _n("add_core_button") as BaseButton
+	if acb:
+		acb.pressed.connect(func():
+			if core_maker and power and pid >= 0 and core_maker.start(power.player, pid):
+				show_province(pid))
 	for ab in [["inc_autonomy_button", true], ["dec_autonomy_button", false]]:
 		var b := _n(ab[0]) as BaseButton
 		if b:
@@ -569,6 +575,15 @@ func show_province(id: int) -> void:
 	else:
 		_txt("unrest_value", "---" if foreign else "0.00")
 		_tip("unrest_value", _off)
+	var acb := _n("add_core_button") as BaseButton
+	if acb:
+		var me: String = power.player if power else ""
+		acb.visible = core_maker != null and str(p.get("owner", "")) == me and me != "" and not core_maker.is_core(me, id)
+		if acb.visible:
+			Eu4UnitPanel._set_enabled(acb, core_maker.why_not(me, id) == "")
+			acb.tooltip_text = core_maker.tooltip(me, id)
+			if core_maker.making.has(id):
+				acb.tooltip_text += "\n" + Loc.s("Progresso: %d%%", "Progress: %d%%") % roundi(core_maker.progress(id) * 100.0)
 	var aut := autonomy.of(id) if autonomy else 0.0
 	_txt("local_autonomy_value", ("%.1f%%" % aut).replace(".", Loc.dec))
 	_tip("local_autonomy_value", autonomy.tooltip(id) if autonomy else _off)

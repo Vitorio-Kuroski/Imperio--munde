@@ -26,6 +26,7 @@ var tradition := Tradition.new()
 var leaders := Leaders.new()
 var autonomy := Autonomy.new()
 var unrest := Unrest.new()
+var cores := Cores.new()
 var siege := Siege.new()
 var war_ai := WarAI.new()
 var cbs := CasusBelli.new()
@@ -185,6 +186,7 @@ func _setup() -> void:
 	siege.setup(map, clock, army, war)
 	siege.power = power
 	autonomy.setup(map, clock, power, war)
+	cores.setup(map, clock, power, war)
 	economy.autonomy = autonomy
 	army.autonomy = autonomy
 	siege.economy = economy
@@ -344,6 +346,7 @@ func _setup_eu4_hud() -> void:
 	unrest.clock = clock
 	unrest.setup(map, power, religion, army, autonomy)
 	province_view.unrest = unrest
+	province_view.core_maker = cores
 	ui.add_child(province_view)
 	ui.move_child(province_view, 1)
 	if province_view.setup(g, map, institutions):
