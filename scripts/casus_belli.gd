@@ -659,6 +659,13 @@ func _prov_cond(k: String, v: Variant, pid: int, root: String, from: String) -> 
 			return s.is_valid_float() and float(p["development"]) >= float(s)
 		"local_autonomy":
 			return s.is_valid_float() and float(p.get("local_autonomy", 0.0)) >= float(s)
+		"has_rebel_faction":            # APROXIMAÇÃO: qualquer revolta (progresso ou ocupação rebelde)
+			return (unrest != null and unrest.rebels != null and unrest.rebels.progress.has(pid)) 					or (war != null and war.controller_of(pid) == War.REBELS)
+		"controlled_by":
+			if war == null:
+				return null
+			var cb_t := s if s == War.REBELS else _country(s, root, from)
+			return war.controller_of(pid) == cb_t
 		"unrest":
 			return unrest != null and s.is_valid_float() and unrest.of(pid) >= float(s)
 		"is_overseas":

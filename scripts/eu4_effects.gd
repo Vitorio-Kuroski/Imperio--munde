@@ -143,6 +143,15 @@ func run(tree: Array, root: String, from := "") -> void:
 	_changed(root)
 
 
+## Bloco de efeito no escopo de uma província (ROOT = o país `root`; ex.: siege_won_effect dos rebeldes).
+func run_province(tree: Array, pid: int, root: String) -> void:
+	_run(tree, {"pid": pid}, {}, root, root)
+	power.invalidate(root)
+	if economy:
+		economy.invalidate(root)
+	_changed(root)
+
+
 func _run(items: Array, scope: Dictionary, prev: Dictionary, root: String, from: String) -> void:
 	var chain_done := false            # algum if/else_if anterior da corrente já rodou
 	for it in items:

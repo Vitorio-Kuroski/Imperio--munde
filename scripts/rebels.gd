@@ -25,6 +25,11 @@ var army: Army
 var war: War
 var unrest: Unrest
 var progress := {}                 # pid -> 0–100
+var effects: Eu4Effects            # main.gd define (siege_won_effect, demands_enforced_effect)
+var stability: Stability           # main.gd define (REBEL_BREAK_STABILITY_SET)
+var war_exhaustion: WarExhaustion  # main.gd define (REBEL_BREAK_EXHAUSTION_SET)
+var cbs: CasusBelli                # main.gd define (siege_won_trigger)
+var capital_held := {}             # dono -> mês (ano × 12 + mês) em que os rebeldes tomaram a capital
 var _types := {}
 
 
@@ -37,6 +42,8 @@ func setup(m: MapView, c: GameClock, pw: MonarchPower, a: Army, w: War, u: Unres
 	unrest = u
 	_types = Eu4Data.merged("common/rebel_types")
 	clock.month_passed.connect(_on_month)
+	if army.siege:
+		army.siege.captured.connect(_on_captured)
 
 
 func _d(k: String, def: float) -> float:
@@ -87,6 +94,7 @@ func _on_month() -> void:
 	unrest.end_batch()
 	for pid in rise_at:
 		rise(pid)
+	_check_broken()
 	_check_ended()
 
 
@@ -156,6 +164,74 @@ func rise(pid: int) -> Dictionary:
 	if o == power.player:
 		notice.emit(Loc.s("Revolta em %s: %s (%d regimentos)", "Revolt in %s: %s (%d regiments)") % [p.get("name", ""), a["name"], n])
 	return a
+
+
+## Rebeldes tomaram uma província: siege_won_effect do tipo se o siege_won_trigger vale.
+func _on_captured(pid: int, by: String, _from: String) -> void:
+	if by != War.REBELS or effects == null:
+		return
+	var o: String = map.provinces[pid].get("owner", "")
+	var t := ""
+	for a in army.armies_at(pid):
+		if a["tag"] == War.REBELS:
+			t = str(a.get("rebel_type", ""))
+			break
+	var tree: Variant = _types.get(t, [])
+	var eff: Variant = _val(tree, "siege_won_effect", null)
+	if o == "" or not eff is Array:
+		return
+	var trig: Variant = _val(tree, "siege_won_trigger", null)
+	if trig is Array and cbs and cbs.check_province(trig, pid, o, o) != true:
+		return
+	effects.run_province(eff, pid, o)
+
+
+## País quebrado (CV_BREAK_COUNTRY_DESC): rebeldes com a capital por YEARS_UNTIL_BROKEN (2) anos → todas as
+## revoltas vencem: demands_enforced_effect de cada tipo, estabilidade REBEL_BREAK_STABILITY_SET (0),
+## cansaço de guerra REBEL_BREAK_EXHAUSTION_SET (0), os exércitos rebeldes somem e as ocupações acabam.
+## (APROXIMAÇÃO: no EU4 as revoltas também vencem sozinhas pelo motor; aqui só pela capital.)
+func _check_broken() -> void:
+	var now := clock.year * 12 + clock.month
+	for o in war.rebel_wars.keys():
+		var cap := int(map.countries.get(o, {}).get("capital", -1))
+		if cap < 0 or war.controller_of(cap) != War.REBELS:
+			capital_held.erase(o)
+			continue
+		if not capital_held.has(o):
+			capital_held[o] = now
+		elif now - int(capital_held[o]) >= int(_d("YEARS_UNTIL_BROKEN", 2.0) * 12.0):
+			break_country(o)
+
+
+func break_country(o: String) -> void:
+	var types := {}
+	for a in army.armies.values().duplicate():
+		if a["tag"] == War.REBELS and a.get("rebel_of", "") == o:
+			types[str(a.get("rebel_type", ""))] = true
+	for t in types:
+		var eff: Variant = _val(_types.get(t, []), "demands_enforced_effect", null)
+		if eff is Array and effects:
+			effects.run(eff, o)
+	for a in army.armies.values().duplicate():
+		if a["tag"] == War.REBELS and a.get("rebel_of", "") == o:
+			army.disband(int(a["id"]))
+	for pid in war.controller.keys():
+		if war.controller[pid] == War.REBELS and map.provinces[pid].get("owner", "") == o:
+			war.controller.erase(pid)
+	if stability:
+		stability.add(o, int(_d("REBEL_BREAK_STABILITY_SET", 0.0)) - stability.of(o))
+	if war_exhaustion:
+		war_exhaustion.value[o] = _d("REBEL_BREAK_EXHAUSTION_SET", 0.0)
+	war.rebel_wars.erase(o)
+	capital_held.erase(o)
+	army.moved.emit()
+	war.changed.emit()
+	changed.emit()
+	if o == power.player:
+		var names := []
+		for t in types:
+			names.append(Loc.t(t + "_title", t))
+		notice.emit(Loc.t("REBELS_ENFORCE_1", "Os rebeldes venceram!") + " " + ", ".join(names))
 
 
 ## Revoltas acabadas: sem exércitos rebeldes contra o dono e sem províncias ocupadas por eles.
