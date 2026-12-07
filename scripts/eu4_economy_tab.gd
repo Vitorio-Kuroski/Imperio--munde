@@ -69,9 +69,9 @@ func setup(v: Eu4CountryView) -> bool:
 	root.add_child(_confirm)
 	var wt := root.find_child("raise_wartaxes", true, false) as BaseButton
 	if wt:
-		Eu4Gui.set_enabled(wt, false)
-		wt.tooltip_text = Loc.s("Impostos de guerra: só em guerra (o jogo ainda não tem guerras)",
-				"War taxes: only at war (the game has no wars yet)")
+		wt.pressed.connect(func():
+			if _tag == view.player and view.economy.toggle_war_taxes(_tag):
+				fill(_tag))
 	var rl := root.find_child("countryeconomyview_repayloan", true, false) as Control
 	if rl:
 		rl.hide()
@@ -181,6 +181,20 @@ func fill(tag: String) -> void:
 	var mine := tag == view.player
 	var c: Dictionary = map.countries[tag]
 	view._txt(root, "window_title", Loc.t("HEADER_ECONOMY", "Economia") + " — " + c["name"])
+	var wt := root.find_child("raise_wartaxes", true, false) as Eu4Gui.Button2
+	if wt:
+		var on: bool = eco.war_taxes.has(tag)
+		wt.set_frame(1 if on else 0)
+		Eu4Gui.set_enabled(wt, mine and eco.why_not_war_taxes(tag) == "")
+		var tip := Loc.t("HINT_WARTAXES_TITLE", "Impostos de guerra") + "\n" + Loc.t("HINT_WARTAXES_TEXT", "")
+		if on:
+			tip += "\n" + Loc.t("CV_STOP_WARTAX_DIALOG_DESC", "Parar os impostos de guerra?")
+		tip += "\n" + Loc.f("MIL_UPKEEP_WAR_TAXES", {"COST": str(eco.war_tax_cost(tag))}, "Custo: %d" % eco.war_tax_cost(tag)).strip_edges() \
+				+ Loc.s(" por mês", " per month")
+		var why := eco.why_not_war_taxes(tag)
+		if why != "" and not on:
+			tip += "\n§R" + why + "§!"
+		wt.tooltip_text = tip
 	var inc := eco.income(tag)
 	var exp := eco.expenses(tag)
 	var bt := 0

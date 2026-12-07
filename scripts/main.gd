@@ -140,6 +140,8 @@ func _setup() -> void:
 	power.setup(map, clock)
 	power.advisors = advisors
 	economy.setup(map, clock, power, advisors)
+	economy.war = war
+	economy.notice.connect(_toast)
 	advisors.setup(map, clock, power, economy)
 	institutions.setup(map, clock, power, economy)
 	power.institutions = institutions
