@@ -32,6 +32,8 @@ var war: War                        # main.gd define (não fabricar em guerra)
 var diplo: DiploActions             # main.gd define (diplomatas livres da IA)
 var effects: Eu4Effects             # main.gd define (modificadores das ações secretas)
 var discovery: Discovery            # main.gd define (roubar mapas)
+var trade: Trade                    # main.gd define (justificar conflito comercial)
+var cbs: CasusBelli                 # main.gd define (casus belli concedido)
 var infiltrated := {}               # "espião>alvo" -> dia (Eu4Effects.day) em que a infiltração acaba
 var claim_until := {}               # "pid|tag" -> mês (ano × 12 + mês) em que a reivindicação fabricada acaba
 
@@ -666,6 +668,75 @@ func steal_maps(a: String, b: String) -> bool:
 	network[a + ">" + b] = size(a, b) - _d("STEAL_MAPS_COST", 50.0)
 	for pid in st[1]:
 		discovery.discover(a, int(pid))
+	if a == power.player:
+		changed.emit()
+	return true
+
+
+# ------------------------------------------------------------------ justificar conflito comercial
+## Justificar conflito comercial (JUSTIFY_TRADE_CONFLICTTITLE): num nó onde temos mercador e ≥
+## JUSTIFY_TRADE_CONFLICT_ACTOR_LIMIT (10%) do poder, o alvo precisa de ≥ JUSTIFY_TRADE_CONFLICT_LIMIT (20%);
+## gasta JUSTIFY_TRADE_CONFLICT_COST (10) da rede e dá cb_trade_conflict pelos `months` dele (24).
+func _trade_check(a: String, b: String) -> Dictionary:
+	var lim := float(Eu4Data.define("NDiplomacy", "JUSTIFY_TRADE_CONFLICT_LIMIT", 0.2))
+	var alim := float(Eu4Data.define("NDiplomacy", "JUSTIFY_TRADE_CONFLICT_ACTOR_LIMIT", 0.1))
+	var best := {"ok": false, "max": -1.0, "ours": 0.0, "node": -1, "any": false}
+	for i in (trade.merchants.get(a, []) if trade else []):
+		var ours := trade.share(a, i)
+		if ours < alim:
+			continue
+		var th := trade.share(b, i)
+		if th > 0.0:
+			best["any"] = true
+		if th > float(best["max"]):
+			best = {"ok": th >= lim, "max": th, "ours": ours, "node": int(i), "any": best["any"] or th > 0.0}
+	best["lim"] = lim
+	best["alim"] = alim
+	return best
+
+
+func why_not_justify(a: String, b: String) -> String:
+	if a == b or not map.countries.has(b) or trade == null or cbs == null:
+		return "?"
+	if war and not war.war_between(a, b).is_empty():
+		return Loc.t("JUSTIFY_TRADE_CONFLICT_DESC_AT_WAR", "Não se justifica conflito comercial contra quem está em guerra conosco.")
+	if trade.merchants.get(a, []).is_empty():
+		return Loc.t("JUSTIFY_TRADE_CONFLICT_NO_MERCAHNTS", "Precisamos de mercadores nos nós de comércio.")
+	var c := _trade_check(a, b)
+	if not c["ok"]:
+		var who := map.country_name(b)
+		if not c["any"]:
+			return Loc.clean(Loc.f("JUSTIFY_TRADE_CONFLICT_NO_POWER", {"WHO": who, "OURVAL": "%d%%" % roundi(c["alim"] * 100.0)},
+					"$WHO$ precisa ter poder comercial num nó com mercador nosso onde temos $OURVAL$."))
+		return Loc.clean(Loc.f("JUSTIFY_TRADE_CONFLICT_LOW_POWER", {"WHO": who, "VAL": "%d%%" % roundi(c["lim"] * 100.0),
+				"OURVAL": "%d%%" % roundi(c["alim"] * 100.0), "MAX": "%d%%" % roundi(c["max"] * 100.0),
+				"NODE": Loc.t(str(trade.nodes[c["node"]]), str(trade.nodes[c["node"]])), "MAXOURS": "%d%%" % roundi(c["ours"] * 100.0)},
+				"$WHO$ precisa de $VAL$ do poder num nó com mercador nosso; tem $MAX$ em $NODE$."))
+	var cost := _d("JUSTIFY_TRADE_CONFLICT_COST", 10.0)
+	if size(a, b) < cost:
+		return Loc.clean(Loc.f("SPYNETWORKTOOSMALL", {"ADJ": Loc.t(b + "_ADJ", map.country_name(b)), "AMOUNT": str(roundi(cost))},
+				"A rede de espiões precisa ter pelo menos $AMOUNT$."))
+	if "cb_trade_conflict" in cbs.available(a, b):
+		return Loc.s("Já temos esse casus belli", "We already have this casus belli")
+	return ""
+
+
+func justify_tooltip(a: String, b: String) -> String:
+	return Loc.t("JUSTIFY_TRADE_CONFLICTDESC", "Justifique um conflito comercial contra quem ameaça o nosso comércio.") + "\n" \
+			+ Loc.clean(Loc.f("JUSTIFY_TRADE_CONFLICT_SELECT_DESC", {"ADJ": Loc.t(b + "_ADJ", map.country_name(b)),
+			"COST": str(roundi(_d("JUSTIFY_TRADE_CONFLICT_COST", 10.0)))},
+			"Gasta $COST$ da rede de espiões e nos dá o casus belli de conflito comercial."))
+
+
+func justify(a: String, b: String) -> bool:
+	if why_not_justify(a, b) != "":
+		return false
+	network[a + ">" + b] = size(a, b) - _d("JUSTIFY_TRADE_CONFLICT_COST", 10.0)
+	var months := 24
+	for c in map.casus_belli:
+		if str(c.get("id", "")) == "cb_trade_conflict":
+			months = int(c.get("months", 24))
+	cbs.grant(a, b, "cb_trade_conflict", roundi(months * 365.0 / 12.0))
 	if a == power.player:
 		changed.emit()
 	return true

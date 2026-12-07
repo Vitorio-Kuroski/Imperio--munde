@@ -43,6 +43,7 @@ var succession: Succession        # main.gd define (has_consort)
 var trade_share_override := -1.0   # ≥ 0: trade_income_percentage fixo (partilha das terras na partida)
 var effects: Eu4Effects           # Eu4Effects.setup define (flags, modificadores de país, change_tag)
 var cbs := {}                     # id -> casus belli (map.casus_belli)
+var granted := {}                 # "A>B" -> {casus belli: dia (Eu4Effects.day) em que acaba} (ações secretas)
 var goals := {}                   # id -> objetivo de guerra (map.war_goals)
 var _order := []                  # ids na ordem do arquivo
 var _neigh := {}                  # tag -> {vizinhos por terra}
@@ -86,6 +87,11 @@ func available(a: String, b: String) -> Array:
 		if _test(c["prerequisites"], {"tag": a}, a, b) != true:
 			continue
 		out.append(id)
+	var now := effects.day if effects else 0
+	for id in granted.get(a + ">" + b, {}):          # concedidos (só de script/ações, "is_triggered_only")
+		if int(granted[a + ">" + b][id]) > now and cbs.has(id) and not (id in out) \
+				and not (subject and not cbs[id]["valid_for_subject"]):
+			out.append(id)
 	out.sort_custom(func(x, y):
 		var px := PREFERRED.find(x)
 		var py := PREFERRED.find(y)
@@ -93,6 +99,14 @@ func available(a: String, b: String) -> Array:
 		py = py if py >= 0 else 100 + _order.find(y)
 		return px < py)
 	return out
+
+
+## Dá a `a` o casus belli `id` contra `b` por `days` dias (ex.: cb_trade_conflict de justificar conflito comercial).
+func grant(a: String, b: String, id: String, days: int) -> void:
+	var k := a + ">" + b
+	if not granted.has(k):
+		granted[k] = {}
+	granted[k][id] = (effects.day if effects else 0) + days
 
 
 ## Avalia um bloco de condições do EU4 com ROOT = `root` e FROM = `from` (true, false ou null =
