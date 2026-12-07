@@ -503,7 +503,7 @@ func _fill_court() -> void:
 	_txt(_court, "window_title", Loc.t("HEADER_COURT", "Corte"), c["name"])
 	var m: Dictionary = c.get("monarch", {})
 	# título do governante como no EU4 (government_names: ruler_male; "King", "Král"...) e regência
-	var rt := diplomacy_tab.gov_title(tag, "ruler_male") if diplomacy_tab else ""
+	var rt := diplomacy_tab.gov_title(tag, "ruler_female" if m.get("female", false) else "ruler_male") if diplomacy_tab else ""
 	var regency := Eu4DiplomacyTab.is_regency(tag) or str(m.get("name", "")) == ""
 	_person("monarch", m, "" if regency else (rt + " " if rt != "" else ""))
 	if regency:

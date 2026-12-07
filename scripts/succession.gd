@@ -172,8 +172,26 @@ func ruler_dies(tag: String) -> void:
 	if term_years(tag) > 0 or str(c.get("government", "")) == "republic":
 		elect(tag, str(old.get("name", "?")))           # on_death_election
 		return
+	var q: Dictionary = consort.get(tag, {})
 	consort.erase(tag)                 # o consorte era do governante que morreu
 	var h: Variant = c.get("heir")
+	if not (h is Dictionary and str(h.get("name", "")) != "") and not q.is_empty() and _is_monarchy(c):
+		# sem herdeiro, o consorte assume (CONSORT_TAKEOVER_LEGITIMACY_HIT; sem a perda de estabilidade
+		# do governante novo — APROXIMAÇÃO)
+		var nq := q.duplicate()
+		nq.erase("country_of_origin")
+		c["monarch"] = nq
+		c["heir"] = {}
+		reign_start[tag] = _today()
+		Eu4DiplomacyTab._regency[tag] = false
+		regency_until.erase(tag)
+		if legitimacy:
+			legitimacy.add(tag, _d("CONSORT_TAKEOVER_LEGITIMACY_HIT", -25.0))
+		_sync(tag)
+		if tag == power.player:
+			notice.emit(Loc.s("%s morreu sem herdeiro. O consorte %s assume o trono", "%s has died without an heir. Consort %s takes the throne") % [
+					str(old.get("name", "?")), str(nq.get("name", "?"))])
+		return
 	if h is Dictionary and str(h.get("name", "")) != "":
 		c["monarch"] = h
 		c["heir"] = {}
@@ -308,7 +326,7 @@ func _history_consort(tag: String, accession: int) -> Dictionary:
 					"dynasty": str(q.get("dynasty", "")).trim_prefix("\"").trim_suffix("\""),
 					"birth_date": str(q.get("birth_date", "")), "adm": int(q.get("adm", 0)),
 					"dip": int(q.get("dip", 0)), "mil": int(q.get("mil", 0)),
-					"country_of_origin": str(q.get("country_of_origin", ""))}
+					"country_of_origin": str(q.get("country_of_origin", "")), "female": str(q.get("female", "yes")) == "yes"}
 	return out
 
 
