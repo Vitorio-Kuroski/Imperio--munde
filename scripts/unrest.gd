@@ -8,7 +8,7 @@ extends RefCounted
 ##    modificador estático `tolerance` (−1) se positiva ou `intolerance` (−1,25) se negativa;
 ##  - cultura fora da principal/aceitas: `non_accepted_culture` (+2);
 ##  - missionário convertendo: `active_missionary` (+6);
-##  - regimentos do dono na província: `friendly_regiments` (−1 cada);
+##  - tropas do dono (`suppression`): INF/CAV/ART_SUPPRESSION por regimento × `friendly_regiments` (−1);
 ##  - autonomia mudada há menos de AUTONOMY_CHANGE_DURATION: `autonomy_increased` (−10) /
 ##    `autonomy_decreased` (+10).
 ##  - nacionalismo (separatismo): província que muda de dono sem núcleo dele ganha YEARS_OF_NATIONALISM
@@ -125,17 +125,9 @@ func parts(pid: int) -> Array:
 	if religion and religion.missions.get(o, {}).has(pid):
 		out.append([Loc.t("active_missionary", Loc.s("Missionário ativo", "Active missionary")),
 				_s("active_missionary", "local_unrest", 6.0)])
-	if army:
-		var n := 0
-		if _batching:
-			n = int(_batch.get(pid, 0))
-		else:
-			for a in army.armies_at(pid):
-				if a["tag"] == o:
-					n += a["regs"].size()
-		if n > 0:
-			out.append([Loc.t("friendly_regiments", Loc.s("Regimentos amigos", "Friendly regiments")),
-					n * _s("friendly_regiments", "local_unrest", -1.0)])
+	var sup := suppression(pid)
+	if sup != 0.0:
+		out.append([Loc.t("friendly_regiments", Loc.s("Regimentos amigos", "Friendly regiments")), sup])
 	var yl := years_left(pid)
 	if yl > 0.0:
 		out.append([Loc.t("nationalism", Loc.s("Separatismo", "Separatism")), _s("nationalism", "local_unrest", 0.5) * yl])
@@ -160,7 +152,7 @@ func fast(pid: int) -> float:
 		v += map.building_mod(p, "local_unrest")
 	var rid: String = p.get("religion", "")
 	if rid != "":
-		var k := o + "|" + rid
+		var k := o + "!" + rid          # agitação pela tolerância (em `parts`, "dono|religião" = a tolerância)
 		if not _btol.has(k):
 			var tol := tolerance(o, rid)
 			_btol[k] = tol * (_s("tolerance", "local_unrest", -1.0) if tol > 0.0 else _s("intolerance", "local_unrest", -1.25))
@@ -179,7 +171,7 @@ func fast(pid: int) -> float:
 		v += float(_btol[ck])
 	if religion and religion.missions.has(o) and religion.missions[o].has(pid):
 		v += _s("active_missionary", "local_unrest", 6.0)
-	v += int(_batch.get(pid, 0)) * _s("friendly_regiments", "local_unrest", -1.0)
+	v += suppression(pid)
 	if nationalism.has(pid):
 		v += _s("nationalism", "local_unrest", 0.5) * years_left(pid)
 	if autonomy and autonomy._locked.has(pid):
@@ -191,13 +183,48 @@ func fast(pid: int) -> float:
 
 ## Contas de muitas províncias seguidas (`Rebels`): conta os regimentos do dono por província uma vez.
 func begin_batch() -> void:
-	_batch.clear()
-	if army:
-		for a in army.armies.values():
-			var pid := int(a["loc"])
-			if map.provinces[pid].get("owner", "") == a["tag"]:
-				_batch[pid] = int(_batch.get(pid, 0)) + a["regs"].size()
+	_batch = _suppression_all()
 	_batching = true
+
+
+## Redução da agitação pelas tropas (NMilitary): cada regimento do dono na província suprime
+## INF/CAV/ART_SUPPRESSION (0,25); exércitos caçando rebeldes (`hunt_rebels`) somam
+## AREA_REBEL_SUPPRESSION_MULTIPLIER (5) ÷ número de províncias do dono na área a cada uma delas
+## (APROXIMAÇÃO: "suppressed provinces" = as da área); × local_unrest de `friendly_regiments` (−1),
+## no máximo MAX_REBEL_SUPPRESSION (5) por província.
+func suppression(pid: int) -> float:
+	var s: float = float((_batch if _batching else _suppression_all()).get(pid, 0.0))
+	if s == 0.0:
+		return 0.0
+	var mx := float(Eu4Data.define("NMilitary", "MAX_REBEL_SUPPRESSION", 5.0))
+	return minf(s, mx) * _s("friendly_regiments", "local_unrest", -1.0)
+
+
+func _suppression_all() -> Dictionary:
+	var out := {}
+	if army == null:
+		return out
+	var per := {"infantry": float(Eu4Data.define("NMilitary", "INF_SUPPRESSION", 0.25)),
+			"cavalry": float(Eu4Data.define("NMilitary", "CAV_SUPPRESSION", 0.25)),
+			"artillery": float(Eu4Data.define("NMilitary", "ART_SUPPRESSION", 0.25))}
+	var area_mult := float(Eu4Data.define("NMilitary", "AREA_REBEL_SUPPRESSION_MULTIPLIER", 5.0))
+	for a in army.armies.values():
+		var pid := int(a["loc"])
+		var p: Dictionary = map.provinces[pid]
+		var t: String = a["tag"]
+		if p.get("owner", "") == t:
+			var v := 0.0
+			for r in a["regs"]:
+				v += float(per.get(r["type"], 0.25))
+			out[pid] = float(out.get(pid, 0.0)) + v
+		if a.get("hunt_rebels", false) and str(p.get("area", "")) != "":
+			var ids := []
+			for q in map.provinces_of(t):
+				if str(q.get("area", "")) == str(p["area"]) and not q.get("sea", false):
+					ids.append(int(q["id"]))
+			for q in ids:
+				out[q] = float(out.get(q, 0.0)) + area_mult / ids.size()
+	return out
 
 
 func end_batch() -> void:

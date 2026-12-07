@@ -378,7 +378,7 @@ func refresh() -> void:
 	for n in TODO_BUTTONS + ["next_unit_button", "prev_unit_button"]:
 		if _find(_main, n):
 			_find(_main, n).visible = mine
-	# supressão de rebeldes: −(INF/CAV/ART_SUPPRESSION por regimento) (o jogo ainda não tem agitação)
+	# supressão de rebeldes: −(INF/CAV/ART_SUPPRESSION por regimento), como `Unrest.suppression`
 	var sup := 0.0
 	for r in a["regs"]:
 		var k: String = {"infantry": "INF", "cavalry": "CAV", "artillery": "ART"}.get(r["type"], "INF")
