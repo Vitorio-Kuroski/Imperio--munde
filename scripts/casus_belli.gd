@@ -38,6 +38,7 @@ var war_exhaustion: WarExhaustion # main.gd define (condição war_exhaustion)
 var tradition: Tradition          # main.gd define (army_tradition, navy_tradition)
 var unrest: Unrest                # main.gd define (condição de província unrest)
 var cores: Cores                  # main.gd define (overextension_percentage)
+var institutions: Institutions    # main.gd define (has_institution)
 var trade_share_override := -1.0   # ≥ 0: trade_income_percentage fixo (partilha das terras na partida)
 var effects: Eu4Effects           # Eu4Effects.setup define (flags, modificadores de país, change_tag)
 var cbs := {}                     # id -> casus belli (map.casus_belli)
@@ -186,6 +187,8 @@ static func _not(v: Variant) -> Variant:
 ## País indicado pelo valor ("ROOT", "FROM", tag) ou "" se não for país.
 func _country(v: String, root: String, from: String) -> String:
 	match v.to_upper():
+		"OWNER":                      # "religion = owner" no escopo da província ROOT (spawn_chance)
+			return str(map.provinces[root_pid].get("owner", "")) if root_pid >= 0 else ""
 		"ROOT":
 			return root
 		"FROM":
@@ -208,11 +211,21 @@ const ALWAYS_FALSE := ["mission_completed", "has_ruler_flag", "has_province_flag
 		"has_government_attribute",      # atributos especiais de reformas (guerras santas melhoradas...)
 		"invasion_nation", "colony_claim", "succession_claim", "cb_on_government_enemies"]
 var unknown := {}                 # condições que o jogo não conhece (para depurar): chave -> vezes
+var root_pid := -1                # ROOT é uma província (spawn_chance dos rebeldes): "religion = ROOT" etc.
 
 
 func _cond(k: String, v: Variant, scope: Dictionary, root: String, from: String) -> Variant:
 	if k in ALWAYS_FALSE:
 		return false
+	match k:                          # coisas que ainda não existem no jogo (desastres, revoluções, colônias)
+		"has_disaster", "nationalism_debug":
+			return false
+		"is_colony", "has_revolution_in_province":
+			return not _yes(v)
+		"current_age":
+			return _current_age() == str(v)
+		"is_year":
+			return power != null and power.clock != null and str(v).is_valid_int() and power.clock.year >= int(str(v))
 	var tag: String = scope.get("tag", "")
 	var pid: int = int(scope.get("pid", -1))
 	match k:
@@ -225,7 +238,14 @@ func _cond(k: String, v: Variant, scope: Dictionary, root: String, from: String)
 		"FROM", "from":
 			return _test(v, {"tag": from}, root, from) if v is Array else null
 		"ROOT", "root":
+			if root_pid >= 0:
+				return _test(v, {"pid": root_pid}, root, from) if v is Array else null
 			return _test(v, {"tag": root}, root, from) if v is Array else null
+		"owner":                        # escopo do dono da província
+			if pid < 0 or not (v is Array):
+				return null
+			var ow := str(map.provinces[pid].get("owner", ""))
+			return _test(v, {"tag": ow}, root, from) if ow != "" else false
 		"capital_scope":
 			if tag == "" or not (v is Array):
 				return null
@@ -365,6 +385,20 @@ func _cond(k: String, v: Variant, scope: Dictionary, root: String, from: String)
 func _country_cond(k: String, v: Variant, tag: String, root: String, from: String) -> Variant:
 	var c: Dictionary = map.countries.get(tag, {})
 	var s := str(v)
+	if root_pid >= 0 and s.to_upper() == "ROOT":
+		var rp: Dictionary = map.provinces[root_pid]
+		match k:
+			"religion":
+				return str(c.get("religion", "")) == str(rp.get("religion", ""))
+			"religion_group":
+				return _rel_group(str(c.get("religion", ""))) == _rel_group(str(rp.get("religion", "")))
+			"primary_culture":
+				return str(c.get("primary_culture", "")) == str(rp.get("culture", ""))
+			"accepted_culture":
+				var rc := str(rp.get("culture", ""))
+				return str(c.get("primary_culture", "")) == rc or rc in c.get("accepted_cultures", [])
+			"culture_group":
+				return _cul_group(str(c.get("primary_culture", ""))) == _cul_group(str(rp.get("culture", "")))
 	match k:
 		"tag":
 			if s.to_upper() == "ROOT" or s.to_upper() == "FROM":
@@ -468,6 +502,43 @@ func _country_cond(k: String, v: Variant, tag: String, root: String, from: Strin
 		"has_heir":
 			return (not c.get("heir", {}).is_empty()) == _yes(v)
 		"has_regency":
+			return Eu4DiplomacyTab.is_regency(tag) == _yes(v)
+		"heir_claim":                   # pretensão do herdeiro (Succession.heir_claim)
+			var h: Variant = c.get("heir", {})
+			return h is Dictionary and not h.is_empty() and s.is_valid_float() and float(h.get("claim", 50)) >= float(s)
+		"legitimacy", "legitimacy_or_horde_unity":
+			if power == null or power.legitimacy == null or not s.is_valid_float():
+				return null
+			return power.legitimacy.kind(tag) == "legitimacy" and power.legitimacy.of(tag) >= float(s)
+		"republican_tradition":
+			if power == null or power.legitimacy == null or not s.is_valid_float():
+				return null
+			return power.legitimacy.kind(tag) == "republican_tradition" and power.legitimacy.of(tag) >= float(s)
+		"is_lesser_in_union":
+			var ov: Array = diplomacy.overlord(tag) if diplomacy else []
+			return (ov.size() > 1 and str(ov[1]) == "union") == _yes(v)
+		"is_subject_of_type":
+			var ov: Array = diplomacy.overlord(tag) if diplomacy else []
+			return ov.size() > 1 and diplomacy.subject_type_id(str(ov[1])) == s
+		"has_wartaxes":
+			return (economy != null and economy.war_taxes.has(tag)) == _yes(v)
+		"is_bankrupt":
+			return (economy != null and economy.is_bankrupt(tag)) == _yes(v)
+		"has_institution":
+			return institutions != null and institutions.has_embraced(tag, s)
+		"estate_influence", "estate_territory":   # { estate = x influence/territory = n }
+			if estates == null or not (v is Array):
+				return null
+			var est := str(Estates.tget(v, "estate"))
+			if not estates.has(tag, est):
+				return false
+			var want := float(str(Estates.tget(v, "influence" if k == "estate_influence" else "territory")))
+			return (estates.influence(tag, est) if k == "estate_influence" else estates.land_of(tag, est)) >= want
+		"absolutism":                   # absolutismo ainda não existe: 0
+			return s.is_valid_float() and float(s) <= 0.0
+		"liberty_desire":               # desejo de liberdade ainda não existe: 0
+			return s.is_valid_float() and float(s) <= 0.0
+		"has_parliament":
 			return not _yes(v)
 		"has_ruler":
 			return str(c.get("monarch", {}).get("name", "")) == s
@@ -625,6 +696,17 @@ func _prov_cond(k: String, v: Variant, pid: int, root: String, from: String) -> 
 	var p: Dictionary = map.provinces[pid]
 	var s := str(v)
 	match k:
+		"tolerance_to_this":            # tolerância do dono à religião da província
+			var ow := str(map.provinces[pid].get("owner", ""))
+			if ow == "" or unrest == null or not str(v).is_valid_float():
+				return null
+			return unrest.tolerance(ow, str(map.provinces[pid].get("religion", ""))) >= float(str(v))
+		"has_owner_religion":
+			var ow := str(map.provinces[pid].get("owner", ""))
+			return (ow != "" and str(map.provinces[pid].get("religion", "")) == str(map.countries.get(ow, {}).get("religion", ""))) == _yes(v)
+		"has_province_modifier":
+			return str(v) in map.provinces[pid].get("modifiers", [])
+	match k:
 		"is_part_of_hre":
 			return bool(p.get("hre", false)) == _yes(v)
 		"region", "superregion", "continent", "area":
@@ -742,3 +824,17 @@ func _neighbors(tag: String) -> Dictionary:
 						_neigh[o] = {}
 					_neigh[o][o2] = true
 	return _neigh.get(tag, {})
+
+
+## Era atual (common/ages): a última cujo `start` já passou (APROXIMAÇÃO: o EU4 também exige o can_start).
+func _current_age() -> String:
+	var y := power.clock.year if power and power.clock else 1444
+	var best := ""
+	var bs := -1
+	var ages := Eu4Data.merged("common/ages")
+	for id in ages:
+		var st := int(float(str(Estates.tget(ages[id], "start"))))
+		if st <= y and st > bs:
+			bs = st
+			best = id
+	return best

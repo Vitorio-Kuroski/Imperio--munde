@@ -101,22 +101,39 @@ func _on_month() -> void:
 	_check_ended()
 
 
-## Tipo de rebelde que estoura na província.
+## Tipo de rebelde da província: sorteio pelos pesos do spawn_chance de cada tipo (`spawn_weight`), como o
+## EU4; o sorteio usa uma semente fixa por província e dono (APROXIMAÇÃO: o motor sorteia de novo, aqui a
+## facção não muda a cada olhada) e fica em cache por mês. Nacionalistas só com um país para a
+## independência (`rebel_tag`). Sem nenhum peso, anti_tax_rebels.
+var _type_cache := {}                 # pid -> [mês, dono, tipo]
+
+
 func type_of(pid: int) -> String:
-	var p: Dictionary = map.provinces[pid]
-	var o: String = p.get("owner", "")
-	var c: Dictionary = map.countries.get(o, {})
-	var rid: String = p.get("religion", "")
-	if rid != "" and rid != str(c.get("religion", "")):
-		if _types.has(rid + "_rebels"):
-			return rid + "_rebels"
-		if _types.has("heretic_rebels"):
-			return "heretic_rebels"
-	var cul: String = p.get("culture", "")
-	if ((cul != "" and cul != c.get("primary_culture", "") and not (cul in c.get("accepted_cultures", []))) \
-			or unrest.years_left(pid) > 0.0) and rebel_tag(pid) != "":
-		return "nationalist_rebels"      # "Will not spawn at all if there is no suitable tag"
-	return "anti_tax_rebels"
+	var o: String = map.provinces[pid].get("owner", "")
+	var now := clock.year * 12 + clock.month if clock else 0
+	var c: Variant = _type_cache.get(pid)
+	if c is Array and int(c[0]) == now and c[1] == o:
+		return c[2]
+	var ws := []
+	var tot := 0.0
+	for t in _types:
+		var w := spawn_weight(t, pid)
+		if w <= 0.0 or (t == "nationalist_rebels" and rebel_tag(pid) == ""):
+			continue
+		ws.append([t, w])
+		tot += w
+	var res := "anti_tax_rebels"
+	if tot > 0.0:
+		var rng := RandomNumberGenerator.new()
+		rng.seed = hash(str(pid) + "|" + o)
+		var x := rng.randf() * tot
+		for e in ws:
+			x -= float(e[1])
+			res = e[0]
+			if x <= 0.0:
+				break
+	_type_cache[pid] = [now, o, res]
+	return res
 
 
 ## País pelo qual os nacionalistas lutam (independence = nation_rebel_tag): um núcleo da província que
@@ -388,10 +405,23 @@ func _vars(o: String, f: Dictionary) -> Dictionary:
 			rid = str(map.provinces[int(army.armies[id]["loc"])].get("religion", ""))
 			break
 	var rname := str(map.religions.get(rid, {}).get("name", rid))
-	return {"COUNTRY": Loc.t(o + "_ADJ", map.country_name(o)), "COUNTRYNAME": map.country_name(o),
+	var pretender := ""                # general da facção (o pretendente), senão um nome da dinastia do país
+	if leaders:
+		for id in f["armies"]:
+			var l: Dictionary = leaders.of_army(int(id))
+			if not l.is_empty():
+				pretender = str(l.get("name", ""))
+				break
+	if pretender == "":
+		var m: Variant = map.countries.get(o, {}).get("monarch", {})
+		pretender = str(m.get("dynasty", "")) if m is Dictionary else ""
+		if pretender == "" and m is Dictionary:
+			pretender = str(m.get("name", ""))
+	return {"PRETENDER_MONARCH": pretender, "HERETIC": _heresy(rid, f), "HERETIC_RELIGION": _heresy(rid, f),
+"COUNTRY": Loc.t(o + "_ADJ", map.country_name(o)), "COUNTRYNAME": map.country_name(o),
 			"INDEP": Loc.t(t + "_ADJ", map.country_name(t)) if t != "" else "",
 			"INDEPENDENCE_COUNTRY": map.country_name(t) if t != "" else "",
-			"RELIGION": rname, "HERETIC": rname, "HERETIC_RELIGION": rname}
+			"RELIGION": rname}
 
 
 ## Aceitar as exigências (CV_ACCEPT_DEMANDS; handle_action_negotiate do tipo): só revoltas ativas cujo
@@ -529,3 +559,63 @@ func provoke(o: String, f: Dictionary) -> bool:
 		return false
 	var a := rise(_best_province(f), 1.0 + _d("PROVOKE_REVOLT_SIZE_FACTOR", 0.5))
 	return not a.is_empty()
+
+
+## Peso do tipo na província: spawn_chance do tipo (factor × o factor de cada modifier cuja condição vale;
+## ROOT = a província, `CasusBelli.root_pid`). Condições que o jogo não conhece não aplicam o modifier.
+func spawn_weight(t: String, pid: int) -> float:
+	var sc: Variant = _val(_types.get(t, []), "spawn_chance", null)
+	if not (sc is Array) or cbs == null:
+		return 0.0
+	var o: String = map.provinces[pid].get("owner", "")
+	var est := _estate_of_type(t)     # rebeldes de um estamento (qizilbash, ghulams...): só quem o tem
+	if est != "" and cbs.estates and not cbs.estates.has(o, est):
+		return 0.0
+	var w := float(str(_val(sc, "factor", "1")))
+	cbs.root_pid = pid
+	for kv in sc:
+		if kv[0] != "modifier" or not (kv[1] is Array):
+			continue
+		var cond := []
+		var f := 1.0
+		for x in kv[1]:
+			if x[0] == "factor":
+				f = float(str(x[1]))
+			else:
+				cond.append(x)
+		if f != 1.0 and cbs.check_province(cond, pid, o, o) == true:
+			w *= f
+			if w == 0.0:
+				break
+	cbs.root_pid = -1
+	return w
+
+
+## Estamento citado no spawn_chance do tipo (estate = estate_x), "" se nenhum. APROXIMAÇÃO: o EU4 não diz
+## por que os rebeldes de estamento não aparecem em quem não tem o estamento; aqui eles exigem o estamento.
+var _type_estate := {}
+
+
+func _estate_of_type(t: String) -> String:
+	if not _type_estate.has(t):
+		var m := RegEx.create_from_string("estate = (estate_[a-z_]+)").search(
+				JSON.stringify(_val(_types.get(t, []), "spawn_chance", [])).replace('","', " = ").replace('"', ""))
+		_type_estate[t] = m.get_string(1) if m else ""
+	return _type_estate[t]
+
+
+## Heresia da facção: uma da lista `heretic` da religião (common/religions), fixa pela facção.
+func _heresy(rid: String, f: Dictionary) -> String:
+	var list := []
+	for grp in Eu4Data.merged("common/religions").values():
+		if grp is Array:
+			var r: Variant = _val(grp, rid, null)
+			if r is Array:
+				var h: Variant = _val(r, "heretic", [])
+				if h is Array:
+					for x in h:
+						list.append(str(x[1]) if x is Array else str(x))
+	if list.is_empty():
+		return str(map.religions.get(rid, {}).get("name", rid))
+	var k: String = list[absi(hash(str(f["type"]) + str(f.get("tag", "")) + rid)) % list.size()]
+	return Loc.t(k, k.capitalize())
