@@ -22,6 +22,8 @@ var clock: GameClock
 var army: Army
 var war: War
 var sieges := {}                  # pid -> {tag, days, status, level}
+var mothballed := {}              # pid -> true: forte desativado (sem manutenção)
+var power: MonarchPower           # main.gd define (desativar avisa a economia)
 var leaders: Leaders              # main.gd define (pontos de cerco do general somam ao dado)
 var _rules := {}
 var _rng := RandomNumberGenerator.new()
@@ -44,11 +46,64 @@ func _rule(k: String, d: float) -> float:
 
 func fort_level(pid: int) -> int:
 	var p: Dictionary = map.provinces[pid]
-	var lvl := map.building_mod(p, "fort_level")
+	var lvl := 0.0 if mothballed.has(pid) else map.building_mod(p, "fort_level")
 	var o: String = p["owner"]
 	if o != "" and int(map.countries.get(o, {}).get("capital", -1)) == pid:
 		lvl += float(_rules.get("statics", {}).get("capital_city", {}).get("fort_level", 1))
 	return int(lvl)
+
+
+# ------------------------------------------------------------------ desativar fortes (mothball)
+## Fortes desativados não pagam manutenção (FORT_MAINTENANCE_ECO_IRO) e aqui contam como sem forte
+## (APROXIMAÇÃO: no EU4 a guarnição cai MOTHBALLING_MONTHLY_DECREASE por mês até
+## MOTHBALLING_MINIMUM_STRENGTH e o forte perde a zona de controle; guarnição por força não existe).
+func has_fort_building(pid: int) -> bool:
+	return map.building_mod(map.provinces[pid], "fort_level") > 0.0
+
+
+## Motivo de não poder ligar/desligar o forte ("" = pode): só o dono que o controla, fora de cerco.
+func why_not_toggle(tag: String, pid: int) -> String:
+	if not has_fort_building(pid):
+		return Loc.s("Sem forte", "No fort")
+	if str(map.provinces[pid].get("owner", "")) != tag or (war and war.controller_of(pid) != tag):
+		return Loc.t("FORT_MAINTENANCE_LOCK_NONC", "Só os fortes que você controla.")
+	if sieges.has(pid):
+		return Loc.t("FORT_MAINTENANCE_LOCK_SIEGE", "Não durante um cerco.")
+	return ""
+
+
+func set_mothballed(tag: String, pid: int, on: bool) -> bool:
+	if why_not_toggle(tag, pid) != "" or mothballed.has(pid) == on:
+		return false
+	if on:
+		mothballed[pid] = true
+	else:
+		mothballed.erase(pid)
+	if power:
+		power.invalidate(tag)
+	return true
+
+
+## Desativa (`on`) ou ativa todos os fortes do país; devolve quantos mudaram.
+func set_all_mothballed(tag: String, on: bool) -> int:
+	var n := 0
+	for p in map.provinces_of(tag):
+		if set_mothballed(tag, int(p["id"]), on):
+			n += 1
+	return n
+
+
+## [ativos, total] dos fortes (construções) do país.
+func fort_counts(tag: String) -> Array:
+	var act := 0
+	var tot := 0
+	for p in map.provinces_of(tag):
+		var pid := int(p["id"])
+		if has_fort_building(pid):
+			tot += 1
+			if not mothballed.has(pid):
+				act += 1
+	return [act, tot]
 
 
 func garrison(pid: int) -> float:     # em milhares

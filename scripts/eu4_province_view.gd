@@ -128,15 +128,18 @@ func setup(g: Eu4Gui, m: MapView, inst: Institutions) -> bool:
 	_tip("development_icon", Loc.t("DEVELOPMENT", "Desenvolvimento"))
 	_off = Loc.s("Ainda não existe neste jogo", "Not in this game yet")
 	_setup_state()
-	for n in ["inc_autonomy_button", "dec_autonomy_button", "fort_maintenance_checkbox",
-			"select_allied_objective"]:
+	for n in ["inc_autonomy_button", "dec_autonomy_button", "select_allied_objective"]:
 		var b := _n(n) as BaseButton
 		if b:
 			Eu4UnitPanel._set_enabled(b, false)
 			b.tooltip_text = _off
 	var cb := _n("fort_maintenance_checkbox") as BaseButton
-	if cb:
+	if cb:              # marcada = forte mantido; desmarcar desativa (mothball)
 		cb.button_pressed = true
+		cb.pressed.connect(func():     # o .gui pode trazer como botão comum: alterna pelo estado
+			if siege and power and pid >= 0:
+				siege.set_mothballed(power.player, pid, not siege.mothballed.has(pid))
+				show_province(pid))
 	_txt("select_allied_objective", Loc.t("NO_OBJECTIVE", "Sem objetivo"))
 	for kind in [["tax_base_increase_button", "tax"], ["prod_base_increase_button", "production"],
 			["mp_base_increase_button", "manpower"]]:
@@ -591,8 +594,17 @@ func show_province(id: int) -> void:
 	_txt("sailor_value", "0")
 	# forte
 	var lvl := siege.fort_level(id) if siege else 0
-	_show("building_fort", lvl > 0)
-	_show("no_building_fort", lvl == 0)
+	var has_fort := siege != null and siege.has_fort_building(id)
+	_show("building_fort", lvl > 0 or has_fort)
+	_show("no_building_fort", lvl == 0 and not has_fort)
+	var fcb := _n("fort_maintenance_checkbox") as BaseButton
+	if fcb and siege:
+		var why := siege.why_not_toggle(power.player if power else "", id)
+		Eu4UnitPanel._set_enabled(fcb, why == "")
+		fcb.set_pressed_no_signal(not siege.mothballed.has(id))
+		fcb.tooltip_text = Loc.t("FORT_MAINTENANCE_MODIFIER", "Manutenção do forte") + ": " + (
+				Loc.s("desativado", "mothballed") if siege.mothballed.has(id) else Loc.s("mantido", "maintained")) \
+				+ ("\n" + why if why != "" else "")
 	_show("province_view_fort_nr_bg", lvl > 0)
 	_show("fort_number", lvl > 0)
 	_txt("fort_number", str(lvl))

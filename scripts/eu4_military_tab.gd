@@ -37,7 +37,7 @@ const TYPE_FRAMES := {"unit_type_infantry": 0, "unit_type_cavalry": 1, "unit_typ
 ## Botões de coisas que o jogo ainda não tem: apagados (cinza), com a dica.
 const TODO_BUTTONS := ["button_recruit_conquistador", "button_recruit_admiral",
 		"button_recruit_explorer", "button_makeconsortgeneral",
-		"mothball_all", "activate_all", "slacken_button", "automatic_full_maintenance_checkbox"]
+		"slacken_button", "automatic_full_maintenance_checkbox"]
 const HIDE := ["CoCbackground", "naval_doctrine_button", "army_professionalism", "button_makeconsortgeneral"]
 
 var view: Eu4CountryView
@@ -74,6 +74,12 @@ func setup(v: Eu4CountryView) -> bool:
 		rg.pressed.connect(func():
 			if view.leaders and view.leaders.recruit(view.player) >= 0:
 				view.refresh())
+	for mo in [["mothball_all", true], ["activate_all", false]]:
+		var fb := root.find_child(mo[0], true, false) as BaseButton
+		if fb:
+			fb.pressed.connect(func():
+				if siege and siege.set_all_mothballed(view.player, mo[1]) > 0:
+					view.refresh())
 	for who in ["ruler", "heir"]:
 		var mb := root.find_child("button_make%sgeneral" % who, true, false) as BaseButton
 		if mb:
@@ -175,15 +181,14 @@ func fill(tag: String) -> void:
 	for n in (["navy_tradition_value"] if tr == null else []) + ["naval_morale_value", "naval_support_limit_value", "ship_durability_value",
 			"naval_engagement_value"]:
 		view._txt(root, n, "—", nyet)
-	# fortes: todos ativos (desativar ainda não existe)
-	var forts := 0
-	var cap := int(map.countries[tag].get("capital", -1))
-	if siege:
-		for p in map.provinces_of(tag):
-			var pid := int(p["id"])
-			if siege.fort_level(pid) > (1 if pid == cap else 0):
-				forts += 1
-	view._txt(root, "mothball_label", "%d/%d" % [forts, forts])
+	# fortes ativos/total; desativar/ativar todos (só o jogador)
+	var fc: Array = siege.fort_counts(tag) if siege else [0, 0]
+	view._txt(root, "mothball_label", "%d/%d" % [int(fc[0]), int(fc[1])])
+	for mo in [["mothball_all", int(fc[0]) > 0], ["activate_all", int(fc[0]) < int(fc[1])]]:
+		var fb := root.find_child(mo[0], true, false) as BaseButton
+		if fb:
+			Eu4Gui.set_enabled(fb, siege != null and tag == view.player and mo[1])
+			fb.tooltip_text = Loc.t(str(mo[0]).to_upper(), "")
 	_fill_leaders(tag)
 
 

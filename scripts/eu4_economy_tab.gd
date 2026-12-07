@@ -223,7 +223,7 @@ func fill(tag: String) -> void:
 			+ Loc.s(" (salário +0,5% por ano desde 1444, + inflação)", " (salary +0.5% per year since 1444, + inflation)"),
 			"interest": Loc.s("%d empréstimo(s), dívida de %s ducados", "%d loan(s), debt of %s ducats") \
 					% [eco.loan_count(tag), AdvisorsWindow._n(eco.debt(tag))],
-			"forts": Loc.rich("FORT_MAINTENANCE_ECO_IRO", {"PAID": str(eco.forts_paid(tag)), "MOTH": "0"},
+			"forts": Loc.rich("FORT_MAINTENANCE_ECO_IRO", {"PAID": str(eco.forts_paid(tag) + eco.forts_mothballed(tag)), "MOTH": str(eco.forts_mothballed(tag))},
 					"Pagamos a manutenção de $PAID$ fortes, $MOTH$ desativados."),
 			"diplomatic": Loc.t("EXPENSEVASSAL", "Taxa paga ao suserano") if eco.vassal_fee(tag) > 0.0 else Loc.s("Nenhum", "None"),
 			"corruption": Loc.s("Corrupção atual: %s (a barra cheia gasta 0,05 ducado por desenvolvimento e tira 1 por ano)",

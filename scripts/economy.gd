@@ -216,6 +216,14 @@ func fort_maintenance(tag: String) -> float:
 	return float(_forts(tag)[1])
 
 
+## Quantos fortes do país estão desativados.
+func forts_mothballed(tag: String) -> int:
+	if army == null or army.siege == null:
+		return 0
+	var c: Array = army.siege.fort_counts(tag)
+	return int(c[1]) - int(c[0])
+
+
 ## Quantos fortes o país paga.
 func forts_paid(tag: String) -> int:
 	return int(_forts(tag)[0])
@@ -232,6 +240,8 @@ func _forts(tag: String) -> Array:
 		if l <= 0.0:
 			continue
 		if army and army.war and army.war.controller_of(pid) != tag:
+			continue
+		if army and army.siege and army.siege.mothballed.has(pid):
 			continue
 		n += 1
 		lvl += l
