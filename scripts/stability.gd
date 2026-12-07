@@ -94,7 +94,7 @@ func effects(tag: String) -> Dictionary:
 
 func cost(tag: String) -> int:
 	return roundi(float(_rules.get("ps_boost_stability", 100)) \
-			* maxf(0.0, 1.0 + power.modifier(tag, "stability_cost_modifier")))
+			* maxf(0.0, 1.0 + power.power_cost(tag, "stability_cost_modifier")))
 
 
 ## Motivo de não poder aumentar ("" = pode).

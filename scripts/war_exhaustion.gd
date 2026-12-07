@@ -140,7 +140,7 @@ func monthly_parts(tag: String) -> Array:
 
 func reduce_cost(tag: String) -> int:
 	return roundi(float(Eu4Data.define("NCountry", "PS_REDUCE_WAREXHAUSTION", 75)) \
-			* maxf(0.0, 1.0 + power.modifier(tag, "reduce_war_exhaustion_cost")))
+			* maxf(0.0, 1.0 + power.power_cost(tag, "reduce_war_exhaustion_cost")))
 
 
 func why_not_reduce(tag: String) -> String:

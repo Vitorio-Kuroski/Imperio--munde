@@ -53,6 +53,7 @@ var gui: Eu4Gui
 var map: MapView
 var army: Army
 var leaders: Leaders               # main.gd define (general do exército)
+var fmt_mods: Callable              # efeitos -> texto (traços dos generais)
 var player := ""
 var id := -1
 var _main: Control
@@ -483,6 +484,8 @@ func _fill_leader(a: Dictionary, mine: bool) -> void:
 %s %d · %s %d · %s %d · %s %d" % [l["name"], Loc.t("FIRE", "Fogo"), int(l["fire"]),
 					Loc.t("SHOCK", "Choque"), int(l["shock"]), Loc.t("MANEUVER", "Manobra"), int(l["maneuver"]),
 					Loc.t("SIEGE", "Cerco"), int(l["siege"])]
+			if not l.get("traits", []).is_empty():
+				ty.tooltip_text += "\n" + leaders.traits_text(l, fmt_mods)
 	var lb := _find(_card, "leader_button") as BaseButton
 	if lb:
 		var free := leaders.best_free(a["tag"]) if leaders else {}

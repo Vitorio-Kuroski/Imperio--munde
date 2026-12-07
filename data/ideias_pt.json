@@ -195,6 +195,7 @@
   "global_tariffs": "tarifas coloniais"
  },
  "absolutos": [
+  "min_autonomy",
   "land_morale_abs",
   "prestige",
   "devotion",

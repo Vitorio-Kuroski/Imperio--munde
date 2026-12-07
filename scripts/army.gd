@@ -57,6 +57,7 @@ var war: War                      # main.gd define (guerras: entrar em terra ini
 var war_exhaustion: WarExhaustion # main.gd define (perdas por atrito somam cansaço)
 var combat: Combat                # Combat.setup define
 var siege: Siege                  # Siege.setup define
+var leaders: Leaders              # main.gd define (traços dos generais: movement_speed, land_attrition)
 var discovery: Discovery          # main.gd define (Terra Incógnita: só entra em terra de inimigo)
 var _day := 0                     # dias desde o início (ordem de chegada nas províncias)
 var _fl_version := -1
@@ -505,11 +506,12 @@ func find_path(tag: String, from: int, to: int) -> Array:
 	return out
 
 
-func hop_days(tag: String, from: int, to: int) -> int:
+func hop_days(tag: String, from: int, to: int, id := -1) -> int:
 	var d := _center(from).distance_to(_center(to))
 	if d > map.map_w * 0.5:            # volta ao mundo (borda do mapa)
 		d = map.map_w - d
-	var speed := _rule("infantry_speed", 0.7) * PX_PER_SPEED * maxf(0.1, 1.0 + power.modifier(tag, "movement_speed"))
+	var speed := _rule("infantry_speed", 0.7) * PX_PER_SPEED * maxf(0.1, 1.0 + power.modifier(tag, "movement_speed")
+			+ (leaders.army_mod(id, "movement_speed") if leaders and id >= 0 else 0.0))
 	return maxi(1, roundi(d / speed * float(_terrain.get(map.provinces[to].get("terrain", ""), 1.0))))
 
 
@@ -528,7 +530,7 @@ func move(id: int, to: int) -> bool:
 	a["path"] = path
 	if not keep_progress:
 		a["days"] = 0
-		a["need"] = hop_days(a["tag"], int(a["loc"]), int(path[0]))
+		a["need"] = hop_days(a["tag"], int(a["loc"]), int(path[0]), int(a["id"]))
 	moved.emit()
 	return true
 
@@ -540,7 +542,7 @@ func eta(a: Dictionary) -> int:
 	var d := int(a["need"]) - int(a["days"])
 	var prev := int(a["path"][0])
 	for i in range(1, a["path"].size()):
-		d += hop_days(a["tag"], prev, int(a["path"][i]))
+		d += hop_days(a["tag"], prev, int(a["path"][i]), int(a["id"]))
 		prev = int(a["path"][i])
 	return d
 
@@ -565,7 +567,7 @@ func _on_day() -> void:
 				if not can_enter(a["tag"], int(a["path"][0])):      # a fronteira fechou no caminho
 					a["path"] = []
 				else:
-					a["need"] = hop_days(a["tag"], int(a["loc"]), int(a["path"][0]))
+					a["need"] = hop_days(a["tag"], int(a["loc"]), int(a["path"][0]), int(a["id"]))
 			any = true
 	# recrutamento
 	var done := []
@@ -659,7 +661,7 @@ func retreat(id: int) -> void:
 		return
 	a["path"] = path
 	a["days"] = 0
-	a["need"] = hop_days(tag, start, int(path[0]))
+	a["need"] = hop_days(tag, start, int(path[0]), id)
 	a["retreat"] = true
 	moved.emit()
 
@@ -722,6 +724,9 @@ func _attrition() -> void:
 		var att: float = done[key]
 		if att <= 0.0:
 			continue
+		# land_attrition do país e do traço do general
+		att *= maxf(0.0, 1.0 + power.modifier(a["tag"], "land_attrition")
+				+ (leaders.army_mod(int(a["id"]), "land_attrition") if leaders else 0.0))
 		var lost := 0.0
 		for r in a["regs"]:
 			lost += float(r["str"]) * att / 100.0

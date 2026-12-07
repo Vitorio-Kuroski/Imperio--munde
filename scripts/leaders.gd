@@ -26,7 +26,8 @@ var power: MonarchPower
 var army: Army
 var war: War
 var tradition: Tradition
-var leaders := {}                # id -> {id, tag, name, type, fire, shock, maneuver, siege, birth, since, army}
+var leaders := {}                # id -> {id, tag, name, type, fire, shock, maneuver, siege, birth, since, army, traits}
+var personalities := {}          # traço -> {allow: árvore, mods: {chave: número}} (common/leader_personalities)
 var _next := 1
 var _rng := RandomNumberGenerator.new()
 var _names := {}                 # tag -> [primeiros nomes, sobrenomes]
@@ -40,8 +41,104 @@ func setup(m: MapView, c: GameClock, pw: MonarchPower, a: Army, w: War, tr: Trad
 	war = w
 	tradition = tr
 	_rng.seed = 1444
+	_load_personalities()
 	_history()
 	clock.month_passed.connect(_on_month)
+
+
+func _load_personalities() -> void:
+	var lp := Eu4Data.merged("common/leader_personalities")
+	for id in lp:
+		if not (lp[id] is Array):
+			continue
+		var p := {"allow": [], "mods": {}}
+		for kv in lp[id]:
+			if str(kv[0]) == "allow" and kv[1] is Array:
+				p["allow"] = kv[1]
+			elif str(kv[1]).is_valid_float():
+				p["mods"][str(kv[0])] = float(kv[1])
+		personalities[str(id)] = p
+
+
+## O traço vale para o general no exército `army_id`? (allow: is_admiral, always, <tipo>_fraction).
+func trait_allowed(t: String, army_id: int) -> bool:
+	if not personalities.has(t):
+		return false
+	var a: Dictionary = army.armies.get(army_id, {})
+	for kv in personalities[t]["allow"]:
+		var k := str(kv[0])
+		var v := str(kv[1])
+		if k == "is_admiral":
+			if v == "yes":
+				return false
+		elif k == "always":
+			if v != "yes":
+				return false
+		elif k.ends_with("_fraction"):
+			var ty := k.trim_suffix("_fraction")
+			if not ty in ["infantry", "cavalry", "artillery"] or a.is_empty() or a["regs"].is_empty():
+				return false
+			var n := 0
+			for r in a["regs"]:
+				if r["type"] == ty:
+					n += 1
+			if float(n) / float(a["regs"].size()) < float(v):
+				return false
+		else:
+			return false
+	return true
+
+
+## Efeitos somados dos traços do general.
+func trait_mods(l: Dictionary) -> Dictionary:
+	var out := {}
+	for t in l.get("traits", []):
+		var m: Dictionary = personalities.get(t, {}).get("mods", {})
+		for k in m:
+			out[k] = float(out.get(k, 0.0)) + float(m[k])
+	return out
+
+
+## Efeito `key` do traço do general do exército (0 sem general).
+func army_mod(army_id: int, key: String) -> float:
+	var l := of_army(army_id)
+	return float(trait_mods(l).get(key, 0.0)) if not l.is_empty() else 0.0
+
+
+## Depois de vencer uma batalha, o general de cada exército vencedor sem traço ganha um com
+## LEADER_GAIN_PERSONALITY_BASE_CHANCE (20%) (APROXIMAÇÃO: a regra do motor não está nos arquivos),
+## sorteado entre os que o `allow` permite para o exército dele.
+func battle_won(ids: Array) -> void:
+	var chance := _d("NMilitary", "LEADER_GAIN_PERSONALITY_BASE_CHANCE", 20.0)
+	for id in ids:
+		var l := of_army(int(id))
+		if l.is_empty() or not l.get("traits", []).is_empty() or _rng.randf() * 100.0 >= chance:
+			continue
+		var opts := []
+		for t in personalities:
+			if trait_allowed(t, int(id)):
+				opts.append(t)
+		if not opts.is_empty():
+			l["traits"] = [opts[_rng.randi_range(0, opts.size() - 1)]]
+			if l["tag"] == power.player:
+				changed.emit(l["tag"])
+
+
+## Dica dos traços: nome e efeitos (`fmt_mods` = o formatador da janela de ideias).
+func traits_text(l: Dictionary, fmt_mods: Callable) -> String:
+	var out := []
+	for t in l.get("traits", []):
+		var s := trait_name(t)
+		var m: Dictionary = personalities.get(t, {}).get("mods", {})
+		if not m.is_empty() and fmt_mods.is_valid():
+			s += "\n" + str(fmt_mods.call(m))
+		out.append(s)
+	return "\n".join(out)
+
+
+## Nome do traço (localização do EU4).
+static func trait_name(t: String) -> String:
+	return Loc.t(t, t.trim_suffix("_personality").capitalize())
 
 
 func _d(block: String, k: String, def: float) -> float:
@@ -83,6 +180,8 @@ func _history() -> void:
 				var id := _add(tag, l.get("name", "?").replace("\"", ""), int(l.get("fire", "0")),
 						int(l.get("shock", "0")), int(l.get("manuever", l.get("maneuver", "0"))), int(l.get("siege", "0")))
 				leaders[id]["since"] = dn / 10000
+				if personalities.has(l.get("personality", "")):
+					leaders[id]["traits"] = [l["personality"]]
 
 
 func _add(tag: String, name: String, f: int, s: int, m: int, sg: int) -> int:
@@ -90,7 +189,7 @@ func _add(tag: String, name: String, f: int, s: int, m: int, sg: int) -> int:
 	_next += 1
 	var age := int(_d("NMilitary", "LEADER_MINIMUM_AGE", 16)) + _rng.randi_range(0, int(_d("NMilitary", "LEADER_MAX_RANDOM_YEARS", 25)))
 	leaders[id] = {"id": id, "tag": tag, "name": name, "type": "general", "fire": f, "shock": s,
-			"maneuver": m, "siege": sg, "birth": clock.year - age, "since": clock.year, "army": -1}
+			"maneuver": m, "siege": sg, "birth": clock.year - age, "since": clock.year, "army": -1, "traits": []}
 	return id
 
 
@@ -114,7 +213,7 @@ func upkeep(tag: String) -> float:
 
 
 func cost(tag: String) -> int:
-	return roundi(_d("NCountry", "PS_BUY_GENERAL", 50) * maxf(0.0, 1.0 + power.modifier(tag, "leader_cost")))
+	return roundi(_d("NCountry", "PS_BUY_GENERAL", 50) * maxf(0.0, 1.0 + power.power_cost(tag, "leader_cost")))
 
 
 func of_army(army_id: int) -> Dictionary:

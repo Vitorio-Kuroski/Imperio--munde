@@ -100,7 +100,7 @@ func tech_cost(tag: String, cat: String) -> int:
 	var g: String = map.countries.get(tag, {}).get("tech_group", "")
 	var mod := float(map.tech_groups[g]["cost_modifier"]) if map.tech_groups.has(g) else 0.0
 	var ahead := maxi(0, int(techs[nxt]["year"]) - clock.year)
-	var ideas_mod := modifier(tag, "technology_cost") + modifier(tag, cat + "_tech_cost_modifier")
+	var ideas_mod := power_cost(tag, "technology_cost") + modifier(tag, cat + "_tech_cost_modifier")
 	var inst_pen := institutions.tech_penalty(tag, techs[nxt]) if institutions else 0.0
 	return roundi(BASE_TECH_COST * (1.0 + mod) * (1.0 + AHEAD_PENALTY * ahead) * maxf(0.1, 1.0 + ideas_mod)
 			* (1.0 + inst_pen))
@@ -151,7 +151,7 @@ func national_unlocked(tag: String) -> int:
 
 
 func idea_cost(tag: String) -> int:
-	return roundi(IDEA_COST * maxf(0.1, 1.0 + modifier(tag, "idea_cost")))
+	return roundi(IDEA_COST * maxf(0.1, 1.0 + power_cost(tag, "idea_cost")))
 
 
 func can_adopt(tag: String, gid: String) -> bool:
@@ -205,16 +205,23 @@ func modifier(tag: String, key: String) -> float:
 		v += war_exhaustion.effect(tag, key)
 	if tradition:
 		v += tradition.effect(tag, key)
+	if economy:
+		v += economy.effect(tag, key)
 	return v
+
+
+## all_power_cost (corrupção...) soma aos modificadores de custo de cada gasto de pontos.
+func power_cost(tag: String, key: String) -> float:
+	return modifier(tag, key) + modifier(tag, "all_power_cost")
 
 
 func all_modifiers(tag: String) -> Dictionary:
 	if not _mods_cache.has(tag):
 		_mods_cache[tag] = _sum_mods(tag)
-	if prestige == null and stability == null and legitimacy == null and estates == null and war_exhaustion == null and tradition == null:
+	if prestige == null and stability == null and legitimacy == null and estates == null and war_exhaustion == null and tradition == null and economy == null:
 		return _mods_cache[tag]
 	var out: Dictionary = _mods_cache[tag].duplicate()
-	for sys in [prestige, stability, legitimacy, estates, war_exhaustion, tradition]:
+	for sys in [prestige, stability, legitimacy, estates, war_exhaustion, tradition, economy]:
 		if sys:
 			var pe: Dictionary = sys.effects(tag)
 			for k in pe:

@@ -214,7 +214,10 @@ func _fill_leaders(tag: String) -> void:
 			ty.set_frame(0)
 			ty.tooltip_text = Loc.t("GENERAL", "General")
 		Eu4CountryView._hide(row, "leader_gender")
-		Eu4CountryView._hide(row, "leader_personality")
+		var pi := row.find_child("leader_personality", true, false) as Control   # GFX_idea_unknown do .gui; dica com o traço
+		if pi:
+			pi.visible = not l.get("traits", []).is_empty()
+			pi.tooltip_text = ld.traits_text(l, view.fmt_mods)
 		Eu4CountryView._hide(row, "leader_detach")
 		view._txt(row, "leader_name", str(l["name"]), Loc.s("%s, %d anos", "%s, age %d") % [l["name"], ld.age(l)])
 		var aid := int(l["army"])

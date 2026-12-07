@@ -193,6 +193,7 @@ func _setup() -> void:
 	cbs.tradition = tradition
 	leaders.setup(map, clock, power, army, war, tradition)
 	combat.leaders = leaders
+	army.leaders = leaders
 	siege.leaders = leaders
 	war_ai.setup(map, clock, power, army, war)
 	peace.setup(map, clock, power, diplomacy, war, economy, army, prestige, cbs)
@@ -311,6 +312,7 @@ func _setup_eu4_hud() -> void:
 	eu4_hud.prestige = prestige
 	eu4_hud.stability = stability
 	eu4_hud.war_exhaustion = war_exhaustion
+	eu4_hud.fmt_mods = ideas_window.fmt_mods
 	eu4_hud.legitimacy = legitimacy
 	ui.add_child(eu4_hud)
 	ui.move_child(eu4_hud, 0)            # atrás dos painéis e janelas
@@ -438,6 +440,7 @@ func _setup_eu4_hud() -> void:
 	ui.add_child(unit_panel)
 	ui.move_child(unit_panel, 4)
 	unit_panel.leaders = leaders
+	unit_panel.fmt_mods = ideas_window.fmt_mods
 	if unit_panel.setup(g, map, army):
 		unit_panel.closed.connect(func(): _select_army(-1))
 		unit_panel.goto.connect(func(pid: int):

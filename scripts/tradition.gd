@@ -106,11 +106,11 @@ func add_navy(tag: String, v: float) -> void:
 
 
 ## Ganho de uma batalha em terra: `inflicted` = homens que o lado matou, `start` = homens com que começou.
-func battle_gain(tag: String, inflicted: float, start: float) -> float:
+func battle_gain(tag: String, inflicted: float, start: float, extra := 0.0) -> float:
 	if start <= 0.0 or inflicted <= 0.0:
 		return 0.0
 	var base := float(Eu4Data.define("NMilitary", "TRADITION_GAIN_LAND", 20.0))
-	return minf(base, base * inflicted / start) * maxf(0.0, 1.0 + power.modifier(tag, "army_tradition_from_battle"))
+	return minf(base, base * inflicted / start) * maxf(0.0, 1.0 + power.modifier(tag, "army_tradition_from_battle") + extra)
 
 
 func effect(tag: String, key: String) -> float:

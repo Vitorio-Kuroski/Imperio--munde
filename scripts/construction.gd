@@ -220,7 +220,7 @@ func dev_cost(tag: String, pid: int) -> int:
 	for d in range(10, dev + 1):            # 3% por ponto acima de 9, dobrando a cada 10
 		scaled += DEV_SCALED * float(1 + (d - 10) / 10)
 	var terr := float(map.terrains.get(p.get("terrain", ""), {}).get("local_development_cost", 0.0))
-	var mod := power.modifier(tag, "development_cost") + terr + local_mod(pid, "local_development_cost") + scaled
+	var mod := power.power_cost(tag, "development_cost") + terr + local_mod(pid, "local_development_cost") + scaled
 	return maxi(1, roundi(DEV_BASE_COST * maxf(0.1, 1.0 + mod)))
 
 

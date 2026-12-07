@@ -64,6 +64,10 @@ var _counted_version := -1
 var _base := {}                        # tag -> {"tax", "prod", "gold" (unidades), "dev"} por ano
 var _overlord := {}                    # vassalo -> suserano que recebe a taxa
 var _vassals := {}                     # suserano -> [vassalos que pagam]
+## Efeitos da corrupção de mecânicas que o país não tem (fora da dica).
+const MECHANIC_ONLY := ["monthly_russian_modernization", "monthly_ottoman_decadence",
+		"monthly_arabic_trade_influence_power", "monthly_authority_power", "monthly_heir_claim_increase"]
+var _cor_mods := {}                    # modificador estático `corruption` (efeito com 100 de corrupção)
 var _inc_cache := {}                   # tag -> income() (limpo todo mês e quando os efeitos mudam)
 
 
@@ -74,6 +78,9 @@ func setup(m: MapView, c: GameClock, pw: MonarchPower, adv: Advisors) -> void:
 	advisors = adv
 	for tag in map.countries:
 		treasury[tag] = START_TREASURY
+	_cor_mods = WarExhaustion._nums(Eu4Data.merged("common/static_modifiers").get("corruption", []))
+	if _cor_mods.is_empty():          # sem os dados importados: o principal efeito do EU4
+		_cor_mods = {"all_power_cost": 1.0, "min_autonomy": 50.0}
 	_recount()
 	clock.month_passed.connect(_on_month)
 	clock.year_passed.connect(_on_year)
@@ -303,7 +310,7 @@ func _add_inflation(tag: String, v: float) -> void:
 
 
 func reduce_inflation_cost(tag: String) -> int:
-	return roundi(REDUCE_INFLATION_COST * maxf(0.0, 1.0 + power.modifier(tag, "reduce_inflation_cost")))
+	return roundi(REDUCE_INFLATION_COST * maxf(0.0, 1.0 + power.power_cost(tag, "reduce_inflation_cost")))
 
 
 func can_reduce_inflation(tag: String) -> bool:
@@ -322,6 +329,47 @@ func reduce_inflation(tag: String) -> bool:
 
 func corruption_of(tag: String) -> float:
 	return float(corruption.get(tag, 0.0))
+
+
+## Efeitos da corrupção = modificador estático `corruption` × corrupção ÷ 100 (fora do cache do
+## MonarchPower, como o prestígio): +1% em todos os custos de pontos por ponto de corrupção...
+func effect(tag: String, key: String) -> float:
+	var c := corruption_of(tag)
+	return float(_cor_mods.get(key, 0.0)) * c / 100.0 if c > 0.0 else 0.0
+
+
+func effects(tag: String) -> Dictionary:
+	var out := {}
+	var c := corruption_of(tag)
+	if c > 0.0:
+		for k in _cor_mods:
+			out[k] = float(_cor_mods[k]) * c / 100.0
+	return out
+
+
+## Dica da corrupção como a do EU4 (CORRUPTION_IRO: atual, mudança anual e as parcelas;
+## CORRUPTION_DRO e os efeitos). `fmt_mods` formata os efeitos (o da janela de ideias).
+func corruption_tooltip(tag: String, fmt_mods: Callable) -> String:
+	var yc := power.modifier(tag, "yearly_corruption")
+	var ro := -float(root_out.get(tag, 0.0))
+	var why := ""
+	if yc != 0.0:
+		why += "%s: %s\n" % [Loc.modifier("yearly_corruption"), AdvisorsWindow._n(yc, true)]
+	if ro != 0.0:
+		why += "%s: %s\n" % [Loc.s("Combate à corrupção", "Root out corruption"), AdvisorsWindow._n(ro, true)]
+	var t := Loc.rich("CORRUPTION_IRO", {"CURR": AdvisorsWindow._n(corruption_of(tag)),
+			"CHANGE": AdvisorsWindow._n(yc + ro, true), "WHY": why},
+			"Corrupção: $CURR$\nMuda $CHANGE$ por ano por:\n$WHY$")
+	var e := effects(tag)
+	for k in e.keys():                # como o EU4: só o que vale para o país
+		if k.ends_with("_loyalty_modifier"):
+			if power.estates == null or not power.estates.has(tag, "estate_" + k.trim_suffix("_loyalty_modifier")):
+				e.erase(k)
+		elif k in MECHANIC_ONLY or (k == "imperial_mandate" and map.celestial_emperor != tag):
+			e.erase(k)
+	if not e.is_empty() and fmt_mods.is_valid():
+		t += "\n" + Loc.t("CORRUPTION_DRO", "Este nível de corrupção dá os efeitos:") + "\n" + str(fmt_mods.call(e))
+	return t
 
 
 func can_debase(tag: String) -> bool:

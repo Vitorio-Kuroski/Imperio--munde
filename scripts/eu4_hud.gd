@@ -38,6 +38,7 @@ var prestige: Prestige             # opcional (prestígio na barra)
 var stability: Stability           # opcional (estabilidade na barra)
 var war_exhaustion: WarExhaustion  # opcional (a topbar.gui não tem o cansaço: vai na dica da estabilidade)
 var legitimacy: Legitimacy         # opcional (legitimidade/tradição republicana/devoção na barra)
+var fmt_mods: Callable              # formata efeitos (dica da corrupção)
 var player := ""
 var _flag_tag := ""
 var _dev_version := -1
@@ -178,6 +179,7 @@ func refresh() -> void:
 			AdvisorsWindow._n(economy.inflation_of(player)),
 			Loc.s(" · EM FALÊNCIA", " · BANKRUPT") if economy.is_bankrupt(player) else ""])
 	_text("text_corruption", AdvisorsWindow._n(economy.corruption_of(player)))
+	_tip("text_corruption", economy.corruption_tooltip(player, fmt_mods))
 	for cat in ["adm", "dip", "mil"]:
 		_text("text_" + cat.to_upper(), str(power.points(player, cat)))
 	# ainda não simulados no jogo

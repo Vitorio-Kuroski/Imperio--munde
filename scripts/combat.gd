@@ -205,6 +205,8 @@ func _step(b: Dictionary) -> void:
 		gen = [leaders.best_of(b["sides"][0]), leaders.best_of(b["sides"][1])]
 	var gp := [int(gen[0].get(phase, 0)), int(gen[1].get(phase, 0))]
 	b["leaders"] = [str(gen[0].get("name", "")), str(gen[1].get("name", ""))]
+	# traços do general (fire_damage, shock_damage_received, <tipo>_power, morale_damage...)
+	var gm := [leaders.trait_mods(gen[0]) if leaders else {}, leaders.trait_mods(gen[1]) if leaders else {}]
 	var lines := []
 	for s in 2:
 		var tag: String = b["tags"][s]
@@ -229,9 +231,17 @@ func _step(b: Dictionary) -> void:
 			var mult := tech_value(tag, str(r["type"]) + "_" + phase)
 			if i >= lines[s][0].size():
 				mult *= 0.5                  # artilharia de trás
+			var otag: String = tgt[1]
 			var men := base * mult * float(r["str"]) * (1.0 + _rule("war_length_damage_modifier", 0.01) * day) \
 					* maxf(0.0, 1.0 + power.modifier(tag, "discipline"))
-			hits[o].append([tgt[0], men, men / 540.0 * army.max_morale(tag)])
+			men *= maxf(0.0, 1.0 + _gm(gm[s], "discipline")) \
+					* maxf(0.0, 1.0 + power.modifier(tag, str(r["type"]) + "_power") + _gm(gm[s], str(r["type"]) + "_power")) \
+					* maxf(0.0, 1.0 + power.modifier(tag, phase + "_damage") + _gm(gm[s], phase + "_damage")) \
+					* maxf(0.0, 1.0 + power.modifier(otag, phase + "_damage_received") + _gm(gm[o], phase + "_damage_received"))
+			var mor := men / 540.0 * army.max_morale(tag) \
+					* maxf(0.0, 1.0 + power.modifier(tag, "morale_damage") + _gm(gm[s], "morale_damage")) \
+					* maxf(0.0, 1.0 + power.modifier(otag, "morale_damage_received") + _gm(gm[o], "morale_damage_received"))
+			hits[o].append([tgt[0], men, mor])
 	for s in 2:
 		for h in hits[s]:
 			var r: Dictionary = h[0]
@@ -258,6 +268,10 @@ func _step(b: Dictionary) -> void:
 		_end(b, 0, true)
 	elif day == 0 and men[1] >= men[0] * over:
 		_end(b, 1, true)
+
+
+static func _gm(m: Dictionary, k: String) -> float:
+	return float(m.get(k, 0.0))
 
 
 func _men_ids(ids: Array) -> float:
@@ -296,9 +310,15 @@ func _end(b: Dictionary, w: int, overrun := false) -> void:
 	if tradition:          # cada lado pelas baixas que causou ÷ homens com que começou
 		for s in 2:
 			var tg: String = b["tags"][s]
-			tradition.add(tg, tradition.battle_gain(tg, float(losses[1 - s]), float(b["start_men"][s])))
+			var g := leaders.best_of(b["sides"][s]) if leaders else {}
+			var extra := _gm(leaders.trait_mods(g), "army_tradition_from_battle") if leaders else 0.0
+			tradition.add(tg, tradition.battle_gain(tg, float(losses[1 - s]), float(b["start_men"][s]), extra))
+	if leaders:
+		leaders.battle_won(b["sides"][w])
 	if prestige:
-		var gain := minf(_rule("prestige_from_land", 10), enemy_k / 2.0)
+		var wg := leaders.best_of(b["sides"][w]) if leaders else {}
+		var gain := minf(_rule("prestige_from_land", 10), enemy_k / 2.0) \
+				* maxf(0.0, 1.0 + power.modifier(wt, "prestige_from_land") + (_gm(leaders.trait_mods(wg), "prestige_from_land") if leaders else 0.0))
 		prestige.add(wt, gain)
 		prestige.add(lt, -gain / 2.0)
 	war.add_battle(wt, lt, enemy_k)
