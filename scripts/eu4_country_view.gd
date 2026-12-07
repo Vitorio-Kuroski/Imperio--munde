@@ -78,6 +78,7 @@ var manpower: Manpower              # main.gd define (efetivo)
 var prestige: Prestige              # main.gd define (prestígio)
 var stability: Stability            # main.gd define (estabilidade)
 var war_exhaustion: WarExhaustion   # main.gd define (cansaço de guerra)
+var tradition: Tradition            # main.gd define (tradição militar/naval)
 var army: Army                      # main.gd define (exércitos)
 var _tabs: Control
 var _court: Control

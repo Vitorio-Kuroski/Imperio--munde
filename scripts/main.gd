@@ -22,6 +22,7 @@ var army := Army.new()
 var war := War.new()
 var combat := Combat.new()
 var war_exhaustion := WarExhaustion.new()
+var tradition := Tradition.new()
 var siege := Siege.new()
 var war_ai := WarAI.new()
 var cbs := CasusBelli.new()
@@ -185,6 +186,10 @@ func _setup() -> void:
 	effects.war_exhaustion = war_exhaustion
 	cbs.war_exhaustion = war_exhaustion
 	peace.war_exhaustion = war_exhaustion
+	tradition.setup(map, clock, power)
+	combat.tradition = tradition
+	effects.tradition = tradition
+	cbs.tradition = tradition
 	war_ai.setup(map, clock, power, army, war)
 	peace.setup(map, clock, power, diplomacy, war, economy, army, prestige, cbs)
 	peace.offered.connect(_on_peace_offered)
@@ -351,6 +356,7 @@ func _setup_eu4_hud() -> void:
 		country_view.prestige = prestige
 		country_view.stability = stability
 		country_view.war_exhaustion = war_exhaustion
+		country_view.tradition = tradition
 		country_view.army = army
 		if country_view.military_tab:
 			country_view.military_tab.combat = combat

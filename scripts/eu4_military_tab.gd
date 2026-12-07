@@ -151,12 +151,17 @@ func fill(tag: String) -> void:
 	view._txt(root, "combat_width_value", str(combat.width(tag)) if combat else "—", Loc.t("HINT_COMBATWIDTH_TITLE", "Largura de combate"))
 	view._txt(root, "siegeability_value", _pct(_mod(tag, "siege_ability")), Loc.t("MIL_SIEGEABILITY", "Capacidade de cerco"))
 	var nyet := Loc.s("Ainda não existe neste jogo", "Not in this game yet")
-	view._txt(root, "army_tradition_value", "—", Loc.t("ARMY_TRADITION", "Tradição militar") + "\n" + nyet)
+	var tr: Tradition = view.tradition
+	if tr:
+		view._txt(root, "army_tradition_value", Tradition.fmt(tr.of(tag)), tr.tooltip(tag, false, view.fmt_mods))
+		view._txt(root, "navy_tradition_value", Tradition.fmt(tr.navy_of(tag)), tr.tooltip(tag, true, view.fmt_mods))
+	else:
+		view._txt(root, "army_tradition_value", "—", Loc.t("ARMY_TRADITION", "Tradição militar") + "\n" + nyet)
 	if ar:
 		view._txt(root, "land_morale_value", _dec(ar.max_morale(tag)), Loc.t("LEDGER_LAND_MORALE", "Moral terrestre"))
 		view._txt(root, "land_support_limit_value", "%d/%d" % [ar.regiments(tag), roundi(ar.force_limit(tag))],
 				Loc.t("MVIEW_MAXIMUM", "Limite de força"))
-	for n in ["navy_tradition_value", "naval_morale_value", "naval_support_limit_value", "ship_durability_value",
+	for n in (["navy_tradition_value"] if tr == null else []) + ["naval_morale_value", "naval_support_limit_value", "ship_durability_value",
 			"naval_engagement_value"]:
 		view._txt(root, n, "—", nyet)
 	# fortes: todos ativos (desativar ainda não existe)

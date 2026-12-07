@@ -28,6 +28,7 @@ var army: Army
 var war: War
 var prestige: Prestige
 var war_exhaustion: WarExhaustion   # main.gd define (perdas somam cansaço)
+var tradition: Tradition            # main.gd define (tradição militar das batalhas)
 var battles := {}                 # pid -> {pid, sides: [[ids], [ids]], day, start_men, losses, rolls, phase}
 var _rules := {}
 var _rng := RandomNumberGenerator.new()
@@ -285,6 +286,10 @@ func _end(b: Dictionary, w: int, overrun := false) -> void:
 	if war_exhaustion:
 		for s in 2:
 			war_exhaustion.add_losses(b["tags"][s], float(losses[s]) / 1000.0)
+	if tradition:          # cada lado pelas baixas que causou ÷ homens com que começou
+		for s in 2:
+			var tg: String = b["tags"][s]
+			tradition.add(tg, tradition.battle_gain(tg, float(losses[1 - s]), float(b["start_men"][s])))
 	if prestige:
 		var gain := minf(_rule("prestige_from_land", 10), enemy_k / 2.0)
 		prestige.add(wt, gain)
