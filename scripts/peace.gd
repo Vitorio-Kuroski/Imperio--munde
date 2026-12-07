@@ -208,6 +208,21 @@ func revoke_prestige(receiver: String, giver: String) -> float:
 	return c
 
 
+## Libertar súditos (PEACE_CANCEL_VASSALLS, RELEASE_VASSAL_TOOLTIP): os súditos diretos de quem entrega
+## ficam livres. Custo desenvolvimento do súdito × PEACE_COST_RELEASE_VASSAL (0,4), prestígio
+## PO_RELEASE_VASSAL_PRESTIGE (0,25) por desenvolvimento (APROXIMAÇÃO: o defines não diz a escala).
+func releasable(giver: String) -> Array:
+	var out := []
+	for sv in diplomacy.subjects(giver):
+		if map.owns_any(str(sv[0])):
+			out.append(str(sv[0]))
+	return out
+
+
+func release_cost(sub: String) -> float:
+	return economy.development(sub) * _d("PEACE_COST_RELEASE_VASSAL", 0.4)
+
+
 func vassal_cost(giver: String) -> float:
 	return minf(100.0, economy.development(giver) * _d("PEACE_COST_BECOME_VASSAL", 0.8))
 
@@ -238,6 +253,8 @@ func cost(deal: Dictionary) -> float:
 		c += return_cost(int(rc[0]))
 	if deal.get("revoke", false):
 		c += revoke_cost(deal["receiver"], deal["giver"])
+	for t in deal.get("release", []):
+		c += release_cost(str(t))
 	return c
 
 
@@ -253,6 +270,8 @@ func prestige_gain(deal: Dictionary) -> float:
 		g += float(map.provinces[int(rc[0])]["development"]) * _d("PO_RETURN_CORES_PRESTIGE", 0.25)
 	if deal.get("revoke", false):
 		g += revoke_prestige(deal["receiver"], deal["giver"])
+	for t in deal.get("release", []):
+		g += economy.development(str(t)) * _d("PO_RELEASE_VASSAL_PRESTIGE", 0.25)
 	return minf(g, _d("MAX_PEACE_TREATY_PRESTIGE", 100))
 
 
@@ -308,6 +327,9 @@ func sign(deal: Dictionary) -> void:
 			(map.provinces[pid]["cores"] as Array).erase(giv)
 	for t in losers:
 		_fix_capital(t)
+	var bloc_before := giver_bloc(w, giv)
+	for t in deal.get("release", []):
+		diplomacy.release(str(t))
 	if deal.get("vassal", false):
 		diplomacy.add_relation("vassal", rec, giv)
 	# guerra de independência: o súdito que vence a paz fica livre (o suserano aceitou os termos)
@@ -323,7 +345,7 @@ func sign(deal: Dictionary) -> void:
 			prestige.add(giv, -_d("PO_CONCEDE_DEFEAT_PRESTIGE", 10))
 	# fim da guerra (ou paz separada)
 	var full := is_full_peace(w, rec, giv)
-	var leaving := giver_bloc(w, giv) if not full else []
+	var leaving := bloc_before if not full else []
 	if not full and not (giv in leaving):
 		leaving.append(giv)
 	var years := _d("TRUCE_YEARS", 5) + _d("SCALED_TRUCE_YEARS", 10) * clampf(c / 100.0, 0.0, 1.0)
@@ -458,6 +480,9 @@ func describe(deal: Dictionary) -> String:
 				return "%s → %s" % [map.provinces[int(x[0])]["name"], map.country_name(str(x[1]))])))
 	if deal.get("revoke", false):
 		parts.append(Loc.s("renunciar aos núcleos", "revoke cores"))
+	var rel: Array = deal.get("release", [])
+	if not rel.is_empty():
+		parts.append(Loc.t("PEACE_CANCEL_VASSALLS", "libertar súditos") + ": " + ", ".join(rel.map(func(x): return map.country_name(str(x)))))
 	if parts.is_empty():
 		parts.append(Loc.s("paz branca", "white peace"))
 	return "; ".join(parts)
