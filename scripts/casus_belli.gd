@@ -36,6 +36,8 @@ var economy: Economy              # main.gd define (treasury, years_of_income)
 var estates: Estates              # main.gd define (has_estate, has_estate_privilege)
 var war_exhaustion: WarExhaustion # main.gd define (condição war_exhaustion)
 var tradition: Tradition          # main.gd define (army_tradition, navy_tradition)
+var unrest: Unrest                # main.gd define (condição de província unrest)
+var cores: Cores                  # main.gd define (overextension_percentage)
 var trade_share_override := -1.0   # ≥ 0: trade_income_percentage fixo (partilha das terras na partida)
 var effects: Eu4Effects           # Eu4Effects.setup define (flags, modificadores de país, change_tag)
 var cbs := {}                     # id -> casus belli (map.casus_belli)
@@ -505,6 +507,10 @@ func _country_cond(k: String, v: Variant, tag: String, root: String, from: Strin
 			return tradition != null and s.is_valid_float() and tradition.navy_of(tag) >= float(s)
 		"war_exhaustion":
 			return war_exhaustion != null and s.is_valid_float() and war_exhaustion.of(tag) >= float(s)
+		"corruption":
+			return economy != null and s.is_valid_float() and economy.corruption_of(tag) >= float(s)
+		"overextension_percentage":         # valor em fração (0,5 = 50%)
+			return cores != null and s.is_valid_float() and cores.overextension(tag) / 100.0 >= float(s)
 		"prestige":
 			return effects != null and effects.prestige != null and s.is_valid_float() and effects.prestige.of(tag) >= float(s)
 		"owns_core_province":
@@ -634,6 +640,12 @@ func _prov_cond(k: String, v: Variant, pid: int, root: String, from: String) -> 
 			return (int(c.get("capital", -1)) == pid) == _yes(v)
 		"development":
 			return s.is_valid_float() and float(p["development"]) >= float(s)
+		"local_autonomy":
+			return s.is_valid_float() and float(p.get("local_autonomy", 0.0)) >= float(s)
+		"unrest":
+			return unrest != null and s.is_valid_float() and unrest.of(pid) >= float(s)
+		"is_overseas":
+			return false if p.get("owner", "") == "" else (str(p.get("continent", "")) != str(map.provinces[int(map.countries.get(p["owner"], {}).get("capital", pid))].get("continent", ""))) == _yes(v)
 		"base_tax", "base_production", "base_manpower":
 			return s.is_valid_float() and float(p.get(k, 0)) >= float(s)
 		"province_id":

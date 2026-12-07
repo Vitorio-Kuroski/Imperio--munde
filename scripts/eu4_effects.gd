@@ -43,6 +43,7 @@ var tradition: Tradition
 var legitimacy: Legitimacy
 var diplomacy: Diplomacy
 var religion: Religion
+var autonomy: Autonomy            # main.gd define (add_local_autonomy)
 
 var day := 0                      # dias desde o início (para as durações)
 var flags := {}                   # tag -> {flag: dia}
@@ -464,6 +465,11 @@ func _province_effect(k: String, v: Variant, pid: int, scope: Dictionary, prev: 
 			var o := _who(v, scope, prev, root, from)
 			p["culture"] = str(map.countries[o]["primary_culture"]) if o != "" else str(v)
 			map.refresh_colors()
+		"add_local_autonomy":
+			if autonomy:
+				autonomy.add(pid, float(n))
+			else:
+				p["local_autonomy"] = clampf(float(p.get("local_autonomy", 0.0)) + float(n), 0.0, 100.0)
 		"add_base_tax", "add_base_production", "add_base_manpower":
 			var f := k.trim_prefix("add_")
 			var add := int(n)
@@ -808,6 +814,10 @@ func _line(k: String, v: Variant, scope: Dictionary, root: String, from: String)
 			return Loc.s("Cultura principal: ", "Primary culture: ") + Eu4Triggers.y(Loc.t(s, s))
 		"add_core", "add_claim":
 			return "%s: %s" % [Loc.t(k.to_upper(), Eu4Importer.pretty_key(k)), Eu4Triggers.y(Loc.t(s, s))]
+		"add_local_autonomy":
+			return Loc.rich("ADD_LOCAL_AUTONOMY_EFFECT", {"DIRECTION": Loc.t("GAIN", "Ganha") if n >= 0.0 else Loc.t("LOSE", "Perde"),
+					"PERC": "%s%%" % AdvisorsWindow._n(absf(n)), "WHERE": _scope_where(scope)},
+					"$DIRECTION$ $PERC$ de autonomia local em $WHERE$").strip_edges()
 		"add_base_tax":
 			return _gain("CHANGE_BASE_TAX", n, true, "$DIRECTION$ $VALUE$ de imposto base em $WHERE$.").replace("$WHERE$", _scope_where(scope))
 		"add_base_production":

@@ -127,6 +127,11 @@ func _on_owner_changed(pid: int, _old: String, tag: String) -> void:
 	_locked.erase(pid)
 
 
+## Soma à autonomia (efeito add_local_autonomy do EU4), respeitando mínimo e teto.
+func add(pid: int, v: float) -> void:
+	_put(pid, of(pid) + v)
+
+
 # ------------------------------------------------------------------ aumentar/diminuir
 func _today() -> int:
 	return int(Time.get_unix_time_from_datetime_dict({"year": clock.year, "month": clock.month, "day": clock.day}) / 86400)

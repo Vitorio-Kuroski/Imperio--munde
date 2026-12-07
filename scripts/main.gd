@@ -187,6 +187,9 @@ func _setup() -> void:
 	siege.power = power
 	autonomy.setup(map, clock, power, war)
 	cores.setup(map, clock, power, war)
+	cbs.unrest = unrest
+	cbs.cores = cores
+	effects.autonomy = autonomy
 	economy.autonomy = autonomy
 	army.autonomy = autonomy
 	siege.economy = economy
