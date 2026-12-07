@@ -9,7 +9,8 @@ extends RefCounted
 const KEEP := ["countryview_bg", "close_button", "window_title", "stability", "stability_icon",
 		"stability_negative_progress", "stability_positive_progress", "stability_progress_frame",
 		"stability_value", "stability_boost", "warex", "warex_icon", "warex_progress", "warex_progress_frame",
-		"warex_progress_value", "reduce_warex", "warex_development_icon"]
+		"warex_progress_value", "reduce_warex", "warex_development_icon", "overex", "overex_icon",
+		"overex_progress_value"]
 
 var view: Eu4CountryView
 var root: Control
@@ -93,6 +94,32 @@ func fill(tag: String) -> void:
 			if not shown.is_empty() and view.fmt_mods.is_valid() else Loc.s("Nenhum (estabilidade 0)", "None (stability 0)")
 	_fill_warex(tag)
 	_fill_ae(tag)
+	_fill_overext(tag)
+
+
+## Sobre-extensão (`Cores.overextension`): "N%" com a dica HINT_OVEREXTENSION + efeitos atuais
+## (CVIEW_OVEREXTENSION_AFFECTS) ou NO_EFF_NOT_CURR_OVEREXT.
+func _fill_overext(tag: String) -> void:
+	var c: Cores = view.cores
+	for n in ["overex", "overex_icon", "overex_progress_value"]:
+		var x := root.find_child(n, true, false) as Control
+		if x:
+			x.visible = c != null
+	if c == null:
+		return
+	var oe := c.overextension(tag)
+	var tip := Loc.t("HINT_OVEREXTENSION_TITLE", "Sobre-extensão") + "\n" + Loc.t("HINT_OVEREXTENSION_TEXT",
+			"Cada província que não é núcleo aumenta a sobre-extensão: 1 de desenvolvimento = 1%.")
+	var e := c.effects(tag)
+	if e.is_empty() or not view.fmt_mods.is_valid():
+		tip += "\n\n" + Loc.t("NO_EFF_NOT_CURR_OVEREXT", "Não estamos sobre-estendidos: nenhum efeito.")
+	else:
+		tip += "\n\n" + Loc.clean(Loc.t("CVIEW_OVEREXTENSION_AFFECTS", "Efeitos da sobre-extensão atual:")) \
+				+ "\n" + str(view.fmt_mods.call(e)).replace(", ", "\n")
+	view._txt(root, "overex_progress_value", "%d%%" % roundi(oe), tip)
+	var ic := root.find_child("overex_icon", true, false) as Control
+	if ic:
+		ic.tooltip_text = tip
 
 
 ## Cansaço de guerra: barra (valor ÷ máximo), "N/20", botão Reduce e seta da mudança mensal

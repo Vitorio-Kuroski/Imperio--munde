@@ -10,6 +10,9 @@ extends RefCounted
 ##  - Só na província própria e controlada, sem núcleo do dono; um núcleo por vez em cada província.
 ## O núcleo vai para `p["cores"]` (que Manpower, Unrest, CasusBelli, Peace já usam). A IA cria núcleos
 ## nas províncias sem núcleo quando tem os pontos.
+## Sobre-extensão (HINT_OVEREXTENSION_TEXT: "each 1 Development is equal to 1%"): Σ desenvolvimento
+## das províncias sem núcleo do dono × (1 + overextension_impact_modifier), em %; efeitos =
+## modificador estático `over_extension` × sobre-extensão ÷ 100 (fora do cache do MonarchPower).
 
 signal changed(pid: int)
 
@@ -18,6 +21,9 @@ var clock: GameClock
 var power: MonarchPower
 var war: War
 var making := {}                       # pid -> {tag, months_left, total}
+var _oe := {}                          # tag -> sobre-extensão (%) (limpo todo mês e quando donos/núcleos mudam)
+var _oe_version := -1
+var _oe_mods := {}                     # modificador estático over_extension
 
 
 func setup(m: MapView, c: GameClock, pw: MonarchPower, w: War) -> void:
@@ -27,6 +33,10 @@ func setup(m: MapView, c: GameClock, pw: MonarchPower, w: War) -> void:
 	war = w
 	map.owner_changed.connect(_on_owner_changed)
 	clock.month_passed.connect(_on_month)
+	_oe_mods = WarExhaustion._nums(Eu4Data.merged("common/static_modifiers").get("over_extension", []))
+	if _oe_mods.is_empty():
+		_oe_mods = {"global_unrest": 5.0, "stability_cost_modifier": 0.5, "yearly_corruption": 0.5}
+	pw.cores = self
 
 
 ## Sem a lista `cores`, o dono antigo era o núcleo implícito: grava-o antes de a província mudar de mãos.
@@ -35,6 +45,7 @@ func _on_owner_changed(pid: int, old: String, _new: String) -> void:
 	var p: Dictionary = map.provinces[pid]
 	if not p.has("cores") and old != "":
 		p["cores"] = [old]
+	_oe_version = -1
 
 
 func _d(k: String, def: float) -> float:
@@ -123,12 +134,50 @@ func _on_month() -> void:
 	_ai()
 
 
+# ------------------------------------------------------------------ sobre-extensão
+func _oe_table() -> Dictionary:
+	if _oe_version != map.owner_version:
+		_oe_version = map.owner_version
+		_oe.clear()
+		for p in map.provinces:
+			var o: String = p.get("owner", "")
+			if o != "" and not p["sea"] and p.has("cores") and not o in p["cores"]:
+				_oe[o] = float(_oe.get(o, 0.0)) + float(p["development"])
+	return _oe
+
+
+## Sobre-extensão do país em % (0 = nenhuma).
+func overextension(tag: String) -> float:
+	var dev := float(_oe_table().get(tag, 0.0))
+	if dev <= 0.0:
+		return 0.0
+	return dev * maxf(0.0, 1.0 + power.modifier(tag, "overextension_impact_modifier"))
+
+
+func effect(tag: String, key: String) -> float:
+	if not _oe_mods.has(key):
+		return 0.0
+	var oe := float(_oe_table().get(tag, 0.0))
+	return float(_oe_mods[key]) * overextension(tag) / 100.0 if oe > 0.0 else 0.0
+
+
+func effects(tag: String) -> Dictionary:
+	var out := {}
+	if float(_oe_table().get(tag, 0.0)) <= 0.0:
+		return out
+	var oe := overextension(tag)
+	for k in _oe_mods:
+		out[k] = float(_oe_mods[k]) * oe / 100.0
+	return out
+
+
 func _add_core(tag: String, pid: int) -> void:
 	var p: Dictionary = map.provinces[pid]
 	if not p.has("cores"):
 		p["cores"] = [tag]
 	elif not tag in p["cores"]:
 		p["cores"].append(tag)
+	_oe_version = -1
 	power.invalidate(tag)
 	if tag == power.player:
 		changed.emit(pid)

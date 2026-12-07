@@ -380,6 +380,7 @@ func _setup_eu4_hud() -> void:
 		country_view.war_exhaustion = war_exhaustion
 		country_view.tradition = tradition
 		country_view.leaders = leaders
+		country_view.cores = cores
 		country_view.army = army
 		if country_view.military_tab:
 			country_view.military_tab.combat = combat
