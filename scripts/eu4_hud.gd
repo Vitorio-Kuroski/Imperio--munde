@@ -9,6 +9,7 @@ signal shield_pressed
 signal build_pressed                 # botão "construir" (martelo e espada) sob o escudo
 signal reforms_pressed               # botão das reformas de governo (coroa) ao lado do escudo
 signal zoom_requested(factor: float)
+signal save_requested                 # botão do menu (menu_button): salva a partida
 signal minimap_pressed(frac: Vector2)   # ponto do minimapa (0–1 em x e y): o main centraliza a câmera ali
 
 ## Botões custom_mapmode_N do minimappanel.gui -> modo de mapa e sprite do EU4.
@@ -27,7 +28,7 @@ const HIDDEN := ["player_shield_glow", "great_power_button_base", "great_power_b
 		"topbar_2", "topbar_3"]
 
 ## Botões da faixa do minimapa que o jogo ainda não tem: aparecem apagados (cinza), como no EU4.
-const TODO_BUTTONS := ["history_button", "menubar_modifiers_button", "menu_button", "ledger_button", "button_goto",
+const TODO_BUTTONS := ["history_button", "menubar_modifiers_button", "ledger_button", "button_goto",
 		"button_pick_shortcut", "OPENbutton", "category_button_political", "category_button_map",
 		"category_button_geographical", "category_button_economical"]
 
@@ -99,6 +100,8 @@ func setup(g: Eu4Gui, m: MapView, c: GameClock, pw: MonarchPower, eco: Economy) 
 	_button("speed_indicator", clock.toggle_pause, Loc.t("PW_SPEED", "Velocidade"))
 	_button("button_speedup", func(): clock.set_speed(clock.speed + 1), Loc.s("Mais rápido (+)", "Faster (+)"))
 	_button("button_speeddown", func(): clock.set_speed(clock.speed - 1), Loc.s("Mais devagar (−)", "Slower (−)"))
+	_button("menu_button", func(): save_requested.emit(),
+			Loc.t("SAVE", "Salvar") + Loc.s(" (o menu do EU4 ainda não existe: salva direto)", " (the EU4 menu is not in yet: saves directly)"))
 	_button("zoom_in", func(): zoom_requested.emit(1.25), Loc.t("ZOOM_IN", "Aproximar"))
 	_button("zoom_out", func(): zoom_requested.emit(0.8), Loc.t("ZOOM_OUT", "Afastar"))
 	for i in MAPMODES.size():

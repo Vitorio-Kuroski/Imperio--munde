@@ -3,18 +3,21 @@ extends Control
 ## Menu principal do EU4 (janelas mainmenu_panel_* do frontend.gui), a primeira tela do jogo: logo
 ## no alto à esquerda, logo do estúdio à direita e, embaixo, Single Player (abre a escolha de país),
 ## Multiplayer, Tutorial, Credits, Options (abre a tela de mapa/importação do jogo) e Exit, com a
-## versão. Atrás, o mapa no modo terreno, como no EU4. Sem jogos salvos, "Continue Game" não aparece;
+## versão. Atrás, o mapa no modo terreno, como no EU4. Com jogos salvos (`SaveGame`), "Continue Game"
+## (continue_container) mostra o mais novo (país e data) e o carrega; sem eles, não aparece;
 ## multijogador, tutorial e créditos ainda não existem e ficam apagados. A loja de DLC
 ## (new_content) e os botões sociais/conta não entram.
 
 signal single_player
 signal options
+signal continue_game(path: String)    # "Continue Game": o jogo salvo mais novo
 
 const PANELS := ["mainmenu_panel_upperleft", "mainmenu_panel_upperright", "mainmenu_panel_bottom"]
 const TODO := ["multi_player_button", "tutorial_button", "credits_button"]
-const HIDE := ["continue_container", "nudge_button"]
+const HIDE := ["nudge_button", "ironman_icon"]
 
 var gui: Eu4Gui
+var map: MapView                    # main.gd define (bandeira do jogo salvo)
 
 
 func setup(g: Eu4Gui) -> bool:
@@ -46,6 +49,11 @@ func setup(g: Eu4Gui) -> bool:
 		var c := find_child(n, true, false) as Control
 		if c:
 			c.hide()
+	refresh_continue()
+	_button("continue_game_button", func():
+		var saves := SaveGame.list()
+		if not saves.is_empty():
+			continue_game.emit(str(saves[0]["path"])), "")
 	_button("single_player_button", func(): single_player.emit(), "")
 	_button("settings_button", func(): options.emit(), Loc.s("Mapa e importação do EU4", "Map and EU4 import"))
 	_button("exit_button", func(): get_tree().quit(), "")
@@ -67,3 +75,27 @@ func _button(n: String, f: Callable, tip: String) -> void:
 		b.pressed.connect(f)
 		if tip != "":
 			b.tooltip_text = tip
+
+
+## Mostra "Continue Game" com o jogo salvo mais novo (nome do arquivo: país e data), ou esconde.
+func refresh_continue() -> void:
+	var c := find_child("continue_container", true, false) as Control
+	if c == null:
+		return
+	var saves := SaveGame.list()
+	c.visible = not saves.is_empty()
+	if saves.is_empty():
+		return
+	var parts := str(saves[0]["file"]).split("_")
+	var tag := parts[0]
+	var date := ""
+	if parts.size() >= 4:
+		date = Loc.date(int(parts[1]), int(parts[2]), int(parts[3]))
+	var t := c.find_child("text", true, false) as Label
+	if t:
+		t.text = (map.country_name(tag) if map else tag) + (char(10) + date if date != "" else "")
+	var sh := c.find_child("continue_game_shield", true, false)
+	if sh and sh.has_method("set_flag") and map != null:
+		var ft := map.flag_texture(tag)
+		var img := ft.get_image() if ft else null
+		sh.set_flag(ImageTexture.create_from_image(img) if img else null)

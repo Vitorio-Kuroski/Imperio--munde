@@ -612,6 +612,7 @@ func _setup_eu4_hud() -> void:
 		unit_panel.queue_free()
 		unit_panel = null
 	eu4_hud.zoom_requested.connect(camera.zoom_center)
+	eu4_hud.save_requested.connect(func(): _save_game())
 	eu4_hud.minimap_pressed.connect(func(f: Vector2):
 		camera.position = f * Vector2(map.map_w, map.map_h)
 		camera.clamp_to_map())
@@ -856,6 +857,11 @@ func _setup_frontend(g: Eu4Gui) -> void:
 		main_menu.queue_free()
 		main_menu = null
 		return
+	main_menu.map = map
+	main_menu.refresh_continue()
+	main_menu.continue_game.connect(func(path: String):
+		_show_main_menu(false)
+		_load_game(path))
 	main_menu.single_player.connect(func():
 		_show_main_menu(false)
 		frontend.show())
@@ -1014,6 +1020,45 @@ func _start_game(tag: String) -> void:
 	if country_view == null:
 		country_panel.show_country(map, tag)
 	_refresh_top_bar()
+
+
+## Salva a partida (`SaveGame`) com o nome <TAG>_<data>; aviso com o resultado.
+func _save_game() -> String:
+	if player_tag == "":
+		return ""
+	var path := SaveGame.path_for(player_tag, clock.year, clock.month, clock.day)
+	var err := SaveGame.save(self, path)
+	if err != "":
+		_toast(Loc.t("SAVEGAME_ERROR_WRITING", "Erro ao salvar") + ": " + err)
+		return ""
+	_toast(Loc.t("SAVE", "Salvar") + ": " + path.get_file().get_basename())
+	return path
+
+
+## Carrega um jogo salvo: começa a partida com o país dele (liga tudo) e escreve o estado salvo.
+func _load_game(path: String) -> bool:
+	var data := SaveGame.read(path)
+	var tag := str(data.get("player", ""))
+	if data.is_empty() or not map.countries.has(tag) and not data.get("map", {}).get("countries", {}).has(tag):
+		_toast(Loc.t("SAVEGAME_ERROR_LOADING_CORRUPT", "Não foi possível carregar o jogo salvo"))
+		return false
+	if player_tag == "":
+		_start_game(tag)
+	SaveGame.apply(self, data)
+	player_tag = tag
+	selected_army = -1
+	power.invalidate_all()
+	economy._recount()
+	trade.recompute()
+	if discovery.available():
+		discovery.refresh()
+	army.moved.emit()
+	var cap: int = int(map.countries[tag]["capital"])
+	camera.focus(map.province_center(cap), float(Eu4Data.define("NGui", "PROVINCE_FOCUS_ZOOM_HEIGHT", 0.25)))
+	map.select(cap)
+	_show_province(cap)
+	_refresh_top_bar()
+	return true
 
 
 func _refresh_top_bar() -> void:
