@@ -13,6 +13,7 @@ extends RefCounted
 
 signal changed
 
+var liberty: Liberty                 # main.gd define (apoio à independência)
 var map: MapView
 var clock: GameClock
 var power: MonarchPower
@@ -209,6 +210,11 @@ func sides(a: String, b: String, coalition: Array = [], called: Variant = null) 
 	for t in (own if indep else _bloc(a)):
 		if not (t in defenders):
 			attackers.append(t)
+	if indep and liberty:                    # quem apoia a independência entra do lado do súdito
+		for sp in liberty.supporters(a):
+			for x in _bloc(sp):
+				if not (x in defenders) and not (x in attackers):
+					attackers.append(x)
 	for m in coalition:
 		for x in _bloc(m):
 			if not (x in defenders) and not (x in attackers):

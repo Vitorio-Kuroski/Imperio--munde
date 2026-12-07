@@ -25,9 +25,11 @@ signal changed(tag: String)
 const ACTIONS := ["improve", "alliance", "royal_marriage", "guarantee", "break_alliance", "break_marriage", "insult",
 		"declare_war", "white_peace", "join_coalition", "leave_coalition", "build_spy_network", "support_rebels", "fabricate_claim",
 		"slander_merchants", "sabotage_recruitment", "sow_discontent", "sabotage_reputation", "corrupt_officials",
-		"infiltrate_administration", "steal_maps", "justify_trade_conflict", "agitate_for_liberty"]
+		"infiltrate_administration", "steal_maps", "justify_trade_conflict", "agitate_for_liberty",
+		"support_independence"]
 const IMPROVE_BASE := 3.0
 
+var liberty: Liberty                 # main.gd define (apoiar a independência)
 var map: MapView
 var clock: GameClock
 var power: MonarchPower
@@ -315,6 +317,8 @@ func _why_not(action: String, actor: String, target: String) -> String:
 				return Loc.s("Não está na coalizão", "Not in the coalition")
 		"build_spy_network":
 			return espionage.why_not_build(actor, target, free_diplomats(actor)) if espionage else "?"
+		"support_independence":
+			return liberty.why_not_support(actor, target) if liberty else "?"
 		"support_rebels":
 			return espionage.why_not_support(actor, target) if espionage else "?"
 		"fabricate_claim":
@@ -421,6 +425,11 @@ func act(action: String, actor: String, target: String) -> String:
 		"leave_coalition":
 			coalition.leave(actor, target)
 			msg = Loc.s("Você saiu da coalizão contra %s", "You left the coalition against %s") % name
+		"support_independence":
+			var was := liberty.is_supporting(actor, target)
+			liberty.toggle_support(actor, target)
+			msg = Loc.t("CANCELOFFERSUPPORTINDEPENDENCETITLE", "Fim do apoio à independência") + ": " + name if was \
+					else Loc.t("OFFERSUPPORTINDEPENDENCETITLE", "Apoiar independência") + ": " + name
 		"build_spy_network":
 			var was := espionage.is_building(actor, target)
 			espionage.toggle_build(actor, target)

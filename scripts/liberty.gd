@@ -33,6 +33,7 @@ var economy: Economy
 var legitimacy: Legitimacy
 var war: War                        # main.gd define (guerra de independência)
 var cbs: CasusBelli                 # main.gd define
+var support := {}                   # súdito -> [países que apoiam a independência dele]
 var temp := {}                      # súdito -> desejo temporário (agitação)
 var agitated := {}                  # súdito -> {by, until (ano × 12 + mês)}
 var _cache := {}                    # súdito -> [mês, partes]
@@ -111,6 +112,9 @@ func _compute(sub: String) -> Array:
 				if t != sub and int(diplomacy.subject_type(str(s[1])).get("relative_power_class", 1)) == cls:
 					mine += _regs(t)
 					counted.append(t)
+		for sp in supporters(sub):           # "e os que apoiam a independência deles"
+			mine += _regs(sp)
+			counted.append(sp)
 		var theirs := float(maxi(1, _regs(ov)))
 		var rel := mine / theirs
 		var key := "LIBERTY_DESIRE_FROM_RELATIVE_POWER_ALL" if counted.size() > 1 else "LIBERTY_DESIRE_FROM_RELATIVE_POWER"
@@ -213,6 +217,7 @@ func _on_month() -> void:
 				temp[sub] = v
 	for sub in agitated:
 		temp[sub] = minf(cap, float(temp.get(sub, 0.0)) + rate)
+	_clean_support()
 	_ai_independence()
 
 
@@ -249,3 +254,66 @@ func _ai_independence() -> void:
 				dfn += army.regiments(t)
 			if att >= dfn:
 				war.declare(sub, ov, cb, cbs.war_goal_of(cb))
+
+
+# ------------------------------------------------------------------ apoiar a independência
+## Apoiar a independência (OFFERSUPPORTINDEPENDENCETITLE, OFFERSUPPORTINDEPENDENCENEWDESC): um país independente
+## e um súdito de outro (SUPPORT_INDEPENDENCE_ONLY_VASSAL_NONVASSAL), com opinião de um sobre o outro ≥
+## MIN_RELATIONS_TO_SUPPORT_INDEPENDENCE (−25); quem apoia entra do lado do súdito na guerra de independência
+## (`War.sides`) e conta no poder relativo dele. O súdito da IA aceita com opinião > 0 sobre quem oferece ou
+## desejo de liberdade ≥ HIGH_LIBERTY_DESIRE (APROXIMAÇÃO da aceitação da IA do EU4).
+func supporters(sub: String) -> Array:
+	var out := []
+	for t in support.get(sub, []):
+		if map.countries.has(t) and map.owns_any(t):
+			out.append(t)
+	return out
+
+
+func is_supporting(a: String, sub: String) -> bool:
+	return a in support.get(sub, [])
+
+
+func why_not_support(a: String, sub: String) -> String:
+	if a == sub or not map.countries.has(sub):
+		return "?"
+	if is_supporting(a, sub):
+		return ""                                   # acabar com o apoio
+	var link := _link(sub)
+	if link.is_empty() or not diplomacy.overlord(a).is_empty():
+		return Loc.t("SUPPORT_INDEPENDENCE_ONLY_VASSAL_NONVASSAL", "Só entre um súdito e um país independente.")
+	if str(link[0]) == a:
+		return Loc.s("É o nosso súdito", "It is our subject")
+	if war and not war.is_independence(sub, str(link[0])):
+		return Loc.t("DIPLO_NOT_VALID_FOR_SUPPORT_INDEPENDENCE", "Não é um alvo válido.").strip_edges()
+	var minr := float(Eu4Data.define("NDiplomacy", "MIN_RELATIONS_TO_SUPPORT_INDEPENDENCE", -25))
+	if diplo and (diplo.opinion(a, sub) < minr or diplo.opinion(sub, a) < minr):
+		return Loc.s("Opinião abaixo de %d", "Opinion below %d") % int(minr)
+	if sub != power.player and diplo and diplo.opinion(sub, a) <= 0 and not is_high(sub):
+		return Loc.s("%s recusaria", "%s would refuse") % map.country_name(sub)
+	return ""
+
+
+func toggle_support(a: String, sub: String) -> void:
+	if is_supporting(a, sub):
+		support[sub].erase(a)
+		if support[sub].is_empty():
+			support.erase(sub)
+	elif why_not_support(a, sub) == "":
+		if not support.has(sub):
+			support[sub] = []
+		support[sub].append(a)
+	_cache.erase(sub)
+
+
+## Apoios que deixam de valer (o súdito ficou livre, quem apoia virou súdito) somem a cada mês.
+func _clean_support() -> void:
+	for sub in support.keys():
+		if _link(sub).is_empty():
+			support.erase(sub)
+			continue
+		for a in support[sub].duplicate():
+			if not diplomacy.overlord(a).is_empty() or str(_link(sub)[0]) == a:
+				support[sub].erase(a)
+		if support[sub].is_empty():
+			support.erase(sub)

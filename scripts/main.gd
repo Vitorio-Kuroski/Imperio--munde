@@ -399,6 +399,8 @@ func _setup_eu4_hud() -> void:
 	liberty.war = war
 	liberty.cbs = cbs
 	economy.liberty = liberty
+	war.liberty = liberty
+	diplo.liberty = liberty
 	cbs.liberty = liberty
 	espionage.trade = trade
 	espionage.cbs = cbs
