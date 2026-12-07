@@ -36,7 +36,7 @@ const COURT_HIDE := ["abdicate_ruler_button", "extend_regency_button", "election
 		"monarch_queen_crown_icon", "monarch_queen_personality_list", "court_select"]
 const GOV_HIDE := ["revolution_target_icon", "claim_revolution_icon", "claim_revolution_button", "government_change",
 		"government_upgrade", "icon_government_desc_1", "government_desc_1", "icon_government_desc_2",
-		"government_desc_2", "icon_government_desc_3", "government_desc_3", "strengthen_government",
+		"government_desc_2", "icon_government_desc_3", "government_desc_3",
 		"absolutism_icon", "absolutism_value", "max_absolutism_icon", "max_absolutism_value",
 		"revolutionary_zeal_icon", "revolutionary_zeal_value", "max_revolutionary_zeal_icon",
 		"max_revolutionary_zeal_value", "revolution_spread_button", "revolution_spread_icon",
@@ -171,6 +171,11 @@ func setup(g: Eu4Gui, m: MapView, c: GameClock) -> bool:
 				_succ_confirm.popup_centered())
 	for n in GOV_HIDE:
 		_hide(_gov, n)
+	var sgb := _gov.find_child("strengthen_government", true, false) as BaseButton
+	if sgb:
+		sgb.pressed.connect(func():
+			if succession and succession.legitimacy and tag == player and succession.legitimacy.strengthen(tag):
+				refresh())
 	var pages := [_court, _gov]
 	if tech_tab:
 		pages.append(tech_tab.root)
@@ -695,6 +700,13 @@ func _culture_name(cid: String) -> String:
 
 func _fill_gov() -> void:
 	var c: Dictionary = map.countries[tag]
+	var sgb := _gov.find_child("strengthen_government", true, false) as BaseButton
+	if sgb:
+		var lg: Legitimacy = succession.legitimacy if succession else null
+		sgb.visible = lg != null and lg.strengthen_gain(tag) > 0.0
+		if sgb.visible:
+			Eu4Gui.set_enabled(sgb, tag == player and lg.why_not_strengthen(tag) == "")
+			sgb.tooltip_text = lg.strengthen_tooltip(tag)
 	_txt(_gov, "window_title", c["name"])
 	var gi := _gov.find_child("government_type_icon", true, false) as Eu4Gui.Icon
 	if gi:

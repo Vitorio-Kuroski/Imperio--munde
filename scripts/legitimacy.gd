@@ -117,6 +117,57 @@ func add(tag: String, amount: float) -> void:
 		changed.emit(tag)
 
 
+# ------------------------------------------------------------------ fortalecer o governo
+## Ganho de "Fortalecer o governo" por tipo (NCountry STRENGTHEN_GOVERNMENT_*).
+const STRENGTHEN_KEYS := {"legitimacy": "STRENGTHEN_GOVERNMENT_LEGITIMACY",
+		"republican_tradition": "STRENGTHEN_GOVERNMENT_REPUBLICAN_TRADITION", "devotion": "STRENGTHEN_GOVERNMENT_DEVOTION"}
+const STRENGTHEN_DEF := {"legitimacy": 10.0, "republican_tradition": 3.0, "devotion": 10.0}
+
+
+func strengthen_gain(tag: String) -> float:
+	var k := kind(tag)
+	if not STRENGTHEN_KEYS.has(k):
+		return 0.0
+	return float(Eu4Data.define("NCountry", STRENGTHEN_KEYS[k], STRENGTHEN_DEF[k]))
+
+
+## Custo: PS_STRENGTHEN_GOVERNMENT (100) pontos militares × (1 + all_power_cost).
+func strengthen_cost(tag: String) -> int:
+	return int(round(float(Eu4Data.define("NCountry", "PS_STRENGTHEN_GOVERNMENT", 100)) \
+			* maxf(0.0, 1.0 + power.power_cost(tag, "strengthen_government_cost"))))
+
+
+func why_not_strengthen(tag: String) -> String:
+	if strengthen_gain(tag) <= 0.0:
+		return Loc.s("Este governo não pode ser fortalecido", "This government cannot be strengthened")
+	if of(tag) >= MAX:
+		return Loc.s("Já está no máximo", "Already at maximum")
+	if not power.state.has(tag) or power.points(tag, "mil") < strengthen_cost(tag):
+		return Loc.s("Pontos militares insuficientes (%d)", "Not enough military power (%d)") % strengthen_cost(tag)
+	return ""
+
+
+func strengthen(tag: String) -> bool:
+	if why_not_strengthen(tag) != "":
+		return false
+	power.state[tag]["points"]["mil"] -= strengthen_cost(tag)
+	add(tag, strengthen_gain(tag))
+	return true
+
+
+func strengthen_tooltip(tag: String) -> String:
+	var t := Loc.t("STRENGTHEN_GOVERNMENT", "Fortalecer o governo") + "\n"
+	var why := why_not_strengthen(tag)
+	if why != "" and strengthen_gain(tag) <= 0.0:
+		return t + why
+	var name := Loc.t(kind(tag), kind(tag))
+	t += Loc.s("Custo: %d pontos militares\n%s +%s", "Cost: %d military power\n%s +%s") % [strengthen_cost(tag),
+			name, str(snappedf(strengthen_gain(tag), 0.01))]
+	if why != "":
+		t += "\n§R" + why + "§!"
+	return t
+
+
 ## Pesos de cada bloco estático no valor atual: [[bloco, peso], ...].
 func _weights(tag: String) -> Array:
 	var v := of(tag)
