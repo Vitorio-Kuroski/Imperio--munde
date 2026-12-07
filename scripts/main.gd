@@ -24,6 +24,7 @@ var combat := Combat.new()
 var war_exhaustion := WarExhaustion.new()
 var tradition := Tradition.new()
 var leaders := Leaders.new()
+var succession := Succession.new()
 var autonomy := Autonomy.new()
 var unrest := Unrest.new()
 var cores := Cores.new()
@@ -208,6 +209,8 @@ func _setup() -> void:
 	combat.leaders = leaders
 	army.leaders = leaders
 	siege.leaders = leaders
+	succession.setup(map, clock, power, stability, leaders, diplomacy)
+	succession.notice.connect(_toast)
 	war_ai.setup(map, clock, power, army, war)
 	peace.setup(map, clock, power, diplomacy, war, economy, army, prestige, cbs)
 	peace.offered.connect(_on_peace_offered)
@@ -637,6 +640,7 @@ func _build_ui() -> void:
 			map.refresh_colors()
 		refresh_all.call(_t))
 	economy.changed.connect(refresh_all)
+	succession.changed.connect(refresh_all)
 	religion.changed.connect(refresh_all)
 	advisors.changed.connect(func(t):
 		if t == player_tag:

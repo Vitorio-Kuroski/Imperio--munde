@@ -717,5 +717,12 @@ func provinces_of(tag: String) -> Array:
 	return (_owned.get(tag, []) as Array).duplicate()
 
 
+## O país tem alguma província? (sem copiar a lista)
+func owns_any(tag: String) -> bool:
+	if _owned_version != owner_version:
+		provinces_of(tag)
+	return _owned.has(tag)
+
+
 var _owned := {}                    # tag -> províncias (cache de provinces_of)
 var _owned_version := -1
