@@ -211,6 +211,9 @@ func _setup() -> void:
 	siege.leaders = leaders
 	succession.setup(map, clock, power, stability, leaders, diplomacy)
 	succession.notice.connect(_toast)
+	succession.legitimacy = legitimacy
+	succession.prestige = prestige
+	succession.war = war
 	war_ai.setup(map, clock, power, army, war)
 	peace.setup(map, clock, power, diplomacy, war, economy, army, prestige, cbs)
 	peace.offered.connect(_on_peace_offered)
@@ -383,6 +386,7 @@ func _setup_eu4_hud() -> void:
 		country_view.manpower = manpower
 		country_view.prestige = prestige
 		country_view.stability = stability
+		country_view.succession = succession
 		country_view.war_exhaustion = war_exhaustion
 		country_view.tradition = tradition
 		country_view.leaders = leaders

@@ -76,6 +76,9 @@ var diplomacy: Diplomacy            # main.gd define (relações)
 var diplo: DiploActions             # main.gd define (opiniões e ações diplomáticas)
 var manpower: Manpower              # main.gd define (efetivo)
 var prestige: Prestige              # main.gd define (prestígio)
+var succession: Succession          # main.gd define (abdicar, deserdar, eleições)
+var _succ_confirm: ConfirmationDialog
+var _succ_action := ""
 var stability: Stability            # main.gd define (estabilidade)
 var war_exhaustion: WarExhaustion   # main.gd define (cansaço de guerra)
 var tradition: Tradition            # main.gd define (tradição militar/naval)
@@ -137,6 +140,33 @@ func setup(g: Eu4Gui, m: MapView, c: GameClock) -> bool:
 		return false
 	for n in COURT_HIDE:
 		_hide(_court, n)
+	# abdicar/deserdar com confirmação (o EU4 pergunta)
+	_succ_confirm = ConfirmationDialog.new()
+	_succ_confirm.cancel_button_text = Loc.t("CANCEL", "Cancelar")
+	_succ_confirm.confirmed.connect(func():
+		if succession == null:
+			return
+		if _succ_action == "abdicate":
+			succession.abdicate(tag)
+		else:
+			succession.disinherit(tag)
+		refresh())
+	add_child(_succ_confirm)
+	for pair in [["abdicate_ruler_button", "abdicate"], ["disinherit_button", "disinherit"]]:
+		var b := _court.find_child(pair[0], true, false) as BaseButton
+		if b:
+			var act: String = pair[1]
+			b.pressed.connect(func():
+				if succession == null:
+					return
+				var why := succession.why_not_abdicate(tag) if act == "abdicate" else succession.why_not_disinherit(tag)
+				if why != "":
+					return
+				_succ_action = act
+				_succ_confirm.title = Loc.t("ABDICATETITLE" if act == "abdicate" else "DISINHERITTITLE", "")
+				_succ_confirm.dialog_text = Loc.clean(succession.abdicate_tooltip(tag) if act == "abdicate" else succession.disinherit_tooltip(tag))
+				_succ_confirm.ok_button_text = Loc.t("CONFIRM", "OK")
+				_succ_confirm.popup_centered())
 	for n in GOV_HIDE:
 		_hide(_gov, n)
 	var pages := [_court, _gov]
@@ -484,6 +514,7 @@ func _fill_court() -> void:
 			"queen_gender"]:
 		_show_in(_court, n, false)
 	_fill_select()
+	_fill_succession()
 	# conselheiros (uma linha por categoria)
 	var list := _court.find_child("abilities_listbox", true, false) as Control
 	var rows := gui.fill_list(list, "countrycourtview_abilitylistitem", Advisors.CATS.size() if advisors else 0)
@@ -503,6 +534,25 @@ func _fill_court() -> void:
 			if ic:
 				ic.tooltip_text = Loc.s("%d pontos (+%d por mês)", "%d points (+%d per month)") % [power.points(tag, cat.to_lower()),
 						power.gain(tag, cat.to_lower())]
+
+
+## Abdicar e deserdar (só no país do jogador, nas monarquias, como o EU4) e a próxima eleição (repúblicas).
+func _fill_succession() -> void:
+	var mine := succession != null and tag == player
+	var monarchy := str(map.countries[tag].get("government", "")) == "monarchy"
+	for pair in [["abdicate_ruler_button", "abdicate"], ["disinherit_button", "disinherit"]]:
+		var b := _court.find_child(pair[0], true, false) as BaseButton
+		if b == null:
+			continue
+		b.visible = mine and monarchy
+		if b.visible:
+			var ok: bool = (succession.why_not_abdicate(tag) if pair[1] == "abdicate" else succession.why_not_disinherit(tag)) == ""
+			Eu4Gui.set_enabled(b, ok)
+			b.tooltip_text = succession.abdicate_tooltip(tag) if pair[1] == "abdicate" else succession.disinherit_tooltip(tag)
+	var el := succession.election_text(tag) if succession else ""
+	_show_in(_court, "election_info", el != "")
+	if el != "":
+		_txt(_court, "election_info", Loc.t("NEXT_ELECTION", "Próxima eleição") + ": " + el)
 
 
 func _advisor_row(row: Control, cat: String) -> void:

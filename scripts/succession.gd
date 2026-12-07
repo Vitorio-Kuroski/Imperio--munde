@@ -20,7 +20,14 @@ extends RefCounted
 ##    mandato em mandato até depois do início (APROXIMAÇÃO). O evento de eleição do EU4 (700, com a escolha
 ##    do candidato e a reeleição) fica em events/, que a instalação de teste não tem: o eleito tem
 ##    habilidades sorteadas (APROXIMAÇÃO).
-## Consortes e pretendentes ainda não existem.
+##  - Abdicar (`why_not_abdicate`/`abdicate`, ABDICATE_* do NCountry): monarquia, com herdeiro adulto
+##    (AGE_OF_ADULTHOOD), legitimidade ≥ ABDICATE_LEGITIMACY_THRESHOLD (50), governante com
+##    ABDICATE_AGE_THRESHOLD (60) anos ou ABDICATE_RULING_LENGTH_THRESHOLD (20) de reinado (`reign_start`),
+##    fora de guerra e não sendo sócio menor; ABDICATE_LEGITIMACY_HIT (−20; o desconto pela força da
+##    pretensão do herdeiro não existe) e ABDICATE_PRESTIGE_HIT (−50).
+##  - Deserdar (`why_not_disinherit`/`disinherit`): monarquia, com herdeiro, sem regência, prestígio ≥
+##    DISINHERIT_PRESTIGE_THRESHOLD (0), não sendo sócio menor; DISINHERIT_PRESTIGE_HIT (−50).
+## Consortes, pretensão do herdeiro e pretendentes ainda não existem.
 
 signal changed(tag: String)
 signal notice(text: String)
@@ -31,6 +38,10 @@ var power: MonarchPower
 var stability: Stability
 var leaders: Leaders
 var diplomacy: Diplomacy
+var legitimacy: Legitimacy        # main.gd define (abdicar)
+var prestige: Prestige
+var war: War
+var reign_start := {}              # tag -> AAAAMMDD da posse do governante atual
 var _rng := RandomNumberGenerator.new()
 var next_election := {}            # tag -> AAAAMMDD do fim do mandato (só repúblicas com mandato)
 
@@ -46,6 +57,9 @@ func setup(m: MapView, c: GameClock, pw: MonarchPower, st: Stability, ld: Leader
 	clock.month_passed.connect(_on_month)
 	for tag in map.countries:
 		_schedule(tag, true)
+		var a := _accession(tag)
+		if a > 0:
+			reign_start[tag] = a
 
 
 var _defs := {}
@@ -146,6 +160,7 @@ func ruler_dies(tag: String) -> void:
 	if h is Dictionary and str(h.get("name", "")) != "":
 		c["monarch"] = h
 		c["heir"] = {}
+		reign_start[tag] = _today()
 		Eu4DiplomacyTab._regency[tag] = age_of(h, clock.year) < int(_d("AGE_OF_ADULTHOOD", 15.0))
 		if leaders:
 			var hg := leaders.ruler_general(tag, "heir")
@@ -154,6 +169,7 @@ func ruler_dies(tag: String) -> void:
 	else:
 		c["monarch"] = _new_person(tag, 20 + _rng.randi_range(0, 30))
 		c["heir"] = {}
+		reign_start[tag] = _today()
 		Eu4DiplomacyTab._regency[tag] = false
 		if stability:
 			stability.add(tag, -int(_d("MONARCH_DEATH_LEADER_STABILITY_PENALTY" if was_general else "MONARCH_DEATH_STABILITY_PENALTY", 1.0)))
@@ -172,6 +188,7 @@ func elect(tag: String, dead := "") -> void:
 			leaders.dismiss(int(rg["id"]))
 	c["monarch"] = _new_person(tag, 30 + _rng.randi_range(0, 30))
 	c["heir"] = {}
+	reign_start[tag] = _today()
 	Eu4DiplomacyTab._regency[tag] = false
 	_schedule(tag, false)
 	_sync(tag)
@@ -248,7 +265,114 @@ func election_text(tag: String) -> String:
 	return Loc.date(d / 10000, (d / 100) % 100, d % 100)
 
 
-func _heir_dies(tag: String) -> void:
+func _heir(tag: String) -> Dictionary:
+	var h: Variant = map.countries.get(tag, {}).get("heir")
+	return h if h is Dictionary and str(h.get("name", "")) != "" else {}
+
+
+## Motivo de não poder abdicar ("" = pode), com os textos do EU4.
+func why_not_abdicate(tag: String) -> String:
+	var c: Dictionary = map.countries.get(tag, {})
+	if str(c.get("government", "")) != "monarchy":
+		return Loc.t("ABDICATE_NOT_MONARCHY", "Só se abdica numa monarquia!")
+	if _is_junior(tag):
+		return Loc.t("ABDICATE_SUBJECT", "Não é possível abdicar o governante do suserano!")
+	var h := _heir(tag)
+	if h.is_empty():
+		return Loc.t("ABDICATE_NO_HEIR", "Não é possível abdicar sem herdeiro.")
+	var adult := int(_d("AGE_OF_ADULTHOOD", 15.0))
+	if age_of(h, clock.year) < adult:
+		return Loc.f("ABDICATE_HEIR_NOT_OF_AGE", {"NEED": str(adult), "NAME": str(h["name"]), "AGE": str(age_of(h, clock.year))},
+				"O herdeiro precisa ter %d anos." % adult)
+	var need := _d("ABDICATE_LEGITIMACY_THRESHOLD", 50.0)
+	if legitimacy and legitimacy.kind(tag) == "legitimacy" and legitimacy.of(tag) < need:
+		return Loc.f("ABDICATE_LOW_LEGITIMACY", {"NEED": str(int(need))}, "Legitimidade mínima %d." % int(need))
+	var age := age_of(c.get("monarch", {}) as Dictionary, clock.year)
+	var ruled := (_today() - int(reign_start.get(tag, _today()))) / 10000
+	var age_need := int(_d("ABDICATE_AGE_THRESHOLD", 60.0))
+	var rule_need := int(_d("ABDICATE_RULING_LENGTH_THRESHOLD", 20.0))
+	if age < age_need and ruled < rule_need:
+		return Loc.f("ABDICATE_TOO_EARLY", {"AGE": str(age_need), "RULE": str(rule_need)},
+				"O governante precisa ter %d anos ou %d de reinado." % [age_need, rule_need])
+	if war and war.at_war(tag):
+		return Loc.t("ABDICATE_NOT_WHEN_AT_WAR", "Não se abdica em guerra!")
+	return ""
+
+
+func abdicate(tag: String) -> bool:
+	if why_not_abdicate(tag) != "":
+		return false
+	var c: Dictionary = map.countries[tag]
+	var h := _heir(tag)
+	if legitimacy:
+		legitimacy.add(tag, _d("ABDICATE_LEGITIMACY_HIT", -20.0))
+	if prestige:
+		prestige.add(tag, _d("ABDICATE_PRESTIGE_HIT", -50.0))
+	if leaders:
+		var rg := leaders.ruler_general(tag, "ruler")
+		if not rg.is_empty():
+			leaders.dismiss(int(rg["id"]))
+		var hg := leaders.ruler_general(tag, "heir")
+		if not hg.is_empty():
+			hg["ruler"] = "ruler"
+	c["monarch"] = h
+	c["heir"] = {}
+	reign_start[tag] = _today()
+	Eu4DiplomacyTab._regency[tag] = false
+	_sync(tag)
+	return true
+
+
+## Dica do botão de abdicar (ABDICATE_PERFORM_IRO1/2 ou o motivo em vermelho).
+func abdicate_tooltip(tag: String) -> String:
+	var why := why_not_abdicate(tag)
+	var t := Loc.t("ABDICATETITLE", "Abdicar!") + "\n"
+	if why != "":
+		return t + why
+	var c: Dictionary = map.countries[tag]
+	return t + Loc.f("ABDICATE_PERFORM_IRO1", {"RULER": str(c["monarch"].get("name", "")), "HEIR": str(_heir(tag).get("name", ""))},
+			"%s abdica e %s assume o trono." % [c["monarch"].get("name", ""), _heir(tag).get("name", "")]) + "\n" \
+			+ Loc.f("ABDICATE_PERFORM_IRO2", {"HIT": str(int(_d("ABDICATE_LEGITIMACY_HIT", -20.0))),
+			"PRESTIGE_HIT": str(int(_d("ABDICATE_PRESTIGE_HIT", -50.0)))}, "Legitimidade %d e prestígio %d." % [
+			int(_d("ABDICATE_LEGITIMACY_HIT", -20.0)), int(_d("ABDICATE_PRESTIGE_HIT", -50.0))])
+
+
+func why_not_disinherit(tag: String) -> String:
+	var c: Dictionary = map.countries.get(tag, {})
+	if str(c.get("government", "")) != "monarchy":
+		return Loc.t("DISINHERIT_NOT_MONARCHY", "Só se deserda numa monarquia!")
+	if _is_junior(tag):
+		return Loc.t("DISINHERIT_SUBJECT", "Não é possível deserdar o herdeiro do suserano!")
+	if _heir(tag).is_empty():
+		return Loc.t("DISINHERIT_NOT_HEIR", "Não há herdeiro para deserdar!")
+	if Eu4DiplomacyTab.is_regency(tag):
+		return Loc.t("DISINHERIT_NOT_DURING_REGENCY", "Não se deserda durante uma regência!")
+	var need := _d("DISINHERIT_PRESTIGE_THRESHOLD", 0.0)
+	if prestige and prestige.of(tag) < need:
+		return Loc.f("DISINHERIT_LOW_PRESTIGE", {"NEED": str(int(need))}, "Prestígio mínimo %d." % int(need))
+	return ""
+
+
+func disinherit(tag: String) -> bool:
+	if why_not_disinherit(tag) != "":
+		return false
+	if prestige:
+		prestige.add(tag, _d("DISINHERIT_PRESTIGE_HIT", -50.0))
+	_heir_dies(tag, true)
+	return true
+
+
+func disinherit_tooltip(tag: String) -> String:
+	var why := why_not_disinherit(tag)
+	var t := Loc.t("DISINHERITTITLE", "Deserdar!") + "\n"
+	if why != "":
+		return t + why
+	return t + Loc.f("DISINHERIT_PERFORM_IRO1", {"HEIR": str(_heir(tag).get("name", "")),
+			"PRESTIGE_HIT": str(int(_d("DISINHERIT_PRESTIGE_HIT", -50.0)))}, "Deserdar %s: prestígio %d." % [
+			_heir(tag).get("name", ""), int(_d("DISINHERIT_PRESTIGE_HIT", -50.0))])
+
+
+func _heir_dies(tag: String, quiet := false) -> void:
 	var c: Dictionary = map.countries[tag]
 	var name := str(c["heir"].get("name", ""))
 	c["heir"] = {}
@@ -257,7 +381,7 @@ func _heir_dies(tag: String) -> void:
 		if not hg.is_empty():
 			leaders.dismiss(int(hg["id"]))
 	_sync(tag)
-	if tag == power.player:
+	if tag == power.player and not quiet:
 		notice.emit(Loc.s("O herdeiro %s morreu", "The heir %s has died") % name)
 
 
