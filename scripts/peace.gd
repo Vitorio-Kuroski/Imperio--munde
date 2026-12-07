@@ -36,7 +36,8 @@ var army: Army
 var prestige: Prestige
 var cbs: CasusBelli
 var coalition: Coalition          # main.gd define (expansão agressiva ao assinar)
-var war_exhaustion: WarExhaustion # main.gd define (a IA cansada aceita paz mais fácil)
+var war_exhaustion: WarExhaustion
+var country_maker: CountryMaker      # main.gd define (libertar países anexados) # main.gd define (a IA cansada aceita paz mais fácil)
 var _defs := {}
 var _rng := RandomNumberGenerator.new()
 
@@ -234,6 +235,40 @@ func annullable(receiver: String, giver: String) -> Array:
 	return out
 
 
+## Libertar países anexados (PEACE_RELEASE): países que não existem e têm núcleo em províncias do bloco de
+## quem entrega voltam a existir com elas (`CountryMaker`); {tag: [pid]}. Custo desenvolvimento ×
+## PEACE_COST_RELEASE_ANNEXED (0,8), prestígio PO_RELEASE_ANNEXED_PRESTIGE (0,25) por província.
+## APROXIMAÇÃO: a capital de quem entrega não é libertada.
+func releasable_nations(w: Dictionary, giver: String) -> Dictionary:
+	var out := {}
+	if country_maker == null:
+		return out
+	var ok := {}
+	for t in giver_bloc(w, giver):
+		var cap := int(map.countries.get(t, {}).get("capital", -1))
+		for p in map.provinces_of(t):
+			if int(p["id"]) == cap:
+				continue
+			for c in p.get("cores", []):
+				var ct := str(c)
+				if ct == t or (map.countries.has(ct) and map.owns_any(ct)):
+					continue
+				if not ok.has(ct):
+					ok[ct] = country_maker.can_create(ct)
+				if ok[ct]:
+					if not out.has(ct):
+						out[ct] = []
+					out[ct].append(int(p["id"]))
+	return out
+
+
+func release_nation_cost(pids: Array) -> float:
+	var c := 0.0
+	for pid in pids:
+		c += float(map.provinces[int(pid)]["development"]) * _d("PEACE_COST_RELEASE_ANNEXED", 0.8)
+	return c
+
+
 func vassal_cost(giver: String) -> float:
 	return minf(100.0, economy.development(giver) * _d("PEACE_COST_BECOME_VASSAL", 0.8))
 
@@ -267,6 +302,8 @@ func cost(deal: Dictionary) -> float:
 	for t in deal.get("release", []):
 		c += release_cost(str(t))
 	c += deal.get("annul", []).size() * _d("PEACE_COST_ANNUL", 10)
+	for t in deal.get("release_nations", {}):
+		c += release_nation_cost(deal["release_nations"][t])
 	return c
 
 
@@ -285,6 +322,8 @@ func prestige_gain(deal: Dictionary) -> float:
 	for t in deal.get("release", []):
 		g += economy.development(str(t)) * _d("PO_RELEASE_VASSAL_PRESTIGE", 0.25)
 	g += deal.get("annul", []).size() * _d("PO_ANNUL_TREATY_PRESTIGE", 1)
+	for t in deal.get("release_nations", {}):
+		g += deal["release_nations"][t].size() * _d("PO_RELEASE_ANNEXED_PRESTIGE", 0.25)
 	return minf(g, _d("MAX_PEACE_TREATY_PRESTIGE", 100))
 
 
@@ -343,6 +382,13 @@ func sign(deal: Dictionary) -> void:
 	var bloc_before := giver_bloc(w, giv)
 	for t in deal.get("release", []):
 		diplomacy.release(str(t))
+	for t in deal.get("release_nations", {}):
+		var pids: Array = deal["release_nations"][t]
+		for pid in pids:
+			losers[map.provinces[int(pid)]["owner"]] = true
+			war.controller.erase(int(pid))
+		if country_maker:
+			country_maker.create(str(t), pids)
 	for t in deal.get("annul", []):
 		var o := str(t)
 		if o in diplomacy.allies(giv):
@@ -502,6 +548,9 @@ func describe(deal: Dictionary) -> String:
 				return "%s → %s" % [map.provinces[int(x[0])]["name"], map.country_name(str(x[1]))])))
 	if deal.get("revoke", false):
 		parts.append(Loc.s("renunciar aos núcleos", "revoke cores"))
+	var rn: Dictionary = deal.get("release_nations", {})
+	if not rn.is_empty():
+		parts.append(Loc.t("PEACE_RELEASE", "libertar países") + ": " + ", ".join(rn.keys().map(func(x): return Loc.t(str(x), str(x)))))
 	var ann: Array = deal.get("annul", [])
 	if not ann.is_empty():
 		parts.append(Loc.t("PEACE_ANNUL", "anular tratados") + ": " + ", ".join(ann.map(func(x): return map.country_name(str(x)))))

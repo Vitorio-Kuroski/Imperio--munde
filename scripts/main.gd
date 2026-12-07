@@ -40,6 +40,7 @@ var coalition := Coalition.new()
 var discovery := Discovery.new()      # Terra Incógnita e névoa de guerra
 var rivals := Rivals.new()            # rivais (aba Diplomacia)
 var policies := Policies.new()        # políticas (aba Decisões e Políticas)
+var country_maker := CountryMaker.new()   # países criados em jogo (libertar na paz)
 var effects := Eu4Effects.new()       # efeitos do EU4 (decisões), flags e modificadores de país
 var peace := Peace.new()
 var peace_view: Eu4PeaceView        # tela de paz do EU4
@@ -403,6 +404,10 @@ func _setup_eu4_hud() -> void:
 	war.liberty = liberty
 	liberty.rivals = rivals
 	diplo.liberty = liberty
+	for k in ["map", "clock", "power", "prestige", "stability", "legitimacy", "tradition", "war_exhaustion",
+			"economy", "institutions", "succession", "effects"]:
+		country_maker.set(k, get(k))
+	peace.country_maker = country_maker
 	cbs.liberty = liberty
 	espionage.trade = trade
 	espionage.cbs = cbs

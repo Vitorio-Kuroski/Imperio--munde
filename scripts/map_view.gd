@@ -601,6 +601,18 @@ func _write_palette(pid: int) -> void:
 			(cult_idx >> 8) / 255.0, 1.0 if p["sea"] else 0.0))
 
 
+## País criado em jogo (`CountryMaker`): entra em `countries` com o próximo índice da paleta.
+func add_country(c: Dictionary) -> void:
+	var tag := str(c["tag"])
+	countries[tag] = c
+	if not country_index.has(tag):
+		var n := 0
+		for t in country_index:
+			n = maxi(n, int(country_index[t]))
+		country_index[tag] = n + 1
+	owner_version += 1
+
+
 func set_owner_of(pid: int, tag: String) -> void:
 	var old: String = provinces[pid]["owner"]
 	provinces[pid]["owner"] = tag
