@@ -117,13 +117,31 @@ func modifiers(tag: String) -> Dictionary:
 func mod_def(name: String) -> Dictionary:
 	if not _mod_defs.has(name):
 		var out := {}
-		var tree: Variant = Eu4Data.merged("common/event_modifiers").get(name)
+		var tree: Variant = _mod_tree(name)
 		if tree is Array:
 			for kv in tree:
 				if str(kv[1]).is_valid_float():
 					out[str(kv[0])] = float(str(kv[1]))
 		_mod_defs[name] = out
 	return _mod_defs[name]
+
+
+## Bloco do modificador: common/event_modifiers ou, se não houver, common/static_modifiers (os das ações
+## secretas, como reputation_sabotaged, são estáticos "usados pelo sistema diplomático").
+func _mod_tree(name: String) -> Variant:
+	var tree: Variant = Eu4Data.merged("common/event_modifiers").get(name)
+	if tree == null:
+		tree = Eu4Data.merged("common/static_modifiers").get(name)
+	return tree
+
+
+## Põe o modificador `name` no país por `days` dias (ações secretas, `Espionage`).
+func add_timed_modifier(tag: String, name: String, days: int) -> void:
+	if not country_mods.has(tag):
+		country_mods[tag] = {}
+	country_mods[tag][name] = day + days
+	power.invalidate(tag)
+	_changed(tag)
 
 
 func _expire() -> void:
@@ -723,7 +741,7 @@ static func mod_value(k: String, v: float) -> String:
 ## Linhas "Nome: §G+10.0%§!" dos efeitos de um modificador de common/event_modifiers (ordem do arquivo).
 func modifier_lines(name: String) -> Array:
 	var out := []
-	var tree: Variant = Eu4Data.merged("common/event_modifiers").get(name)
+	var tree: Variant = _mod_tree(name)
 	for kv in (tree if tree is Array else []):
 		if str(kv[1]).is_valid_float():
 			var k := str(kv[0])

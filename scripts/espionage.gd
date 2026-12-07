@@ -30,6 +30,8 @@ var building := {}                  # espião -> [alvos com diplomata construind
 var supported := {}                 # alvo -> {by, type, tag, until (ano × 12 + mês)}
 var war: War                        # main.gd define (não fabricar em guerra)
 var diplo: DiploActions             # main.gd define (diplomatas livres da IA)
+var effects: Eu4Effects             # main.gd define (modificadores das ações secretas)
+var infiltrated := {}               # "espião>alvo" -> dia (Eu4Effects.day) em que a infiltração acaba
 var claim_until := {}               # "pid|tag" -> mês (ano × 12 + mês) em que a reivindicação fabricada acaba
 
 
@@ -399,11 +401,24 @@ func _tech_bonus_from(a: String, b: String, cat: String) -> float:
 ## Redução do custo da tecnologia `cat`: só a maior de todas as redes vale (SPYNETWORK_BENEFITS_TECH).
 func tech_bonus(a: String, cat: String) -> float:
 	var best := 0.0
+	if network.is_empty() or not _can_study(a):
+		return best
 	for k in network:
 		var kp := (k as String).split(">")
 		if kp[0] == a and map.countries.has(kp[1]):
 			best = minf(best, _tech_bonus_from(a, kp[1], cat))
 	return best
+
+
+var _study := {}                    # tag -> [ano×12+mês, liberado] (may_study_technology, dip 9)
+
+
+func _can_study(a: String) -> bool:
+	var c: Variant = _study.get(a)
+	if c == null or int(c[0]) != _now():
+		c = [_now(), unlocked(a, "may_study_technology")]
+		_study[a] = c
+	return bool(c[1])
 
 
 func benefits_tooltip(a: String, b: String) -> String:
@@ -415,7 +430,7 @@ func benefits_tooltip(a: String, b: String) -> String:
 			"  $AMT$ de expansão agressiva com $WHO$")).replace(".", Loc.dec))
 	lines.append(Loc.clean(Loc.f("SPYNETWORK_BENEFITS_SIEGE", {"AMT": "%+.1f%%" % (siege_bonus(a, b) * 100.0), "WHO": who},
 			"  $AMT$ de capacidade de cerco contra $WHO$")).replace(".", Loc.dec))
-	for cat in ["adm", "dip", "mil"]:
+	for cat in (["adm", "dip", "mil"] if _can_study(a) else []):
 		var t := _tech_bonus_from(a, b, cat)
 		if t < 0.0:
 			lines.append(Loc.clean(Loc.f("SPYNETWORK_BENEFITS_TECH_" + cat.to_upper(), {"AMT": "%.1f%%" % (t * 100.0)},
@@ -460,3 +475,132 @@ func _ai() -> void:
 			if map.countries.has(b) and why_not_build(tag, b, diplo.free_diplomats(tag)) == "" and has_candidate(tag, b):
 				toggle_build(tag, b)
 				break
+
+
+# ------------------------------------------------------------------ ações secretas com prazo
+## Ações liberadas pelas tecnologias diplomáticas (`may_<ação>` nos unlocks de common/technologies/dip):
+## gastam <AÇÃO>_COST da rede e põem no alvo o modificador estático do EU4 por <AÇÃO>_DURATION
+## (em dias quando o defines.lua diz "days"; os outros, 60, em meses — APROXIMAÇÃO da unidade).
+## Um por alvo de cada vez (…ALREADYPRESENT…). Infiltrar a administração tira a névoa do alvo para nós
+## e os aliados de guerra (INFILTRATEDESC, `Discovery`).
+const COVERT := {
+	"slander_merchants": {"title": "SLANDERMERCHANTSTITLE", "pt": "Difamar mercadores", "desc": "SLANDERMERCHANTSDESCDERIVED",
+		"already": "SLANDERMERCHANTSALREADYPRESENTDESC", "cost": "SLANDER_MERCHANTS_COST", "dur": "SLANDER_MERCHANTS_DURATION",
+		"days": false, "mod": "merchants_slandered"},
+	"sabotage_recruitment": {"title": "SABOTAGERECRUITMENTTITLE", "pt": "Sabotar recrutamento", "desc": "SABOTAGERECRUITMENTDESCDERIVED",
+		"already": "SABOTAGERECRUITMENTALREADYPRESENT", "cost": "SABOTAGE_RECRUITMENT_COST", "dur": "SABOTAGE_RECRUITMENT_DURATION",
+		"days": false, "mod": "recruitment_sabotaged"},
+	"sow_discontent": {"title": "SOWDISCONTENTTITLE", "pt": "Semear descontentamento", "desc": "SOWDISCONTENTDESCDERIVED",
+		"already": "SOWDISCONTENTALREADYPRESENT", "cost": "SOW_DISCONTENT_COST", "dur": "SOW_DISCONTENT_DURATION",
+		"days": true, "mod": "discontent_sowed"},
+	"sabotage_reputation": {"title": "SABOTAGETITLE", "pt": "Sabotar reputação", "desc": "SABOTAGEDESCDERIVED",
+		"already": "SABOTAGEALREADYPRESENTDESC", "cost": "SABOTAGE_REPUTATION_COST", "dur": "SABOTAGE_REPUTATION_DURATION",
+		"days": true, "mod": "reputation_sabotaged"},
+	"corrupt_officials": {"title": "CORRUPTOFFICIALSTITLE", "pt": "Corromper funcionários", "desc": "CORRUPTOFFICIALSDESCDERIVED",
+		"already": "CORRUPTOFFICIALSALREADYPRESENTDESC", "cost": "CORRUPT_OFFICIALS_COST", "dur": "CORRUPT_OFFICIALS_DURATION",
+		"days": true, "mod": "corrupt_officials"},
+	"infiltrate_administration": {"title": "INFILTRATETITLE", "pt": "Infiltrar a administração", "desc": "INFILTRATEDESC",
+		"already": "", "cost": "INFILTRATE_ADMINISTRATION_COST", "dur": "INFILTRATE_ADMINISTRATION_DURATION",
+		"days": false, "mod": ""}}
+const COVERT_DEFAULTS := {"SLANDER_MERCHANTS_COST": 70.0, "SABOTAGE_RECRUITMENT_COST": 80.0, "SOW_DISCONTENT_COST": 80.0,
+	"SABOTAGE_REPUTATION_COST": 60.0, "CORRUPT_OFFICIALS_COST": 25.0, "INFILTRATE_ADMINISTRATION_COST": 40.0,
+	"SLANDER_MERCHANTS_DURATION": 60.0, "SABOTAGE_RECRUITMENT_DURATION": 60.0, "SOW_DISCONTENT_DURATION": 1825.0,
+	"SABOTAGE_REPUTATION_DURATION": 1825.0, "CORRUPT_OFFICIALS_DURATION": 1825.0, "INFILTRATE_ADMINISTRATION_DURATION": 60.0}
+
+
+## A tecnologia (ou um efeito) libera `may_<ação>`?
+func unlocked(tag: String, flag: String) -> bool:
+	if power.modifier(tag, flag) > 0.0:
+		return true
+	for cat in map.technologies:
+		var lvl := power.tech(tag, cat) if power.state.has(tag) else 0
+		for t in map.technologies[cat]:
+			if int(t["level"]) <= lvl and flag in t.get("unlocks", []):
+				return true
+	return false
+
+
+## Nível da tecnologia que libera `flag` (para o motivo), ou -1.
+func _unlock_level(flag: String) -> Array:
+	for cat in map.technologies:
+		for t in map.technologies[cat]:
+			if flag in t.get("unlocks", []):
+				return [cat, int(t["level"])]
+	return []
+
+
+func covert_cost(action: String) -> float:
+	var k: String = COVERT[action]["cost"]
+	return _d(k, COVERT_DEFAULTS[k])
+
+
+## Duração em dias do jogo.
+func covert_days(action: String) -> int:
+	var k: String = COVERT[action]["dur"]
+	var v := _d(k, COVERT_DEFAULTS[k])
+	return int(v) if COVERT[action]["days"] else roundi(v * 365.0 / 12.0)
+
+
+func is_infiltrated(a: String, b: String) -> bool:
+	return effects != null and int(infiltrated.get(a + ">" + b, -1)) > effects.day
+
+
+## Alvos cuja névoa some para os países de `share` (Discovery).
+func infiltrated_by(share: Dictionary) -> Dictionary:
+	var out := {}
+	for k in infiltrated:
+		var kp := (k as String).split(">")
+		if share.has(kp[0]) and is_infiltrated(kp[0], kp[1]):
+			out[kp[1]] = true
+	return out
+
+
+func why_not_covert(action: String, a: String, b: String) -> String:
+	if a == b or not map.countries.has(b) or effects == null:
+		return "?"
+	var info: Dictionary = COVERT[action]
+	var flag := "may_" + action
+	if not unlocked(a, flag):
+		var lv := _unlock_level(flag)
+		return Loc.s("Liberado na tecnologia %s %d", "Unlocked at %s technology %d") % [str(lv[0]).to_upper(), int(lv[1])] \
+				if not lv.is_empty() else Loc.t("SOW_DISCONTENT_NOIDEA", "Falta a tecnologia.")
+	if action == "infiltrate_administration":
+		if is_infiltrated(a, b):
+			return Loc.s("Já infiltramos a administração deles", "We already infiltrated their administration")
+	elif effects.has_modifier(b, str(info["mod"])):
+		return Loc.clean(Loc.f(str(info["already"]), {"TARGET": map.country_name(b)}, "Isso já está acontecendo com eles."))
+	var cost := covert_cost(action)
+	if size(a, b) < cost:
+		return Loc.clean(Loc.f("SPYNETWORKTOOSMALL", {"ADJ": Loc.t(b + "_ADJ", map.country_name(b)), "AMOUNT": str(roundi(cost))},
+				"A rede de espiões precisa ter pelo menos $AMOUNT$."))
+	return ""
+
+
+func _end_date(days: int) -> String:
+	var d := Time.get_unix_time_from_datetime_dict({"year": clock.year, "month": clock.month, "day": clock.day}) + days * 86400
+	var dt := Time.get_datetime_dict_from_unix_time(d)
+	return Loc.date(int(dt["year"]), int(dt["month"]), int(dt["day"]))
+
+
+func covert_tooltip(action: String, a: String, b: String) -> String:
+	var info: Dictionary = COVERT[action]
+	var days := covert_days(action)
+	var desc := ""
+	if str(info["mod"]) != "":
+		desc = "\n".join(effects.modifier_lines(str(info["mod"])).map(func(x): return Loc.clean(x)))
+	return Loc.clean(Loc.f(str(info["desc"]), {"ADJ": Loc.t(b + "_ADJ", map.country_name(b)), "COST": str(roundi(covert_cost(action))),
+			"DESC": desc, "DATE": _end_date(days)}, "Gasta $COST$ da rede de espiões:\n$DESC$\n\nAté $DATE$."))
+
+
+func covert(action: String, a: String, b: String) -> bool:
+	if why_not_covert(action, a, b) != "":
+		return false
+	network[a + ">" + b] = size(a, b) - covert_cost(action)
+	var days := covert_days(action)
+	if action == "infiltrate_administration":
+		infiltrated[a + ">" + b] = effects.day + days
+	else:
+		effects.add_timed_modifier(b, str(COVERT[action]["mod"]), days)
+	if a == power.player or b == power.player:
+		changed.emit()
+	return true

@@ -32,6 +32,7 @@ var diplomacy: Diplomacy
 var prestige: Prestige
 var army: Army                     # main.gd define (exércitos dão visão)
 var war: War
+var espionage: Espionage           # main.gd define (infiltrar a administração tira a névoa do alvo)
 var enabled := false               # main liga ao começar o jogo (antes: o mapa todo, como no lobby)
 var _groups: Array = []            # pid -> {grupo tecnológico: true}
 var _tags: Array = []              # pid -> {tag: true}
@@ -327,13 +328,14 @@ func refresh() -> void:
 	var player := power.player
 	var share := sharers(player)
 	var occ: Dictionary = war.controller if war else {}
-	var key := "%d|%s|%d" % [map.owner_version, ",".join(share.keys()), occ.hash()]
+	var spied: Dictionary = espionage.infiltrated_by(share) if espionage else {}
+	var key := "%d|%s|%d|%s" % [map.owner_version, ",".join(share.keys()), occ.hash(), ",".join(spied.keys())]
 	if key != _base_key:                       # visão das províncias (donos, ocupações, aliados)
 		_base_key = key
 		_base_vis = PackedByteArray()
 		_base_vis.resize(map.provinces.size())
 		for p in map.provinces:
-			if share.has(p["owner"]):
+			if share.has(p["owner"]) or spied.has(p["owner"]):
 				_see(_base_vis, int(p["id"]))
 		for pid in occ:
 			if share.has(occ[pid]):
@@ -341,7 +343,7 @@ func refresh() -> void:
 	var vis := _base_vis.duplicate()
 	if army:
 		for a in army.armies.values():
-			if share.has(a["tag"]):
+			if share.has(a["tag"]) or spied.has(a["tag"]):
 				_see(vis, int(a["loc"]))
 				if not a["path"].is_empty():
 					_see(vis, int(a["path"][0]))
