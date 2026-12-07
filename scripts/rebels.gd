@@ -638,3 +638,25 @@ func _run_demands(o: String, t: String, army_ids: Array) -> void:
 	effects.rebel_context = {"government": str(_val(_types.get(t, []), "government", "any")), "leader": leader}
 	effects.run(eff, o)
 	effects.rebel_context = {}
+	_ally_supporter(o, t)
+
+
+## Quem apoiava esses rebeldes (`Espionage.supported`) vira aliado do país que eles tomaram
+## (SUPPORTREBELSDESCDERIVED: "If the rebels gain power they will become your ally"); nacionalistas com
+## país da revolta que existe: aliado dele (APROXIMAÇÃO).
+func _ally_supporter(o: String, t: String) -> void:
+	if espionage == null or army.diplomacy == null:
+		return
+	var s: Variant = espionage.supported.get(o)
+	if not (s is Dictionary) or str(s["type"]) != t:
+		return
+	var by := str(s["by"])
+	var who := str(s.get("tag", ""))
+	if who == "" or not map.countries.has(who) or not map.owns_any(who):
+		who = o
+	espionage.supported.erase(o)
+	if by == who or not map.owns_any(by) or by in army.diplomacy.allies(who) 			or not war.war_between(by, who).is_empty():
+		return
+	army.diplomacy.add_relation("alliance", by, who)
+	if by == power.player or who == power.player:
+		notice.emit(Loc.s("%s agora é aliado de %s", "%s is now allied with %s") % [map.country_name(who), map.country_name(by)])
