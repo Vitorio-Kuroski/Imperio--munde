@@ -513,9 +513,58 @@ func hop_days(tag: String, from: int, to: int, id := -1) -> int:
 	var d := _center(from).distance_to(_center(to))
 	if d > map.map_w * 0.5:            # volta ao mundo (borda do mapa)
 		d = map.map_w - d
+	var fm := float(Eu4Data.define("NMilitary", "FORCE_MARCH_FACTOR", 0.5)) \
+			if id >= 0 and bool(armies.get(id, {}).get("force_march", false)) else 0.0
 	var speed := _rule("infantry_speed", 0.7) * PX_PER_SPEED * maxf(0.1, 1.0 + power.modifier(tag, "movement_speed")
-			+ (leaders.army_mod(id, "movement_speed") if leaders and id >= 0 else 0.0))
+			+ (leaders.army_mod(id, "movement_speed") if leaders and id >= 0 else 0.0) + fm)
 	return maxi(1, roundi(d / speed * float(_terrain.get(map.provinces[to].get("terrain", ""), 1.0))))
+
+
+# ------------------------------------------------------------------ marcha forçada
+## Marcha forçada (FORCE_MARCH_IRO): liberada pela tecnologia que tem may_force_march nos `unlocks`
+## (adm 15) ou pelo efeito enable_forced_march;
+## velocidade × (1 + FORCE_MARCH_FACTOR 0,5) e PS_FORCE_MARCH (2) pontos mil por província percorrida
+## (grátis com force_march_free); sem pontos, desliga. A recuperação de moral parada já é a regra de
+## sempre (FORCED_MARCH_STATIONARY). A IA ainda não usa.
+func may_force_march(tag: String) -> bool:
+	if power.modifier(tag, "enable_forced_march") > 0.0 or power.modifier(tag, "may_force_march") > 0.0:
+		return true
+	for cat in map.technologies:
+		var lvl := power.tech(tag, cat) if power.state.has(tag) else 0
+		for t in map.technologies[cat]:
+			if int(t["level"]) <= lvl and "may_force_march" in t.get("unlocks", []):
+				return true
+	return false
+
+
+func force_march_cost(tag: String) -> int:
+	if power.modifier(tag, "force_march_free") > 0.0:
+		return 0
+	return int(round(float(Eu4Data.define("NCountry", "PS_FORCE_MARCH", 2))))
+
+
+func toggle_force_march(id: int) -> bool:
+	var a: Dictionary = armies.get(id, {})
+	if a.is_empty():
+		return false
+	if not a.get("force_march", false) and not may_force_march(a["tag"]):
+		return false
+	a["force_march"] = not a.get("force_march", false)
+	if not a["path"].is_empty():
+		a["need"] = hop_days(a["tag"], int(a["loc"]), int(a["path"][0]), id)
+	if a["tag"] == power.player:
+		changed.emit(a["tag"])
+	return true
+
+
+func _pay_force_march(a: Dictionary) -> void:
+	var cost := force_march_cost(a["tag"])
+	if cost <= 0 or not power.state.has(a["tag"]):
+		return
+	if power.points(a["tag"], "mil") < cost:
+		a["force_march"] = false
+		return
+	power.state[a["tag"]]["points"]["mil"] -= cost
 
 
 func move(id: int, to: int) -> bool:
@@ -560,6 +609,8 @@ func _on_day() -> void:
 		a["days"] = int(a["days"]) + 1
 		if int(a["days"]) >= int(a["need"]):
 			a["loc"] = int(a["path"].pop_front())
+			if a.get("force_march", false):
+				_pay_force_march(a)
 			if discovery:
 				discovery.discover(a["tag"], int(a["loc"]))
 			a["days"] = 0

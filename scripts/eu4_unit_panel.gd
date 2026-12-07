@@ -27,7 +27,7 @@ signal selected_changed(id: int)   # próximo/anterior exército (main marca no 
 
 ## Botões da coluna da direita que ainda não fazem nada (aparecem apagados, como no EU4 sem a opção).
 const TODO_BUTTONS := ["allow_attach", "reorganize_units_button", "detach_marines_button", "consolidate_button",
-		"enable_force_march_button", "attacknatives_button", "scorch_button", "burncolony_button",
+		"attacknatives_button", "scorch_button", "burncolony_button",
 		"enable_rebel_button", "seizecolony_button", "refill_garrison_button", "supply_depot_button",
 		"army_drill_button", "enable_carpet_siege"]
 const MAIN_KEEP := ["regiment_bg", "lu_unit_type_1", "lu_unit_type_1_count", "lu_unit_type_1_value",
@@ -134,6 +134,9 @@ func setup(g: Eu4Gui, m: MapView, a: Army) -> bool:
 	_button(_main, "next_unit_button", func(): _cycle(1), Loc.s("Próximo exército", "Next army"))
 	_button(_main, "prev_unit_button", func(): _cycle(-1), Loc.s("Exército anterior", "Previous army"))
 	_button(_main, "goto_siege_button", func(): _goto(), Loc.s("Ir ao cerco", "Go to the siege"))
+	_button(_main, "enable_force_march_button", func():
+		if army.toggle_force_march(id):
+			refresh(), "")
 	_button(_card, "select_army_button", func(): _goto(), "")
 	var sel := _find(_card, "select_army_button")
 	if sel and sel.get_node_or_null("Text") == null:     # "Go to" (o .gui não traz o texto)
@@ -340,6 +343,21 @@ func refresh() -> void:
 		at.visible = mine
 		_set_enabled(at as BaseButton, others > 0)
 	var sieging: bool = army.siege != null and army.siege.sieges.has(pid) and army.siege.sieges[pid]["tag"] == tag
+	var fmb := _find(_main, "enable_force_march_button") as BaseButton
+	if fmb:
+		fmb.visible = mine
+		var on: bool = a.get("force_march", false)
+		_set_enabled(fmb, on or army.may_force_march(tag))
+		var sp := str(roundi(100.0 * (1.0 + float(Eu4Data.define("NMilitary", "FORCE_MARCH_FACTOR", 0.5)))))
+		var cost := str(army.force_march_cost(tag))
+		fmb.tooltip_text = Loc.t("FORCED_MARCH_TITLE", "Marcha forçada") + "\n" + (Loc.f("DISABLE_FORCE_MARCH",
+				{"SPEED": sp, "COST": cost}, "Desligar a marcha forçada") if on else Loc.f("FORCE_MARCH_IRO",
+				{"SPEED": sp, "COST": cost}, "Marcha forçada: velocidade %s%%, %s mil por província." % [sp, cost]))
+		if not on and not army.may_force_march(tag):
+			fmb.tooltip_text += "\n§R" + Loc.t("MAY_FORCE_MARCH", "Precisa de uma ideia que libera a marcha forçada.") + "§!"
+	var fmg := _find(_main, "enable_force_march_button_glow")
+	if fmg:
+		fmg.visible = mine and bool(a.get("force_march", false))
 	var gs := _find(_main, "goto_siege_button")
 	if gs:
 		gs.visible = mine
