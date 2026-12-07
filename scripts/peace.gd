@@ -37,6 +37,7 @@ var prestige: Prestige
 var cbs: CasusBelli
 var coalition: Coalition          # main.gd define (expansão agressiva ao assinar)
 var war_exhaustion: WarExhaustion
+var rivals: Rivals                   # main.gd define (interesse em anular tratados)
 var country_maker: CountryMaker      # main.gd define (libertar países anexados) # main.gd define (a IA cansada aceita paz mais fácil)
 var _defs := {}
 var _rng := RandomNumberGenerator.new()
@@ -494,40 +495,173 @@ func _on_month() -> void:
 			self.sign(deal)                                # (sem self. seria a função sign() do Godot)
 
 
-## Acordo da IA vencedora: províncias que o lado dela ocupa e ouro até o placar `score`.
+## Acordo da IA vencedora até o placar `score`, pelo desejo de cada termo (constantes PEACE_TERMS_* do
+## bloco NAI): desejo = PEACE_TERMS_BASE_SCORE (10) × multiplicador do termo × fatores; os termos com desejo
+## ≥ PEACE_TERMS_MIN_SCORE (1) entram do maior desejo para o menor enquanto cabem no placar.
+##  - província ocupada pelo lado dela: PROVINCE_BASE_MULT × núcleo 3 / reivindicação 2 × objetivo de guerra 2
+##    × outra cultura 0,75 × (1 + 0,5 por província vizinha dela, ou 0,5 sem nenhuma) × capital 0,9 ×
+##    sobre-extensão (1,5 com 0% até 0,75 com 99%, não em núcleos);
+##  - devolver núcleos: RETURN_CORES_BASE_MULT × súdito dela 2 × não amigo (nem aliado nem súdito) 0,75;
+##  - renunciar aos núcleos: REVOKE_CORES_BASE_MULT; libertar súditos: RELEASE_VASSALS_BASE_MULT ×
+##    min(1 + 0,1 por província, 1,3) × mesma cultura do perdedor 0,65 / mesmo grupo 0,75; libertar anexados:
+##    RELEASE_ANNEXED_BASE_MULT × min(1 + 0,01 por desenvolvimento, 1,3) × cultura (idem); anular tratados:
+##    ANNUL_TREATIES_BASE_MULT, só contra aliados/garantidores do perdedor que são rivais dela (sem interesse,
+##    × ANNUL_TREATIES_NO_INTEREST_MULT 0);
+##  - ouro GOLD_BASE_MULT (com o que sobra) e, sem ouro que valha PEACE_TERMS_MIN_MONTHS_OF_GOLD de placar,
+##    conceder derrota (CONCEDE_DEFEAT_BASE_MULT).
+## APROXIMAÇÃO: sem as prioridades estratégicas da IA do EU4 (conquest list, strategic interest) e sem
+## vassalizar (só com prioridade de vassalizar).
 func ai_deal(w: Dictionary, winner: String, loser: String, score: float) -> Dictionary:
 	var ws := side_of(w, winner)
 	var deal := {"war": int(w["id"]), "receiver": winner, "giver": loser, "provinces": [], "vassal": false, "gold": 0,
-			"concede": false}
-	var left := score
-	# primeiro os núcleos dos países do lado dela que ela ocupa (vão a eles, não a ela), depois as
-	# províncias e a renúncia aos núcleos do perdedor nas terras dela (APROXIMAÇÃO das prioridades da IA)
-	deal["return_cores"] = []
+			"concede": false, "return_cores": [], "revoke": false, "release": [], "annul": [], "release_nations": {}}
+	var base := _ai("PEACE_TERMS_BASE_SCORE", 10.0)
+	var cands := []                          # [desejo, custo, tipo, valor]
+	var mine := {}
+	for p in map.provinces_of(winner):
+		mine[int(p["id"])] = true
+	var lcul := str(map.countries.get(loser, {}).get("primary_culture", ""))
+	var wcul := str(map.countries.get(winner, {}).get("primary_culture", ""))
+	var oe := 0.0
+	if power.cores:
+		oe = clampf(power.cores.overextension(winner) / 100.0, 0.0, 0.99)
+	var oe_mult := lerpf(_ai("PEACE_TERMS_PROVINCE_OVEREXTENSION_MAX_MULT", 1.5),
+			_ai("PEACE_TERMS_PROVINCE_OVEREXTENSION_MIN_MULT", 0.75), oe / 0.99)
 	var returned := {}
 	for rc in returnable(w, winner, loser):
-		var c := return_cost(int(rc[0]))
-		if str(rc[1]) in w[ws] and c <= left:
-			deal["return_cores"].append(rc)
-			returned[int(rc[0])] = true
-			left -= c
+		var t := str(rc[1])
+		var d := base * _ai("PEACE_TERMS_RETURN_CORES_BASE_MULT", 1.0)
+		var ov := diplomacy.overlord(t)
+		var sub := not ov.is_empty() and str(ov[0]) == winner
+		if sub:
+			d *= _ai("PEACE_TERMS_RETURN_CORES_VASSAL_MULT", 2.0)
+		elif not (t in diplomacy.allies(winner)):
+			d *= _ai("PEACE_TERMS_RETURN_CORES_NOT_FRIEND_MULT", 0.75)
+		cands.append([d, return_cost(int(rc[0])), "return", rc])
+		returned[int(rc[0])] = true
 	for pid in demandable(w, winner, loser):
 		if returned.has(pid) or not (war.controller.get(pid, "") in w[ws]):
 			continue                                      # a IA pede só o que ocupa
-		var c := province_cost(w, pid, winner)
-		if c <= left:
-			deal["provinces"].append(pid)
-			left -= c
+		var p: Dictionary = map.provinces[pid]
+		var d := base * _ai("PEACE_TERMS_PROVINCE_BASE_MULT", 1.0)
+		var core: bool = winner in p.get("cores", [])
+		if core:
+			d *= _ai("PEACE_TERMS_PROVINCE_CORE_MULT", 3.0)
+		elif winner in p.get("claims", []):
+			d *= _ai("PEACE_TERMS_PROVINCE_CLAIM_MULT", 2.0)
+		if _goal_factor(w, pid, winner) < 1.0:
+			d *= _ai("PEACE_TERMS_PROVINCE_WARGOAL_MULT", 2.0)
+		if str(p.get("culture", "")) != wcul:
+			d *= _ai("PEACE_TERMS_PROVINCE_NOT_CULTURE_MULT", 0.75)
+		var adj := 0
+		for n in p.get("neighbors", []):
+			if mine.has(int(n)):
+				adj += 1
+		d *= (1.0 + _ai("PEACE_TERMS_PROVINCE_REAL_ADJACENT_MULT", 0.5) * adj) if adj > 0 \
+				else _ai("PEACE_TERMS_PROVINCE_NOT_ADJACENT_MULT", 0.5)
+		if pid == int(map.countries.get(str(p["owner"]), {}).get("capital", -1)):
+			d *= _ai("PEACE_TERMS_PROVINCE_ISOLATED_CAPITAL_MULT", 0.9)
+		if not core:
+			d *= oe_mult
+		cands.append([d, province_cost(w, pid, winner), "province", pid])
 	var rv := revoke_cost(winner, loser)
-	if rv > 0.0 and rv <= left:
-		deal["revoke"] = true
-		left -= rv
-	var steps := mini(int(_d("PEACE_COST_GOLD_MAX", 5)), int(left / _d("PEACE_COST_GOLD_STEP", 5)))
-	if steps > 0 and economy.money(loser) > 0.0:
+	if rv > 0.0:
+		cands.append([base * _ai("PEACE_TERMS_REVOKE_CORES_BASE_MULT", 1.0), rv, "revoke", true])
+	for t in releasable(loser):
+		var d := base * _ai("PEACE_TERMS_RELEASE_VASSALS_BASE_MULT", 0.75) * minf(1.0
+				+ _ai("PEACE_TERMS_RELEASE_VASSAL_SIZE_MULT", 0.1) * map.provinces_of(t).size(),
+				_ai("PEACE_TERMS_RELEASE_VASSAL_MAX_MULT", 1.3)) * _culture_mult(lcul,
+				str(map.countries[t].get("primary_culture", "")), "RELEASE_VASSAL")
+		cands.append([d, release_cost(t), "release", t])
+	var rn := releasable_nations(w, loser)
+	for t in rn:
+		var dev := 0.0
+		for pid in rn[t]:
+			dev += float(map.provinces[int(pid)]["development"])
+		var d := base * _ai("PEACE_TERMS_RELEASE_ANNEXED_BASE_MULT", 0.75) * minf(1.0
+				+ _ai("PEACE_TERMS_RELEASE_ANNEXED_SIZE_MULT", 0.01) * dev, _ai("PEACE_TERMS_RELEASE_ANNEXED_MAX_MULT", 1.3)) \
+				* _culture_mult(lcul, str(map.provinces[int(rn[t][0])].get("culture", "")), "RELEASE_ANNEXED")
+		cands.append([d, release_nation_cost(rn[t]), "nations", [t, rn[t]]])
+	for t in annullable(winner, loser):
+		var interest: bool = rivals != null and rivals.is_rival(winner, t)
+		var d := base * _ai("PEACE_TERMS_ANNUL_TREATIES_BASE_MULT", 0.75) \
+				* (1.0 if interest else _ai("PEACE_TERMS_ANNUL_TREATIES_NO_INTEREST_MULT", 0.0))
+		cands.append([d, _d("PEACE_COST_ANNUL", 10), "annul", t])
+	cands.sort_custom(func(x, y): return x[0] > y[0] or (x[0] == y[0] and x[1] < y[1]))
+	var left := score
+	var min_score := _ai("PEACE_TERMS_MIN_SCORE", 1.0)
+	var used := {}                           # cada província num termo só
+	for c in cands:
+		if float(c[0]) < min_score:
+			continue
+		var kind := str(c[2])
+		if kind == "nations":
+			var free: Array = c[3][1].filter(func(x): return not used.has(int(x)))
+			if free.is_empty():
+				continue
+			c = [c[0], release_nation_cost(free), kind, [c[3][0], free]]
+		elif kind == "province" and used.has(int(c[3])):
+			continue
+		elif kind == "release":
+			var taken := false
+			for p in map.provinces_of(str(c[3])):
+				if used.has(int(p["id"])):
+					taken = true
+			if taken:
+				continue
+		if float(c[1]) > left:
+			continue
+		left -= float(c[1])
+		match kind:
+			"return":
+				deal["return_cores"].append(c[3])
+				used[int(c[3][0])] = true
+			"province":
+				deal["provinces"].append(c[3])
+				used[int(c[3])] = true
+			"revoke":
+				deal["revoke"] = true
+			"release":
+				deal["release"].append(c[3])
+				for p in map.provinces_of(str(c[3])):
+					used[int(p["id"])] = true
+			"nations":
+				deal["release_nations"][c[3][0]] = c[3][1]
+				for x in c[3][1]:
+					used[int(x)] = true
+			"annul":
+				deal["annul"].append(c[3])
+	# ouro com o que sobra; sem ouro que valha PEACE_TERMS_MIN_MONTHS_OF_GOLD de placar, conceder derrota
+	var step := _d("PEACE_COST_GOLD_STEP", 5)
+	var steps := mini(int(_d("PEACE_COST_GOLD_MAX", 5)), int(left / step))
+	var afford := int(economy.money(loser) / maxf(1.0, economy.loan_size(loser)))
+	steps = mini(steps, afford)
+	if steps > 0 and steps * step >= _ai("PEACE_TERMS_MIN_MONTHS_OF_GOLD", 5.0):
 		deal["gold"] = steps
-		left -= steps * _d("PEACE_COST_GOLD_STEP", 5)
-	if deal["provinces"].is_empty() and deal["gold"] == 0 and deal["return_cores"].is_empty() and not deal.get("revoke", false) and left >= _d("PEACE_COST_CONCEDE", 10):
+		left -= steps * step
+	elif left >= _d("PEACE_COST_CONCEDE", 10) and deal["provinces"].is_empty() and deal["return_cores"].is_empty():
 		deal["concede"] = true
 	return deal
+
+
+func _ai(k: String, def: float) -> float:
+	var key := "NAI." + k
+	if not _defs.has(key):
+		_defs[key] = float(Eu4Data.define("NAI", k, def))
+	return float(_defs[key])
+
+
+## Multiplicador de cultura para libertar (RELEASE_VASSAL/RELEASE_ANNEXED): a mesma cultura de quem liberta
+## (o perdedor) × _SAME_CULTURE_MULT, o mesmo grupo × _SAME_CULTURE_GROUP_MULT.
+func _culture_mult(releaser: String, culture: String, kind: String) -> float:
+	if culture == "" or releaser == "":
+		return 1.0
+	if culture == releaser:
+		return _ai("PEACE_TERMS_%s_SAME_CULTURE_MULT" % kind, 0.65)
+	var g1 := str(map.cultures.get(culture, {}).get("group", ""))
+	if g1 != "" and g1 == str(map.cultures.get(releaser, {}).get("group", "")):
+		return _ai("PEACE_TERMS_%s_SAME_CULTURE_GROUP_MULT" % kind, 0.75)
+	return 1.0
 
 
 ## Texto curto do acordo (para a proposta da IA e o aviso).

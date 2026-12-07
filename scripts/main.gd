@@ -408,6 +408,7 @@ func _setup_eu4_hud() -> void:
 			"economy", "institutions", "succession", "effects"]:
 		country_maker.set(k, get(k))
 	peace.country_maker = country_maker
+	peace.rivals = rivals
 	cbs.liberty = liberty
 	espionage.trade = trade
 	espionage.cbs = cbs
