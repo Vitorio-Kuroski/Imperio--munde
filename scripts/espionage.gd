@@ -29,6 +29,7 @@ var network := {}                   # "espião>alvo" -> 0–100
 var building := {}                  # espião -> [alvos com diplomata construindo]
 var supported := {}                 # alvo -> {by, type, tag, until (ano × 12 + mês)}
 var war: War                        # main.gd define (não fabricar em guerra)
+var diplo: DiploActions             # main.gd define (diplomatas livres da IA)
 var claim_until := {}               # "pid|tag" -> mês (ano × 12 + mês) em que a reivindicação fabricada acaba
 
 
@@ -40,8 +41,13 @@ func setup(m: MapView, c: GameClock, pw: MonarchPower, d: Diplomacy) -> void:
 	clock.month_passed.connect(_on_month)
 
 
+var _defs := {}
+
+
 func _d(k: String, def: float) -> float:
-	return float(Eu4Data.define("NDiplomacy", k, def))
+	if not _defs.has(k):
+		_defs[k] = float(Eu4Data.define("NDiplomacy", k, def))
+	return _defs[k]
 
 
 func size(a: String, b: String) -> float:
@@ -58,10 +64,20 @@ func used_diplomats(a: String) -> int:
 
 ## Ganho mensal da rede de a em b.
 func rate(a: String, b: String) -> float:
-	var off := power.modifier(a, "spy_offence") - power.modifier(b, "global_spy_defence")
+	var off := _mod(a, "spy_offence") - _mod(b, "global_spy_defence")
 	if rivals and rivals.is_rival(a, b):
 		off += _d("RIVAL_SPY_OFFENCE", 0.25)
 	return maxf(0.0, _d("BUILD_SPY_NETWORK_SPEED", 1.5) * (1.0 + off))
+
+
+var _mods := {}                     # "tag|chave" -> valor; refeito todo ano (o do jogador todo mês) — desempenho
+
+
+func _mod(t: String, k: String) -> float:
+	var key := t + "|" + k
+	if not _mods.has(key):
+		_mods[key] = power.modifier(t, k)
+	return float(_mods[key])
 
 
 func why_not_build(a: String, b: String, free_diplomats: int) -> String:
@@ -87,7 +103,8 @@ func toggle_build(a: String, b: String) -> void:
 		if not building.has(a):
 			building[a] = []
 		building[a].append(b)
-	changed.emit()
+	if a == power.player:
+		changed.emit()
 
 
 func tooltip(a: String, b: String) -> String:
@@ -145,7 +162,8 @@ func support(a: String, b: String) -> bool:
 	network[a + ">" + b] = size(a, b) - _d("SUPPORT_REBELS_COST", 30.0)
 	supported[b] = {"by": a, "type": str(f["type"]), "tag": str(f["tag"]),
 			"until": _now() + int(_d("SUPPORT_REBELS_DURATION", 5.0) * 12.0)}
-	changed.emit()
+	if a == power.player:
+		changed.emit()
 	return true
 
 
@@ -172,12 +190,18 @@ func _on_month() -> void:
 			network[k] = float(network[k]) - dec
 			if float(network[k]) <= 0.0:
 				network.erase(k)
+	if clock.month == 1:
+		_mods.clear()
+	else:
+		_mods.erase(power.player + "|spy_offence")
+		_mods.erase(power.player + "|global_spy_defence")
 	for a in building:
 		for b in building[a]:
 			network[a + ">" + b] = minf(100.0, size(a, b) + rate(a, b))
 	for b in supported.keys():
 		if int(supported[b]["until"]) <= _now():
 			supported.erase(b)
+	_ai()
 	for k in claim_until.keys():
 		if int(claim_until[k]) <= _now():
 			var kp := (k as String).split("|")
@@ -224,8 +248,8 @@ func fabricate_cost_tooltip(a: String, b: String) -> String:
 func _ours(a: String) -> Array:
 	var r := [a]
 	if diplomacy:
-		for t in diplomacy.subjects(a):
-			r.append(t)
+		for sv in diplomacy.subjects(a):
+			r.append(str(sv[0]))
 	return r
 
 
@@ -237,6 +261,43 @@ func candidates(a: String, b: String) -> Array:
 		if why_not_at(a, int(p["id"]), ours) == "":
 			r.append(int(p["id"]))
 	return r
+
+
+var _strait_map := {}
+var _strait_ready := false
+
+
+## Estreitos (map.adjacencies) por província, montado uma vez.
+func _straits() -> Dictionary:
+	if not _strait_ready:
+		_strait_ready = true
+		for adj in map.adjacencies:
+			var x := int(adj.get("from", -1))
+			var y := int(adj.get("to", -1))
+			if x < 0 or y < 0 or x >= map.provinces.size() or y >= map.provinces.size():
+				continue
+			for pair in [[x, y], [y, x]]:
+				if not _strait_map.has(pair[0]):
+					_strait_map[pair[0]] = []
+				_strait_map[pair[0]].append(pair[1])
+	return _strait_map
+
+
+## Há província de `b` onde `a` pode fabricar? (parte das nossas fronteiras; mais rápido que `candidates`)
+func has_candidate(a: String, b: String) -> bool:
+	var ours := _ours(a)
+	var seen := {}
+	for t in ours:
+		for p in map.provinces_of(t):
+			var pid := int(p["id"])
+			for n in p.get("neighbors", []) + _straits().get(pid, []):
+				var q := int(n)
+				if seen.has(q):
+					continue
+				seen[q] = true
+				if str(map.provinces[q].get("owner", "")) == b and why_not_at(a, q, ours) == "":
+					return true
+	return false
 
 
 func _is_core(a: String, p: Dictionary) -> bool:
@@ -261,13 +322,8 @@ func why_not_at(a: String, pid: int, ours := []) -> String:
 		var q: Dictionary = map.provinces[int(n)]
 		if not q.get("sea", false) and str(q.get("owner", "")) in ours:
 			return ""
-	for adj in map.adjacencies:
-		var other := -1
-		if int(adj.get("from", -1)) == pid:
-			other = int(adj.get("to", -1))
-		elif int(adj.get("to", -1)) == pid:
-			other = int(adj.get("from", -1))
-		if other >= 0 and other < map.provinces.size() and str(map.provinces[other].get("owner", "")) in ours:
+	for other in _straits().get(pid, []):
+		if str(map.provinces[other].get("owner", "")) in ours:
 			return ""
 	return Loc.t("FABRICATECLAIMDESC", "Fabrique uma reivindicação numa província vizinha.")
 
@@ -308,8 +364,8 @@ func _claim_years() -> float:
 	return float(Eu4Data.define("NCountry", "CLAIM_LOSE", 25.0))
 
 
-func fabricate(a: String, pid: int) -> bool:
-	if why_not_fabricate_at(a, pid) != "":
+func fabricate(a: String, pid: int, checked := false) -> bool:
+	if not checked and why_not_fabricate_at(a, pid) != "":
 		return false
 	var b := str(map.provinces[pid]["owner"])
 	network[a + ">" + b] = size(a, b) - fabricate_cost(a, b)
@@ -317,7 +373,8 @@ func fabricate(a: String, pid: int) -> bool:
 	cl.append(a)
 	map.provinces[pid]["claims"] = cl
 	claim_until["%d|%s" % [pid, a]] = _now() + int(_claim_years() * 12.0)
-	changed.emit()
+	if a == power.player:
+		changed.emit()
 	return true
 
 
@@ -365,3 +422,41 @@ func benefits_tooltip(a: String, b: String) -> String:
 					"$AMT$ no custo da tecnologia")).replace(".", Loc.dec))
 	lines.append(Loc.t("SPYNETWORK_BENEFITS_TECH", "Só a maior redução de custo de tecnologia entre as redes vale."))
 	return "\n".join(lines)
+
+
+# ------------------------------------------------------------------ IA
+const AI_MAX_CLAIMS := 2            # a IA não fabrica mais que isso num mesmo país (APROXIMAÇÃO)
+## IA (cada país uma vez por ano, no seu mês; APROXIMAÇÃO das prioridades da IA do EU4): fabrica uma
+## reivindicação na província possível de maior desenvolvimento de cada rede que já paga o custo; com um
+## diplomata livre, constrói rede num rival vizinho (onde poderá fabricar); chama de volta com a rede cheia
+## ou quando o alvo deixa de ser rival.
+func _ai() -> void:
+	var m := clock.month - 1
+	var by_spy := {}
+	for k in network:
+		var kp := (k as String).split(">")
+		if not by_spy.has(kp[0]):
+			by_spy[kp[0]] = []
+		by_spy[kp[0]].append(kp[1])
+	for tag in map.countries:
+		if tag == power.player or not power.state.has(tag) or absi(hash(tag)) % 12 != m or not map.owns_any(tag):
+			continue
+		for tb in by_spy.get(tag, []):
+			var kp := [tag, tb]
+			if not map.countries.has(kp[1]) or size(tag, kp[1]) < _d("FABRICATE_CLAIM_COST", 20.0) * 0.5 					or claims_on(tag, kp[1]) >= AI_MAX_CLAIMS or size(tag, kp[1]) < fabricate_cost(tag, kp[1]) 					or (war and not war.war_between(tag, kp[1]).is_empty()):
+				continue
+			var best := -1
+			for pid in candidates(tag, kp[1]):
+				if best < 0 or float(map.provinces[pid]["development"]) > float(map.provinces[best]["development"]):
+					best = pid
+			if best >= 0:
+				fabricate(tag, best, true)
+		for b in building.get(tag, []).duplicate():
+			if size(tag, b) >= 100.0 or rivals == null or not rivals.is_rival(tag, b):
+				building[tag].erase(b)
+		if diplo == null or rivals == null or not building.get(tag, []).is_empty() or diplo.free_diplomats(tag) <= 0:
+			continue
+		for b in rivals.of(tag):
+			if map.countries.has(b) and why_not_build(tag, b, diplo.free_diplomats(tag)) == "" and has_candidate(tag, b):
+				toggle_build(tag, b)
+				break
