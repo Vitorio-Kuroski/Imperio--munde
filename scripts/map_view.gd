@@ -599,6 +599,12 @@ func set_owner_of(pid: int, tag: String) -> void:
 
 
 ## Muda a religião da província (conversão) e atualiza a paleta (modo religião).
+func set_culture_of(pid: int, cid: String) -> void:
+	provinces[pid]["culture"] = cid
+	_write_palette(pid)
+	palette_tex.update(palette_image)
+
+
 func set_religion_of(pid: int, rid: String) -> void:
 	provinces[pid]["religion"] = rid
 	_write_palette(pid)

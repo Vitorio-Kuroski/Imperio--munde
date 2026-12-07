@@ -32,7 +32,7 @@ const KEEP := ["provinceview_bg", "provinceview_foreign_bg", "trade_icon", "mili
 		"demographics_header", "military_header", "trade_header", "manpower", "manpower_value", "supply",
 		"supply_value", "goodsproduced", "goodsproduced_value", "resource_icon", "resource_price_value",
 		"resource_price_gold", "tradenode_button", "modifiers", "tradepower", "tradepower_value", "tradevalue",
-		"tradevalue_value", "add_core_button", "move_capital"]
+		"tradevalue_value", "add_core_button", "move_capital", "change_culture_button"]
 ## Subjanelas que o jogo ainda não usa (têm elementos com os mesmos nomes dos de KEEP).
 const HIDE_WINDOWS := ["state_window", "buildings_window", "change_culture_view", "build_army_view", "build_navy_view",
 		"client_state_selection", "transfer_occupation_window", "tradegoods_province_window",
@@ -59,6 +59,7 @@ var siege: Siege                   # forte e guarnição
 var autonomy: Autonomy             # autonomia local (botões e valor)
 var unrest: Unrest                 # agitação (valor e dica)
 var core_maker: Cores              # criar núcleo (add_core_button)
+var cultures: Cultures             # converter a cultura (change_culture_button)
 var construction: Construction     # desenvolver
 var power: MonarchPower            # tecnologia militar, jogador
 var diplo: DiploActions            # opinião
@@ -136,6 +137,16 @@ func setup(g: Eu4Gui, m: MapView, inst: Institutions) -> bool:
 		if b:
 			Eu4UnitPanel._set_enabled(b, false)
 			b.tooltip_text = _off
+	var ccb := _n("change_culture_button") as BaseButton
+	if ccb:
+		ccb.pressed.connect(func():
+			if cultures == null or power == null or pid < 0:
+				return
+			if cultures.converting.has(pid):
+				cultures.cancel_conversion(pid)
+			else:
+				cultures.start_conversion(power.player, pid)
+			show_province(pid))
 	var mcb := _n("move_capital") as BaseButton
 	if mcb:
 		mcb.pressed.connect(func():
@@ -580,6 +591,14 @@ func show_province(id: int) -> void:
 	else:
 		_txt("unrest_value", "---" if foreign else "0.00")
 		_tip("unrest_value", _off)
+	var ccb := _n("change_culture_button") as BaseButton
+	if ccb:
+		var me3: String = power.player if power else ""
+		ccb.visible = cultures != null and me3 != "" and str(p.get("owner", "")) == me3 \
+				and (cultures.converting.has(id) or str(p.get("culture", "")) != str(map.countries.get(me3, {}).get("primary_culture", "")))
+		if ccb.visible:
+			Eu4UnitPanel._set_enabled(ccb, cultures.converting.has(id) or cultures.why_not_convert(me3, id) == "")
+			ccb.tooltip_text = cultures.conversion_tooltip(me3, id)
 	var mcb := _n("move_capital") as BaseButton
 	if mcb:
 		var me2: String = power.player if power else ""

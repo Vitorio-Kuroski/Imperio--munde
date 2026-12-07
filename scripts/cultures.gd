@@ -12,6 +12,11 @@ extends RefCounted
 ##  - Rebaixar (`demote`): PS_REMOVE_ACCEPTED_CULTURE (10) pontos diplomáticos; as províncias dela ganham o
 ##    modificador estático `accepted_culture_demoted` (+5 de agitação) por PS_REMOVE_ACCEPTED_CULTURE_UNREST_DURATION
 ##    (5) anos (`demoted`, lido pela `Unrest`).
+##  - Converter a cultura de uma província (`start_conversion`, botão change_culture_button da tela da
+##    província): para a cultura principal, custa PS_CHANGE_CULTURE (10) dip × desenvolvimento ×
+##    (1 + culture_conversion_cost + all_power_cost) e leva MONTHS_TO_CHANGE_CULTURE (10) meses ×
+##    (1 + culture_conversion_time + local_culture_conversion_time) (APROXIMAÇÃO da combinação);
+##    uma por vez por país; o relógio para se a província estiver ocupada; cancelar não devolve.
 ## Mudar a cultura aceita sobe `map.owner_version` (impostos, efetivo e agitação refazem as contas).
 ## A IA ainda não promove culturas.
 
@@ -21,12 +26,16 @@ var map: MapView
 var clock: GameClock
 var power: MonarchPower
 var demoted := {}                  # "TAG|cultura" -> AAAAMMDD do fim da agitação
+var converting := {}               # pid -> {tag, culture, left, total}
+var war: War                       # main.gd define (ocupação)
 
 
 func setup(m: MapView, c: GameClock, pw: MonarchPower) -> void:
 	map = m
 	clock = c
 	power = pw
+	clock.month_passed.connect(_on_month)
+	map.owner_changed.connect(func(pid: int, _o: String, _n: String): converting.erase(pid))
 
 
 func _d(k: String, def: float) -> float:
@@ -191,6 +200,91 @@ func recently_demoted(tag: String, cid: String) -> bool:
 		demoted.erase(k)
 		return false
 	return true
+
+
+# ------------------------------------------------------------------ conversão de cultura
+func conversion_cost(tag: String, pid: int) -> int:
+	var dev := int(map.provinces[pid]["development"])
+	return int(round(_d("PS_CHANGE_CULTURE", 10.0) * dev * maxf(0.0, 1.0 + power.power_cost(tag, "culture_conversion_cost"))))
+
+
+func conversion_months(tag: String, pid: int) -> int:
+	var f := 1.0 + power.modifier(tag, "culture_conversion_time") + map.building_mod(map.provinces[pid], "local_culture_conversion_time")
+	return maxi(1, int(round(_d("MONTHS_TO_CHANGE_CULTURE", 10.0) * maxf(0.0, f))))
+
+
+func _converting_of(tag: String) -> int:
+	for pid in converting:
+		if converting[pid]["tag"] == tag:
+			return pid
+	return -1
+
+
+func why_not_convert(tag: String, pid: int) -> String:
+	var p: Dictionary = map.provinces[pid]
+	if str(p.get("owner", "")) != tag:
+		return Loc.s("A província não é nossa", "Not our province")
+	var target := str(map.countries[tag].get("primary_culture", ""))
+	if target == "" or str(p.get("culture", "")) == target:
+		return Loc.s("A província já tem a nossa cultura principal", "The province already has our primary culture")
+	if str(map.countries[tag].get("government", "")) == "native":
+		return Loc.t("MIGRATORY_TRIBE_CULTURE_CONV", "Tribos não convertem culturas.")
+	var busy := _converting_of(tag)
+	if busy >= 0 and busy != pid:
+		return Loc.s("Já estamos convertendo %s", "Already converting %s") % map.provinces[busy]["name"]
+	if war and war.controller_of(pid) != tag:
+		return Loc.s("A província está ocupada", "The province is occupied")
+	if power.points(tag, "dip") < conversion_cost(tag, pid):
+		return Loc.s("Pontos diplomáticos insuficientes (%d)", "Not enough diplomatic power (%d)") % conversion_cost(tag, pid)
+	return ""
+
+
+func start_conversion(tag: String, pid: int) -> bool:
+	if converting.has(pid) or why_not_convert(tag, pid) != "":
+		return false
+	power.state[tag]["points"]["dip"] -= conversion_cost(tag, pid)
+	var m := conversion_months(tag, pid)
+	converting[pid] = {"tag": tag, "culture": str(map.countries[tag]["primary_culture"]), "left": m, "total": m}
+	if tag == power.player:
+		changed.emit(tag)
+	return true
+
+
+func cancel_conversion(pid: int) -> void:
+	var t: String = converting.get(pid, {}).get("tag", "")
+	converting.erase(pid)
+	if t == power.player:
+		changed.emit(t)
+
+
+func conversion_progress(pid: int) -> float:
+	var c: Dictionary = converting.get(pid, {})
+	return 0.0 if c.is_empty() else 1.0 - float(c["left"]) / maxf(1.0, float(c["total"]))
+
+
+func _on_month() -> void:
+	for pid in converting.keys():
+		var c: Dictionary = converting[pid]
+		if war and war.controller_of(pid) != c["tag"]:
+			continue
+		c["left"] = int(c["left"]) - 1
+		if int(c["left"]) <= 0:
+			converting.erase(pid)
+			map.set_culture_of(pid, c["culture"])
+			_changed(c["tag"])
+
+
+func conversion_tooltip(tag: String, pid: int) -> String:
+	if converting.has(pid):
+		return Loc.t("CANCEL_CULTURE_CONVERT", "Cancelar a conversão de cultura.") + "\n" + Loc.s("Progresso: %d%%", "Progress: %d%%") \
+				% roundi(conversion_progress(pid) * 100.0)
+	var target := str(map.countries[tag].get("primary_culture", ""))
+	var t := Loc.f("CHANGE_CULTURE_TO", {"CULTURE": _name(target)}, "Converter para " + _name(target)) + "\n" \
+			+ Loc.f("CHANGE_CULTURE_EXPLAIN_BUY", {"POINTS": str(conversion_cost(tag, pid)), "CULTURE": _name(target)},
+			"Gastar %d dip para converter." % conversion_cost(tag, pid)) + "\n" \
+			+ Loc.s("Leva %d meses", "Takes %d months") % conversion_months(tag, pid)
+	var why := why_not_convert(tag, pid)
+	return t + ("\n§R" + why + "§!" if why != "" else "")
 
 
 func _changed(tag: String) -> void:

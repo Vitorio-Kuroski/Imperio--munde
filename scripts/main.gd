@@ -216,6 +216,7 @@ func _setup() -> void:
 	succession.prestige = prestige
 	succession.war = war
 	cultures.setup(map, clock, power)
+	cultures.war = war
 	war_ai.setup(map, clock, power, army, war)
 	peace.setup(map, clock, power, diplomacy, war, economy, army, prestige, cbs)
 	peace.offered.connect(_on_peace_offered)
@@ -357,6 +358,7 @@ func _setup_eu4_hud() -> void:
 	unrest.clock = clock
 	unrest.setup(map, power, religion, army, autonomy)
 	unrest.cultures = cultures
+	province_view.cultures = cultures
 	province_view.unrest = unrest
 	province_view.core_maker = cores
 	ui.add_child(province_view)
