@@ -520,6 +520,14 @@ func _fill_court() -> void:
 		_txt(_court, "monarch_heir_name", Loc.t("NO_HEIR", "Sem herdeiro legítimo"))
 	else:
 		_person("monarch_heir", heir, Loc.t("HEIR", "Herdeiro") + ": ")
+		var crown := _court.find_child("monarch_heir_crown_icon", true, false) as Control
+		if crown and succession:
+			var cl := int(round(succession.heir_claim(tag)))
+			var fem: bool = heir.get("female", false)
+			crown.tooltip_text = Loc.f("HEIR_CLAIM", {"CLAIM": str(cl)}, "Pretensão: %d" % cl) + "
+" + Loc.f("CLAIM_STRENGTH_TOOLTIP",
+					{"NAME": str(heir.get("name", "")), "VAL": str(cl)}, "").replace("[Root.Heir.GetHerHis]", "her" if fem else "his") 					.replace("[Root.Heir.GetSheHe]", "she" if fem else "he")
+			crown.mouse_filter = Control.MOUSE_FILTER_PASS
 	# consorte (do history/countries; `Succession.consort`) ou "No Consort"
 	var q: Dictionary = succession.consort.get(tag, {}) if succession else {}
 	_show_in(_court, "monarch_queen_name", true)

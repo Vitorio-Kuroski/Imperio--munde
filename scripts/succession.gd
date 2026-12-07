@@ -62,6 +62,7 @@ func setup(m: MapView, c: GameClock, pw: MonarchPower, st: Stability, ld: Leader
 		var a := _accession(tag)
 		if a > 0:
 			reign_start[tag] = a
+		_load_heir_claim(tag)
 		var q := _history_consort(tag, a)
 		if not q.is_empty():
 			consort[tag] = q
@@ -135,6 +136,7 @@ func _on_month() -> void:
 				_heir_dies(tag)
 		elif _is_monarchy(c) and _rng.randf() < 1.0 - pow(1.0 - 1.0 / maxf(1.0, _d("BASE_HEIR_BIRTH", 120.0)), 12.0):
 			c["heir"] = _new_person(tag, int(_d("NEW_HEIR_AGE_MIN_FACTOR", 1.0)) + _rng.randi_range(0, int(_d("NEW_HEIR_AGE_RANDOM_FACTOR", 10.0))))
+			c["heir"]["claim"] = _new_claim()
 			maybe_new_consort(tag, _d("NEW_HEIR_QUEEN_CHANCE", 100.0), "")
 			_sync(tag)
 			if tag == power.player:
@@ -196,6 +198,7 @@ func ruler_dies(tag: String) -> void:
 		c["monarch"] = h
 		c["heir"] = {}
 		reign_start[tag] = _today()
+		_claim_to_legitimacy(tag, h)
 		Eu4DiplomacyTab._regency[tag] = age_of(h, clock.year) < int(_d("AGE_OF_ADULTHOOD", 15.0))
 		regency_until.erase(tag)
 		if leaders:
@@ -291,6 +294,47 @@ func _accession(tag: String) -> int:
 				if x[0] == "monarch" and d > best:
 					best = d
 	return best
+
+
+## Pretensão do herdeiro de 1444: `claim` do `heir` datado do history/countries com o mesmo nome.
+func _load_heir_claim(tag: String) -> void:
+	var h: Variant = map.countries[tag].get("heir")
+	if not (h is Dictionary and str(h.get("name", "")) != "") or h.has("claim"):
+		return
+	var hist := Eu4Data.folder("history/countries")
+	var tree: Array = []
+	for k in hist:
+		if str(k).begins_with(tag + " ") or str(k).begins_with(tag + "-") or str(k) == tag:
+			tree = hist[k]
+			break
+	var best := -1
+	for kv in tree:
+		if not kv[1] is Array:
+			continue
+		var d := Discovery._date_num(str(kv[0]))
+		if d < 0 or d > 14441111 or d < best:
+			continue
+		for x in kv[1]:
+			if x[0] == "heir" and x[1] is Array:
+				var q := {}
+				for y in x[1]:
+					q[str(y[0])] = y[1]
+				if str(q.get("name", "")).replace("\"", "") == str(h["name"]) and q.has("claim"):
+					best = d
+					h["claim"] = float(str(q["claim"]))
+
+
+## Pretensão de um herdeiro novo: entre NEW_HEIR_CLAIM_MAX − NEW_HEIR_CLAIM_RANDOM_FACTOR e
+## NEW_HEIR_CLAIM_MAX (APROXIMAÇÃO do sorteio do motor).
+func _new_claim() -> float:
+	var mx := _d("NEW_HEIR_CLAIM_MAX", 75.0)
+	return clampf(mx - _rng.randf() * _d("NEW_HEIR_CLAIM_RANDOM_FACTOR", 30.0), 0.0, _d("MAX_HEIR_CLAIM", 100.0))
+
+
+## Pretensão do herdeiro (0–100; 0 sem herdeiro).
+func heir_claim(tag: String) -> float:
+	var h := _heir(tag)
+	return float(h.get("claim", _d("MAX_HEIR_CLAIM", 100.0))) if not h.is_empty() else 0.0
 
 
 ## Consorte de 1444: o `queen` datado mais recente entre a posse do governante e o início, vivo na
@@ -403,8 +447,6 @@ func abdicate(tag: String) -> bool:
 		return false
 	var c: Dictionary = map.countries[tag]
 	var h := _heir(tag)
-	if legitimacy:
-		legitimacy.add(tag, _d("ABDICATE_LEGITIMACY_HIT", -20.0))
 	if prestige:
 		prestige.add(tag, _d("ABDICATE_PRESTIGE_HIT", -50.0))
 	if leaders:
@@ -417,6 +459,9 @@ func abdicate(tag: String) -> bool:
 	c["monarch"] = h
 	c["heir"] = {}
 	consort.erase(tag)
+	_claim_to_legitimacy(tag, h)          # a pretensão vira a legitimidade e depois vem a perda
+	if legitimacy:
+		legitimacy.add(tag, _d("ABDICATE_LEGITIMACY_HIT", -20.0))
 	reign_start[tag] = _today()
 	Eu4DiplomacyTab._regency[tag] = false
 	_sync(tag)
@@ -551,6 +596,13 @@ func _heir_dies(tag: String, quiet := false) -> void:
 
 
 ## Copia governante e herdeiro para os sócios menores e avisa as telas.
+## A pretensão do herdeiro vira a legitimidade dele ao subir ao trono (CLAIM_STRENGTH_TOOLTIP).
+func _claim_to_legitimacy(tag: String, h: Dictionary) -> void:
+	if legitimacy and h.has("claim") and legitimacy.kind(tag) == "legitimacy":
+		legitimacy.add(tag, float(h["claim"]) - float(legitimacy.value.get(tag, 100.0)))
+	h.erase("claim")
+
+
 func _copy_consort(tag: String) -> void:
 	if diplomacy == null:
 		return
