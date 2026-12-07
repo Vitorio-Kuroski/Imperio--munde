@@ -129,6 +129,27 @@ func _gov_attribute(tag: String, attr: String) -> bool:
 	return false
 
 
+## Modificador "x = yes" do país (cb_on_religious_enemies...): ideias (`MonarchPower`, somadas como 1),
+## modificadores das reformas de governo e modificadores de país ativos (`Eu4Effects`).
+func _yes_modifier(tag: String, key: String) -> bool:
+	if power.modifier(tag, key) > 0.0:
+		return true
+	var c: Dictionary = map.countries.get(tag, {})
+	var reforms: Array = (c.get("reforms", []) as Array).duplicate()
+	var basic = Estates.tget(Eu4Data.merged("common/governments").get(str(c.get("government", "")), []), "basic_reform")
+	if basic != null:
+		reforms.append(str(basic))
+	var all := Eu4Data.merged("common/government_reforms")
+	for r in reforms:
+		if str(Estates.tget(Estates.tget(all.get(str(r), []), "modifiers"), key)) == "yes":
+			return true
+	if effects:
+		for n in effects.country_mods.get(tag, {}):
+			if effects.has_modifier(tag, n) and str(Estates.tget(effects._mod_tree(n), key)) == "yes":
+				return true
+	return false
+
+
 func check(tree: Array, root: String, from: String) -> Variant:
 	return _test(tree, {"tag": root}, root, from)
 
@@ -369,7 +390,7 @@ func _cond(k: String, v: Variant, scope: Dictionary, root: String, from: String)
 		"province_has_center_of_trade_of_level":
 			return pid >= 0 and str(v).is_valid_float() and int(map.provinces[pid].get("center_of_trade", 0)) >= int(float(str(v)))
 		"cb_on_religious_enemies":
-			return _yes(v)
+			return _yes_modifier(tag, k) == _yes(v)
 		"ai":
 			return _yes(v) == (tag != power.player)
 		"exists":

@@ -248,6 +248,8 @@ func _sum_mods(tag: String) -> Dictionary:
 		for k in d:
 			if d[k] is float or d[k] is int:
 				out[k] = float(out.get(k, 0.0)) + float(d[k])
+			elif d[k] is bool and d[k]:          # "x = yes" (cb_on_religious_enemies...): 1
+				out[k] = 1.0
 	var nat: Dictionary = national_ideas.get(map.countries.get(tag, {}).get("ideas", ""), {})
 	if not nat.is_empty():
 		add.call(nat["start"])
