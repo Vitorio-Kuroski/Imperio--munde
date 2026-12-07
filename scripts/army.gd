@@ -543,6 +543,18 @@ func force_march_cost(tag: String) -> int:
 	return int(round(float(Eu4Data.define("NCountry", "PS_FORCE_MARCH", 2))))
 
 
+## Missão de caçar rebeldes (enable_rebel_button do EU4, REBEL_SUPPRESSION_DESC): o exército persegue os
+## rebeldes do país e retoma as províncias ocupadas por eles sozinho (`WarAI._hunt`).
+func toggle_hunt_rebels(id: int) -> bool:
+	var a: Dictionary = armies.get(id, {})
+	if a.is_empty() or a["tag"] == War.REBELS:
+		return false
+	a["hunt_rebels"] = not a.get("hunt_rebels", false)
+	if a["tag"] == power.player:
+		changed.emit(a["tag"])
+	return true
+
+
 func toggle_force_march(id: int) -> bool:
 	var a: Dictionary = armies.get(id, {})
 	if a.is_empty():

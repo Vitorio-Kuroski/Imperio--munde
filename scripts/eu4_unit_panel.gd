@@ -28,13 +28,14 @@ signal selected_changed(id: int)   # próximo/anterior exército (main marca no 
 ## Botões da coluna da direita que ainda não fazem nada (aparecem apagados, como no EU4 sem a opção).
 const TODO_BUTTONS := ["allow_attach", "reorganize_units_button", "detach_marines_button", "consolidate_button",
 		"attacknatives_button", "scorch_button", "burncolony_button",
-		"enable_rebel_button", "seizecolony_button", "refill_garrison_button", "supply_depot_button",
+		"seizecolony_button", "refill_garrison_button", "supply_depot_button",
 		"army_drill_button", "enable_carpet_siege"]
 const MAIN_KEEP := ["regiment_bg", "lu_unit_type_1", "lu_unit_type_1_count", "lu_unit_type_1_value",
 		"lu_build_unit_1_button", "lu_unit_type_2", "lu_unit_type_2_count", "lu_unit_type_2_value",
 		"lu_build_unit_2_button", "lu_unit_type_3", "lu_unit_type_3_count", "lu_unit_type_3_value",
 		"lu_build_unit_3_button", "subunitlist", "attach_unit_button", "goto_siege_button",
-		"next_unit_button", "prev_unit_button", "rebel_suppression_icon", "rebel_suppression"] + TODO_BUTTONS
+		"next_unit_button", "prev_unit_button", "rebel_suppression_icon", "rebel_suppression",
+		"enable_rebel_button", "enable_rebel_button_glow"] + TODO_BUTTONS
 const CARD_KEEP := ["unitpanel_bg_pc", "land_units", "unit1_type", "unit1_count", "unit2_type", "unit2_count",
 		"unit3_type", "unit3_count", "unitstrength_land", "unitlocation", "unit_destination", "disbandbutton",
 		"newunitbutton02", "unitattrition", "unit_attrition_icon", "unit_morale_bar_bg", "unit_morale",
@@ -136,6 +137,9 @@ func setup(g: Eu4Gui, m: MapView, a: Army) -> bool:
 	_button(_main, "goto_siege_button", func(): _goto(), Loc.s("Ir ao cerco", "Go to the siege"))
 	_button(_main, "enable_force_march_button", func():
 		if army.toggle_force_march(id):
+			refresh(), "")
+	_button(_main, "enable_rebel_button", func():
+		if army.toggle_hunt_rebels(id):
 			refresh(), "")
 	_button(_card, "select_army_button", func(): _goto(), "")
 	var sel := _find(_card, "select_army_button")
@@ -358,6 +362,15 @@ func refresh() -> void:
 	var fmg := _find(_main, "enable_force_march_button_glow")
 	if fmg:
 		fmg.visible = mine and bool(a.get("force_march", false))
+	var hb := _find(_main, "enable_rebel_button") as BaseButton
+	if hb:
+		hb.visible = mine
+		var hunting: bool = a.get("hunt_rebels", false)
+		hb.tooltip_text = (Loc.t("HUNT_REBELS_MISSION_DESC", "Caçando rebeldes") if hunting
+				else Loc.t("ENABLE_REBEL_SUPPRESSION", "Caçar rebeldes")) + "\n" + Loc.t("REBEL_SUPPRESSION_DESC", "")
+	var hg := _find(_main, "enable_rebel_button_glow")
+	if hg:
+		hg.visible = mine and bool(a.get("hunt_rebels", false))
 	var gs := _find(_main, "goto_siege_button")
 	if gs:
 		gs.visible = mine
@@ -498,8 +511,7 @@ func _fill_leader(a: Dictionary, mine: bool) -> void:
 		ty.visible = not l.is_empty()
 		ty.set_frame(0)
 		if not l.is_empty():
-			ty.tooltip_text = "%s
-%s %d · %s %d · %s %d · %s %d" % [l["name"], Loc.t("FIRE", "Fogo"), int(l["fire"]),
+			ty.tooltip_text = "%s\n%s %d ·%s %d · %s %d · %s %d" % [l["name"], Loc.t("FIRE", "Fogo"), int(l["fire"]),
 					Loc.t("SHOCK", "Choque"), int(l["shock"]), Loc.t("MANEUVER", "Manobra"), int(l["maneuver"]),
 					Loc.t("SIEGE", "Cerco"), int(l["siege"])]
 			if not l.get("traits", []).is_empty():

@@ -35,6 +35,9 @@ func _on_day() -> void:
 	_tick += 1
 	if _tick % EVERY_DAYS != 0 or (war.wars.is_empty() and war.rebel_wars.is_empty()):
 		return
+	for a in army.armies.values():        # missão de caçar rebeldes (também do jogador)
+		if a.get("hunt_rebels", false) and war.rebel_wars.has(a["tag"]):
+			_hunt(a)
 	var tags := {}
 	for t in war.rebel_wars:              # donos com rebeldes caçam os exércitos deles
 		if t != power.player:
@@ -48,6 +51,26 @@ func _on_day() -> void:
 			_think(a)
 	for a in army.armies_of(War.REBELS):
 		_think_rebel(a)
+
+
+## Caçar rebeldes: o exército rebelde do país mais perto em terra dele, senão a província ocupada por
+## rebeldes mais perto.
+func _hunt(a: Dictionary) -> void:
+	if not _idle(a):
+		return
+	var tag: String = a["tag"]
+	var here := _center(int(a["loc"]))
+	var targets := []
+	for b in army.armies.values():
+		if b["tag"] == War.REBELS and b.get("rebel_of", "") == tag and not b.get("retreat", false):
+			targets.append(int(b["loc"]))
+	if _go(a, targets, here):
+		return
+	targets = []
+	for pid in war.controller:
+		if war.controller[pid] == War.REBELS and map.provinces[pid].get("owner", "") == tag:
+			targets.append(int(pid))
+	_go(a, targets, here)
 
 
 ## Rebeldes: vão cercar a província do país deles mais perto que ainda não controlam (onde a força

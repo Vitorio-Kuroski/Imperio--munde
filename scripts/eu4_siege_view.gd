@@ -278,9 +278,9 @@ func refresh() -> void:
 		var why2 := siege.why_not_assault(player, pid)
 		Eu4Gui.set_enabled(ab, why2 == "")
 		ab.tooltip_text = Loc.f("ORDER_ASSAULT_IRO", {"COST": str(siege.assault_cost(player))},
-				Loc.s("Assalto (%d mil)", "Assault (%d mil)") % siege.assault_cost(player)) 				+ "
-" + Loc.f("ASSAULT_WIDTH", {"VAL": Loc.num(float(Eu4Data.define("NMilitary", "ASSAULT_WIDTH_LIMIT", 5)) * siege.garrison_men(pid))}, "") 				+ ("" if why2 == "" else "
-§R" + why2 + "§!")
+				Loc.s("Assalto (%d mil)", "Assault (%d mil)") % siege.assault_cost(player)) \
+				+ "\n" + Loc.f("ASSAULT_WIDTH", {"VAL": Loc.num(float(Eu4Data.define("NMilitary", "ASSAULT_WIDTH_LIMIT", 5)) * siege.garrison_men(pid))}, "") \
+				+ ("" if why2 == "" else "\n§R" + why2 + "§!")
 	Eu4Gui.set_enabled(_n("open_unit_view") as BaseButton, _player_army() >= 0)
 
 
