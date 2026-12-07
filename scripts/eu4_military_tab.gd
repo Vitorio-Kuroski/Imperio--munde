@@ -36,7 +36,7 @@ const TYPE_FRAMES := {"unit_type_infantry": 0, "unit_type_cavalry": 1, "unit_typ
 		"unit_type_bigship": 3, "unit_type_smallship": 4, "unit_type_galley": 5, "unit_type_transport": 6}
 ## Botões de coisas que o jogo ainda não tem: apagados (cinza), com a dica.
 const TODO_BUTTONS := ["button_recruit_conquistador", "button_recruit_admiral",
-		"button_recruit_explorer", "button_makerulergeneral", "button_makeconsortgeneral", "button_makeheirgeneral",
+		"button_recruit_explorer", "button_makeconsortgeneral",
 		"mothball_all", "activate_all", "slacken_button", "automatic_full_maintenance_checkbox"]
 const HIDE := ["CoCbackground", "naval_doctrine_button", "army_professionalism", "button_makeconsortgeneral"]
 
@@ -74,6 +74,12 @@ func setup(v: Eu4CountryView) -> bool:
 		rg.pressed.connect(func():
 			if view.leaders and view.leaders.recruit(view.player) >= 0:
 				view.refresh())
+	for who in ["ruler", "heir"]:
+		var mb := root.find_child("button_make%sgeneral" % who, true, false) as BaseButton
+		if mb:
+			mb.pressed.connect(func():
+				if view.leaders and view.leaders.make_ruler_general(view.player, who) >= 0:
+					view.refresh())
 	view._txt(root, "automatic_full_maintenance_label", Loc.t("AUTOMATIC_MAINTENANCE",
 			"Aumentar a manutenção sozinho durante a guerra"))
 	if not Loc.active():
@@ -200,6 +206,7 @@ func _fill_leaders(tag: String) -> void:
 " + Loc.s("Além dos %d grátis, cada líder custa %d ponto mil por mês",
 					"Beyond the %d free ones, each leader costs %d mil power per month") % [ld.free_pool(tag),
 					int(Eu4Data.define("NMilitary", "LEADER_MAINTENANCE_COST", 1))]
+		_fill_ruler_buttons(tag)
 		rg.tooltip_text = tip + ("
 " + why if why != "" else "")
 	var ll := root.find_child("leaderlist", true, false) as Control
@@ -236,3 +243,21 @@ func _fill_leaders(tag: String) -> void:
 			dm.pressed.connect(func():
 				ld.dismiss(lid)
 				view.refresh())
+
+
+## Botões de fazer do governante/herdeiro um general (DEFINE_/CONVERT_<RULER|HEIR>_TO_GENERAL_EFFECT).
+func _fill_ruler_buttons(tag: String) -> void:
+	var ld: Leaders = view.leaders
+	for who in ["ruler", "heir"]:
+		var mb := root.find_child("button_make%sgeneral" % who, true, false) as BaseButton
+		if mb == null:
+			continue
+		var why := ld.why_not_ruler_general(tag, who) if ld and tag == view.player else Loc.s("Só no seu país", "Only for your country")
+		Eu4Gui.set_enabled(mb, ld != null and why == "")
+		var up: String = who.to_upper()
+		var tip := Loc.t("DEFINE_%s_TO_GENERAL_EFFECT" % up, "Fazer general") + "\n" + Loc.rich(
+				"CONVERT_%s_TO_GENERAL_EFFECT" % up, {"POWER": str(roundi(view.tradition.of(tag))) if view.tradition else "0"},
+				"Com $POWER$ de tradição.")
+		tip += Loc.s("Custa %d pontos militares", "Costs %d military power") % (ld.cost(tag) if ld else 50)
+		tip += "\n" + Loc.t("RULER_AS_GENERAL_DESC", "Sem custo de manutenção.")
+		mb.tooltip_text = tip + ("\n" + why if why != "" else "")

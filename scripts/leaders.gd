@@ -209,7 +209,11 @@ func free_pool(tag: String) -> int:
 
 
 func upkeep(tag: String) -> float:
-	return maxf(0.0, of(tag).size() - free_pool(tag)) * _d("NMilitary", "LEADER_MAINTENANCE_COST", 1.0)
+	var n := 0                          # governante/herdeiro general não custa manutenção
+	for l in of(tag):
+		if str(l.get("ruler", "")) == "":
+			n += 1
+	return maxf(0.0, n - free_pool(tag)) * _d("NMilitary", "LEADER_MAINTENANCE_COST", 1.0)
 
 
 func cost(tag: String) -> int:
@@ -257,8 +261,17 @@ func recruit(tag: String) -> int:
 	if why_not_recruit(tag) != "":
 		return -1
 	power.state[tag]["points"]["mil"] -= cost(tag)
+	var p := _roll(tag, 0)
+	var id := _add(tag, _gen_name(tag), p["fire"], p["shock"], p["maneuver"], p["siege"])
+	power.notify(tag)
+	_changed(tag)
+	return id
+
+
+## Pontos sorteados pela tradição militar (+ `bonus` pontos no total).
+func _roll(tag: String, bonus: int) -> Dictionary:
 	var at := tradition.of(tag) if tradition else 0.0
-	var total := clampi(roundi(at / 20.0 * _d("NMilitary", "REGULAR_LEADER_POWER", 1.0)) + _rng.randi_range(0, 4),
+	var total := clampi(roundi(at / 20.0 * _d("NMilitary", "REGULAR_LEADER_POWER", 1.0)) + _rng.randi_range(0, 4) + bonus,
 			int(_d("NMilitary", "LEADER_MIN_PIPS", 1)), 4 * int(_d("NMilitary", "LEADER_MAX_PIPS", 6)))
 	var p := {"fire": 0, "shock": 0, "maneuver": 0, "siege": 0}
 	var mx := int(_d("NMilitary", "LEADER_MAX_PIPS", 6))
@@ -278,7 +291,51 @@ func recruit(tag: String) -> int:
 			if r <= 0.0:
 				p[k] = int(p[k]) + 1
 				break
-	var id := _add(tag, _gen_name(tag), p["fire"], p["shock"], p["maneuver"], p["siege"])
+	return p
+
+
+# ------------------------------------------------------------------ governante/herdeiro general
+## O governante ("ruler") ou o herdeiro ("heir") já é general?
+func ruler_general(tag: String, who: String) -> Dictionary:
+	for l in leaders.values():
+		if l["tag"] == tag and str(l.get("ruler", "")) == who:
+			return l
+	return {}
+
+
+func _person(tag: String, who: String) -> Dictionary:
+	var c: Dictionary = map.countries.get(tag, {})
+	var p: Variant = c.get("monarch" if who == "ruler" else "heir", {})
+	return p if p is Dictionary else {}
+
+
+## Motivo de não poder fazer do governante/herdeiro um general ("" = pode).
+func why_not_ruler_general(tag: String, who: String) -> String:
+	var p := _person(tag, who)
+	if p.is_empty() or str(p.get("name", "")) == "":
+		return Loc.t("NO_HEIR", "Sem herdeiro") if who == "heir" else Loc.s("Sem governante", "No ruler")
+	if who == "ruler" and Eu4DiplomacyTab.is_regency(tag):
+		return Loc.s("Regência", "Regency")
+	if not ruler_general(tag, who).is_empty():
+		return Loc.s("Já é general", "Already a general")
+	return why_not_recruit(tag)
+
+
+## Faz do governante/herdeiro um general: custa como recrutar (PS_BUY_GENERAL); os pontos somam
+## a habilidade militar × LEADER_PIPS_MONARCH_SKILL_INFLUENCE ÷ 2 (APROXIMAÇÃO: a fórmula é do motor);
+## sem manutenção (RULER_AS_GENERAL_DESC). Morrer em batalha ainda não existe.
+func make_ruler_general(tag: String, who: String) -> int:
+	if why_not_ruler_general(tag, who) != "":
+		return -1
+	power.state[tag]["points"]["mil"] -= cost(tag)
+	var person := _person(tag, who)
+	var bonus := roundi(float(person.get("mil", 0)) * _d("NCountry", "LEADER_PIPS_MONARCH_SKILL_INFLUENCE", 1.0) / 2.0)
+	var p := _roll(tag, bonus)
+	var id := _add(tag, str(person.get("name", "?")), p["fire"], p["shock"], p["maneuver"], p["siege"])
+	leaders[id]["ruler"] = who
+	var b := str(person.get("birth_date", "")).split(".")
+	if b.size() == 3 and b[0].is_valid_int():
+		leaders[id]["birth"] = int(b[0])
 	power.notify(tag)
 	_changed(tag)
 	return id
