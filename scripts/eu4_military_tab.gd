@@ -35,7 +35,7 @@ const HINTS := {"icon_cost": "UNITBASECOST", "icon_power": "COMBATPOWER", "icon_
 const TYPE_FRAMES := {"unit_type_infantry": 0, "unit_type_cavalry": 1, "unit_type_artillery": 2,
 		"unit_type_bigship": 3, "unit_type_smallship": 4, "unit_type_galley": 5, "unit_type_transport": 6}
 ## Botões de coisas que o jogo ainda não tem: apagados (cinza), com a dica.
-const TODO_BUTTONS := ["button_recruit_general", "button_recruit_conquistador", "button_recruit_admiral",
+const TODO_BUTTONS := ["button_recruit_conquistador", "button_recruit_admiral",
 		"button_recruit_explorer", "button_makerulergeneral", "button_makeconsortgeneral", "button_makeheirgeneral",
 		"mothball_all", "activate_all", "slacken_button", "automatic_full_maintenance_checkbox"]
 const HIDE := ["CoCbackground", "naval_doctrine_button", "army_professionalism", "button_makeconsortgeneral"]
@@ -69,6 +69,11 @@ func setup(v: Eu4CountryView) -> bool:
 			Eu4Gui.set_enabled(b, false)
 			var h := _hint("EXPCONQ" if n in ["button_recruit_conquistador", "button_recruit_explorer"] else "LEADERS")
 			b.tooltip_text = (h + "\n" if n.begins_with("button_") and h != "" else "") + todo
+	var rg := root.find_child("button_recruit_general", true, false) as BaseButton
+	if rg:
+		rg.pressed.connect(func():
+			if view.leaders and view.leaders.recruit(view.player) >= 0:
+				view.refresh())
 	view._txt(root, "automatic_full_maintenance_label", Loc.t("AUTOMATIC_MAINTENANCE",
 			"Aumentar a manutenção sozinho durante a guerra"))
 	if not Loc.active():
@@ -173,9 +178,58 @@ func fill(tag: String) -> void:
 			if siege.fort_level(pid) > (1 if pid == cap else 0):
 				forts += 1
 	view._txt(root, "mothball_label", "%d/%d" % [forts, forts])
-	# generais e almirantes: ainda não existem
-	view._txt(root, "army_label", "0")
+	_fill_leaders(tag)
+
+
+## Generais (`Leaders`): botão de recrutar (só o jogador), contagem e a leaderlist com
+## leader_list_entry: tipo (GFX_leader_types quadro 0 = general), nome, exército ou "Sem exército",
+## pontos fogo/choque/manobra/cerco (GFX_stars_small, quadro = pontos) e dispensar. Almirantes: 0.
+func _fill_leaders(tag: String) -> void:
+	var ld: Leaders = view.leaders
+	var list: Array = ld.of(tag) if ld else []
+	view._txt(root, "army_label", str(list.size()), Loc.s("Generais (%d grátis)", "Generals (%d free)") % (ld.free_pool(tag) if ld else 0))
 	view._txt(root, "navy_label", "0")
+	var rg := root.find_child("button_recruit_general", true, false) as BaseButton
+	if rg:
+		var why := ld.why_not_recruit(tag) if ld and tag == view.player else Loc.s("Só no seu país", "Only for your country")
+		Eu4Gui.set_enabled(rg, ld != null and why == "")
+		var tip := Loc.rich("RECRUIT_GENERAL_IRO", {"COST": str(ld.cost(tag) if ld else 50)},
+				"Recrutar general: $COST$ pontos militares") + Loc.t("RECRUIT_GENERAL_DRO", "")
+		if ld and ld.upkeep(tag) >= 0.0 and list.size() >= ld.free_pool(tag):
+			tip += "
+" + Loc.s("Além dos %d grátis, cada líder custa %d ponto mil por mês",
+					"Beyond the %d free ones, each leader costs %d mil power per month") % [ld.free_pool(tag),
+					int(Eu4Data.define("NMilitary", "LEADER_MAINTENANCE_COST", 1))]
+		rg.tooltip_text = tip + ("
+" + why if why != "" else "")
 	var ll := root.find_child("leaderlist", true, false) as Control
-	if ll:
-		view.gui.fill_list(ll, "", 0)
+	if ll == null:
+		return
+	var rows := view.gui.fill_list(ll, "leader_list_entry", list.size())
+	for i in rows.size():
+		var l: Dictionary = list[i]
+		var row: Control = rows[i]
+		var ty := row.find_child("leader_types", true, false) as Eu4Gui.Button2
+		if ty:
+			ty.set_frame(0)
+			ty.tooltip_text = Loc.t("GENERAL", "General")
+		Eu4CountryView._hide(row, "leader_gender")
+		Eu4CountryView._hide(row, "leader_personality")
+		Eu4CountryView._hide(row, "leader_detach")
+		view._txt(row, "leader_name", str(l["name"]), Loc.s("%s, %d anos", "%s, age %d") % [l["name"], ld.age(l)])
+		var aid := int(l["army"])
+		view._txt(row, "leader_assignment", str(view.army.armies[aid]["name"]) if aid >= 0 and view.army.armies.has(aid) 				else Loc.s("Sem exército", "Unassigned"))
+		for k in [["leader_fire", "fire"], ["leader_shock", "shock"], ["leader_maneuever", "maneuver"], ["leader_siege", "siege"]]:
+			var st := row.find_child(k[0], true, false) as Eu4Gui.Icon
+			if st:
+				st.set_frame(clampi(int(l[k[1]]), 0, 12))
+				st.tooltip_text = "%s: %d" % [Loc.t(k[1].to_upper(), k[1]), int(l[k[1]])]
+				st.mouse_filter = Control.MOUSE_FILTER_PASS
+		var dm := row.find_child("leader_dismiss", true, false) as BaseButton
+		if dm:
+			dm.visible = tag == view.player
+			dm.tooltip_text = Loc.s("Dispensar o general", "Dismiss the general")
+			var lid := int(l["id"])
+			dm.pressed.connect(func():
+				ld.dismiss(lid)
+				view.refresh())

@@ -38,7 +38,7 @@ const MAIN_KEEP := ["regiment_bg", "lu_unit_type_1", "lu_unit_type_1_count", "lu
 const CARD_KEEP := ["unitpanel_bg_pc", "land_units", "unit1_type", "unit1_count", "unit2_type", "unit2_count",
 		"unit3_type", "unit3_count", "unitstrength_land", "unitlocation", "unit_destination", "disbandbutton",
 		"newunitbutton02", "unitattrition", "unit_attrition_icon", "unit_morale_bar_bg", "unit_morale",
-		"unit_morale_frame", "unit_drill", "unit_drill_frame", "leader_button", "unitleader", "select_army_button",
+		"unit_morale_frame", "unit_drill", "unit_drill_frame", "leader_button", "leader_types", "unitleader", "select_army_button",
 		"army_professionalism_level", "remove_unit_from_selection_button", "detach_siege_button", "attach_to_transport_button",
 		"conform_to_template_button", "loot_capability_icon", "loot_capability", "siege_capability_icon",
 		"siege_capability"]
@@ -52,6 +52,7 @@ const FRAMES := {"infantry": 0, "cavalry": 1, "artillery": 2}
 var gui: Eu4Gui
 var map: MapView
 var army: Army
+var leaders: Leaders               # main.gd define (general do exército)
 var player := ""
 var id := -1
 var _main: Control
@@ -145,7 +146,10 @@ func setup(g: Eu4Gui, m: MapView, a: Army) -> bool:
 		l.text = Loc.t("GOTO", "Ir para")
 		sel.add_child(l)
 	var off := Loc.s("Ainda não existe neste jogo", "Not in this game yet")
-	for n in TODO_BUTTONS + ["leader_button"]:
+	var lb := _find(_card, "leader_button") as BaseButton
+	if lb:
+		lb.pressed.connect(_on_leader)
+	for n in TODO_BUTTONS:
 		var b := _find(_main, n) as BaseButton
 		if b == null:
 			b = _find(_card, n) as BaseButton
@@ -162,6 +166,8 @@ func setup(g: Eu4Gui, m: MapView, a: Army) -> bool:
 	if list:
 		list.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
 	army.changed.connect(func(_t): _queue())
+	if leaders:
+		leaders.changed.connect(func(_t): _queue())
 	army.moved.connect(_queue)
 	hide()
 	return true
@@ -245,7 +251,7 @@ func refresh() -> void:
 		var mx := army.max_morale(tag)
 		(mor as Eu4Gui.Progress).set_value(army.morale(a) / mx if mx > 0.0 else 0.0)
 		mor.tooltip_text = Loc.s("Moral: %s / %s", "Morale: %s / %s") % [_n(army.morale(a)), _n(mx)]
-	_txt(_card, "unitleader", Loc.t("NO_LEADER", "Sem general"))
+	_fill_leader(a, mine)
 	if _multi:
 		_txt(_multi, "desc", "1 " + Loc.t("ARMIES", "Exércitos"))
 	# saque (INF/CAV/ART_LOOT ducados/mês por regimento) e o maior forte que dá para cercar
@@ -457,3 +463,50 @@ func _split() -> void:
 func _disband() -> void:
 	army.disband(id)
 	close()
+
+
+## General do exército (`Leaders`): nome e pontos fogo/choque/manobra/cerco, o ícone GFX_leader_types
+## (quadro 0 = general) e o botão: sem general põe o melhor livre, com general o tira. APROXIMAÇÃO:
+## o EU4 abre uma lista para escolher o general.
+func _fill_leader(a: Dictionary, mine: bool) -> void:
+	var l: Dictionary = leaders.of_army(int(a["id"])) if leaders else {}
+	if l.is_empty():
+		_txt(_card, "unitleader", Loc.t("NO_LEADER", "Sem general"))
+	else:
+		_txt(_card, "unitleader", str(l["name"]))
+	var ty := _find(_card, "leader_types") as Eu4Gui.Icon
+	if ty:
+		ty.visible = not l.is_empty()
+		ty.set_frame(0)
+		if not l.is_empty():
+			ty.tooltip_text = "%s
+%s %d · %s %d · %s %d · %s %d" % [l["name"], Loc.t("FIRE", "Fogo"), int(l["fire"]),
+					Loc.t("SHOCK", "Choque"), int(l["shock"]), Loc.t("MANEUVER", "Manobra"), int(l["maneuver"]),
+					Loc.t("SIEGE", "Cerco"), int(l["siege"])]
+	var lb := _find(_card, "leader_button") as BaseButton
+	if lb:
+		var free := leaders.best_free(a["tag"]) if leaders else {}
+		var ok := mine and leaders != null and (not l.is_empty() or not free.is_empty())
+		_set_enabled(lb, ok)
+		if not mine or leaders == null:
+			lb.tooltip_text = ""
+		elif not l.is_empty():
+			lb.tooltip_text = Loc.s("Tirar o general %s do exército", "Remove general %s from the army") % l["name"]
+		elif not free.is_empty():
+			lb.tooltip_text = Loc.s("Pôr o general %s (%s)", "Assign general %s (%s)") % [free["name"], Leaders.short(free)]
+		else:
+			lb.tooltip_text = Loc.s("Nenhum general livre: recrute um na aba Militar", "No free general: recruit one in the Military tab")
+
+
+func _on_leader() -> void:
+	if leaders == null or not army.armies.has(id):
+		return
+	var a: Dictionary = army.armies[id]
+	var l := leaders.of_army(id)
+	if not l.is_empty():
+		leaders.assign(int(l["id"]), -1)
+	else:
+		var f := leaders.best_free(a["tag"])
+		if not f.is_empty():
+			leaders.assign(int(f["id"]), id)
+	_queue()

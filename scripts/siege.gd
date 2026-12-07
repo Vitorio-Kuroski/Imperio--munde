@@ -22,6 +22,7 @@ var clock: GameClock
 var army: Army
 var war: War
 var sieges := {}                  # pid -> {tag, days, status, level}
+var leaders: Leaders              # main.gd define (pontos de cerco do general somam ao dado)
 var _rules := {}
 var _rng := RandomNumberGenerator.new()
 
@@ -114,6 +115,14 @@ func _on_day() -> void:
 			continue
 		var roll := _rng.randi_range(1, 14)
 		var bonus := mini(5, art / maxi(1, lvl))
+		if leaders:
+			var ids := []
+			for a in list:
+				ids.append(int(a["id"]))
+			var best := 0
+			for id in ids:
+				best = maxi(best, int(leaders.of_army(id).get("siege", 0)))
+			bonus += best
 		s["last_roll"] = roll
 		if roll + int(s["status"]) + bonus >= int(_rule("siege_win", 20)):
 			_capture(pid, tag)

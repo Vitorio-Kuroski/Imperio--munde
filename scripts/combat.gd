@@ -29,6 +29,7 @@ var war: War
 var prestige: Prestige
 var war_exhaustion: WarExhaustion   # main.gd define (perdas somam cansaço)
 var tradition: Tradition            # main.gd define (tradição militar das batalhas)
+var leaders: Leaders                # main.gd define (pontos de fogo/choque dos generais)
 var battles := {}                 # pid -> {pid, sides: [[ids], [ids]], day, start_men, losses, rolls, phase}
 var _rules := {}
 var _rng := RandomNumberGenerator.new()
@@ -198,6 +199,12 @@ func _step(b: Dictionary) -> void:
 	var rolls := [_rng.randi_range(0, dice - 1), _rng.randi_range(0, dice - 1)]
 	b["rolls"] = rolls.duplicate()
 	var terr := _terrain_defence(int(b["pid"]))
+	# generais: a diferença de fogo/choque soma ao dado de quem tem mais pontos
+	var gen := [{}, {}]
+	if leaders:
+		gen = [leaders.best_of(b["sides"][0]), leaders.best_of(b["sides"][1])]
+	var gp := [int(gen[0].get(phase, 0)), int(gen[1].get(phase, 0))]
+	b["leaders"] = [str(gen[0].get("name", "")), str(gen[1].get("name", ""))]
 	var lines := []
 	for s in 2:
 		var tag: String = b["tags"][s]
@@ -209,7 +216,7 @@ func _step(b: Dictionary) -> void:
 		var front_o: Array = lines[o][0]
 		if front_o.is_empty():
 			continue
-		var roll := int(rolls[s]) - (terr if s == 0 else 0)
+		var roll := int(rolls[s]) - (terr if s == 0 else 0) + maxi(0, int(gp[s]) - int(gp[o]))
 		var shooters: Array = lines[s][0] + lines[s][1]
 		for i in shooters.size():
 			var x: Array = shooters[i]
