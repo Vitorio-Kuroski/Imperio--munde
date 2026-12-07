@@ -1430,6 +1430,16 @@ func _toast(text: String) -> void:
 			_toast_label.hide())
 
 
+func _input(event: InputEvent) -> void:
+	# tela cheia é o padrão (project.godot); F11 ou Alt+Enter alternam com a janela
+	if event is InputEventKey and event.pressed and not event.echo \
+			and (event.keycode == KEY_F11 or (event.keycode == KEY_ENTER and event.alt_pressed)):
+		var full := DisplayServer.window_get_mode() in [DisplayServer.WINDOW_MODE_FULLSCREEN,
+				DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN]
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if full else DisplayServer.WINDOW_MODE_FULLSCREEN)
+		get_viewport().set_input_as_handled()
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if not _loaded:
 		return

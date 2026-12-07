@@ -115,6 +115,7 @@ Are").
 
 ## Como rodar
 - Pelo editor: importe `project.godot` e aperte F5.
+- Abre em tela cheia (`window/size/mode=3` no project.godot); F11 ou Alt+Enter alternam com a janela (`main._input`).
 - Pela linha de comando: `godot --path .` (ou `godot --headless --path . --quit` para checar erros de script).
 - Godot 4.7.2 (o CI do APK também). Os `.uid` dos scripts/shaders são versionados; os `.import` não.
 
