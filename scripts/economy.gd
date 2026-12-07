@@ -58,6 +58,7 @@ var diplomacy: Diplomacy               # main.gd define (vassalos)
 var trade: Trade                       # main.gd define (renda de comércio)
 var religion: Religion                 # main.gd define (manutenção dos missionários)
 var army: Army                         # main.gd define (manutenção do exército)
+var navy: Navy                         # main.gd define (manutenção da frota)
 var treasury := {}                     # tag -> ducados
 var loans := {}                        # tag -> [{amount, rate, expires (AAAAMMDD)}]
 var inflation := {}                    # tag -> %
@@ -216,8 +217,9 @@ func expenses(tag: String) -> Dictionary:
 	var mis := religion.cost(tag) if religion else 0.0
 	var arm := army.maintenance(tag) if army else 0.0
 	var forts := fort_maintenance(tag)
+	var flt := navy.maintenance(tag) if navy else 0.0
 	return {"advisors": adv, "interest": interest, "diplomatic": dip, "corruption": cor, "missionaries": mis,
-			"army": arm, "forts": forts, "total": adv + interest + dip + cor + mis + arm + forts}
+			"army": arm, "forts": forts, "fleet": flt, "total": adv + interest + dip + cor + mis + arm + forts + flt}
 
 
 ## Manutenção dos fortes por mês: Σ fort_level das construções × FORTRESS_COST (0,5, NMilitary:

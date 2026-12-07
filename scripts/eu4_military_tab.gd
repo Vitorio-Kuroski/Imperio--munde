@@ -36,7 +36,7 @@ const TYPE_FRAMES := {"unit_type_infantry": 0, "unit_type_cavalry": 1, "unit_typ
 		"unit_type_bigship": 3, "unit_type_smallship": 4, "unit_type_galley": 5, "unit_type_transport": 6}
 ## Botões de coisas que o jogo ainda não tem: apagados (cinza), com a dica.
 const TODO_BUTTONS := ["button_recruit_admiral",
-		"button_recruit_explorer", "button_makeconsortgeneral",
+		"button_makeconsortgeneral",
 		"slacken_button", "automatic_full_maintenance_checkbox"]
 const HIDE := ["CoCbackground", "naval_doctrine_button", "army_professionalism", "button_makeconsortgeneral"]
 
@@ -73,6 +73,11 @@ func setup(v: Eu4CountryView) -> bool:
 	if rc:
 		rc.pressed.connect(func():
 			if view.leaders and view.leaders.recruit_conquistador(view.player) >= 0:
+				view.refresh())
+	var re := root.find_child("button_recruit_explorer", true, false) as BaseButton
+	if re:
+		re.pressed.connect(func():
+			if view.leaders and view.leaders.recruit_explorer(view.player) >= 0:
 				view.refresh())
 	var rg := root.find_child("button_recruit_general", true, false) as BaseButton
 	if rg:
@@ -160,7 +165,8 @@ func fill(tag: String) -> void:
 		view._txt(root, n + "_power", _pct(_mod(tag, t + "_power"), true))
 		view._txt(root, n + "_fire", str(int(u.get("base_cannons", 0))) if not u.is_empty() else "—")
 		view._txt(root, n + "_shock", str(int(u.get("hull_size", 0))) if not u.is_empty() else "—")
-		view._txt(root, n + "_count", "0", Loc.s("A frota ainda não existe neste jogo", "Fleets are not in this game yet"))
+		var nv: Navy = view.navy
+		view._txt(root, n + "_count", str(nv.count_type(tag, t)) if nv else "0")
 	# atributos à esquerda
 	var disc := 1.0 + _mod(tag, "discipline")
 	var tac := (BASE_TACTICS + _tech(tag, "military_tactics") + _mod(tag, "military_tactics")) * disc
@@ -205,6 +211,9 @@ func _fill_leaders(tag: String) -> void:
 	var list: Array = ld.of(tag) if ld else []
 	view._txt(root, "army_label", str(list.size()), Loc.s("Generais (%d grátis)", "Generals (%d free)") % (ld.free_pool(tag) if ld else 0))
 	view._txt(root, "navy_label", "0")
+	if view.navy:
+		view._txt(root, "naval_forcelimit_value", "%d/%d" % [view.navy.ships(tag), roundi(view.navy.force_limit(tag))],
+				Loc.t("NAVAL_FORCELIMIT", "Limite de força naval"))
 	var rg := root.find_child("button_recruit_general", true, false) as BaseButton
 	if rg:
 		var why := ld.why_not_recruit(tag) if ld and tag == view.player else Loc.s("Só no seu país", "Only for your country")
@@ -225,6 +234,14 @@ func _fill_leaders(tag: String) -> void:
 			rc.tooltip_text = Loc.rich("RECRUIT_CONQUISTADOR_IRO", {"COST": str(ld.conquistador_cost(tag) if ld else 50)},
 					"Recrutar conquistador: $COST$ pontos militares") + Loc.t("RECRUIT_CONQUISTADOR_DRO", "") \
 					+ ("\n" + whyc if whyc != "" else "")
+		var re := root.find_child("button_recruit_explorer", true, false) as BaseButton
+		if re:
+			var whye := ld.why_not_recruit_explorer(tag) if ld and tag == view.player \
+					else Loc.s("Só no seu país", "Only for your country")
+			Eu4Gui.set_enabled(re, ld != null and whye == "")
+			re.tooltip_text = Loc.rich("RECRUIT_EXPLORER_IRO", {"COST": str(ld.explorer_cost(tag) if ld else 50)},
+					"Recrutar explorador: $COST$ pontos diplomáticos") + Loc.t("RECRUIT_EXPLORER_DRO", "") \
+					+ ("\n" + whye if whye != "" else "")
 		rg.tooltip_text = tip + ("
 " + why if why != "" else "")
 	var ll := root.find_child("leaderlist", true, false) as Control

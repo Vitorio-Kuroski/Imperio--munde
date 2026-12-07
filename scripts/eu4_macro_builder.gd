@@ -57,6 +57,8 @@ var player := ""
 var tab := "buildings"
 var building := ""                  # construção escolhida na grade ("" = mostrar a grade)
 var unit := ""                      # tipo de regimento escolhido na aba de recrutar ("" = nenhum)
+var ship := ""                      # tipo de navio escolhido na aba de construir navios ("" = nenhum)
+var navy: Navy                      # main.gd define (construir navios)
 var _root: Control
 var _list: Control
 
@@ -291,7 +293,8 @@ func _fill_grid() -> void:
 ## Construção (aba Construções) ou regimento (aba de recrutar) escolhido: como no EU4, dá para
 ## clicar nas províncias no mapa (cursor de `cursor_at`, ver main._update_cursor).
 func building_mode() -> bool:
-	return visible and player != "" and ((tab == "buildings" and building != "") or (tab == "land" and unit != ""))
+	return visible and player != "" and ((tab == "buildings" and building != "") or (tab == "land" and unit != "")
+			or (tab == "navy" and ship != ""))
 
 
 ## Cursor do gfx/cursors sobre a província: build_buildings/_cant ou build_<tipo> do regimento
@@ -299,6 +302,8 @@ func building_mode() -> bool:
 func cursor_at(pid: int) -> String:
 	if tab == "land":
 		return "build_" + unit if can_build_at(pid) else "normal"
+	if tab == "navy":
+		return "build_" + ship if can_build_at(pid) else "normal"
 	return "build_buildings" if can_build_at(pid) else "build_buildings_cant"
 
 
@@ -307,6 +312,8 @@ func can_build_at(pid: int) -> bool:
 		return false
 	if tab == "land":
 		return army != null and army.why_not(player, pid, unit) == ""
+	if tab == "navy":
+		return navy != null and navy.why_not_build(player, pid, ship) == ""
 	var p: Dictionary = map.provinces[pid]
 	var bid := _bid_for(p)
 	return p["owner"] == player and bid != "" and construction.can_build(player, pid, bid)
@@ -322,6 +329,12 @@ func build_at(pid: int) -> String:
 		if w == "":
 			army.recruit(player, pid, unit)
 		return w
+	if tab == "navy":
+		var wn := navy.why_not_build(player, pid, ship) if navy else "?"
+		if wn == "":
+			navy.build(player, pid, ship)
+			refresh()
+		return wn
 	if p["owner"] != player:
 		return Loc.s("A província não é sua", "Not your province")
 	var bid := _bid_for(p)
@@ -561,6 +574,11 @@ func _fill_units(land: bool) -> void:
 		for q in army.queue[pid]:
 			if q["tag"] == player:
 				queued[q["type"]] = int(queued.get(q["type"], 0)) + 1
+	if navy:
+		for pid in navy.queue:
+			for q in navy.queue[pid]:
+				if q["tag"] == player:
+					queued[q["type"]] = int(queued.get(q["type"], 0)) + 1
 	for t in (Army.TYPES if land else Eu4MilitaryTab.SHIPS):
 		var cat := gui.add_item(_list, "build_category_entry_land" if land else "build_category_entry_naval")
 		if cat:
@@ -596,9 +614,9 @@ func _fill_units(land: bool) -> void:
 						d.set_frame(clampi(int(u.get(side + "_" + k, 0)), 0, 12))
 		else:
 			var ck: Array = Eu4MilitaryTab.SHIP_COST_KEYS[t]
-			var cost := float(Eu4Data.define("NMilitary", ck[0], ck[1])) * maxf(0.0, 1.0 + power.modifier(player, t + "_cost"))
+			var cost := navy.ship_cost(player, t) if navy else float(Eu4Data.define("NMilitary", ck[0], ck[1])) * maxf(0.0, 1.0 + power.modifier(player, t + "_cost"))
 			_txt(row, "base_cost", _n(snappedf(cost, 0.01)))
-			_txt(row, "amount", "")
+			_txt(row, "amount", ("x%d" % n_q) if n_q > 0 else "")
 			_txt(row, "sailors", str(int(u.get("sailors", 0))) if not u.is_empty() else "—")
 			_txt(row, "trade_power", _n(float(u.get("trade_power", 0))) if not u.is_empty() else "—")
 			_txt(row, "size_value", str(int(u.get("hull_size", 0))) if not u.is_empty() else "—")
@@ -610,9 +628,9 @@ func _fill_units(land: bool) -> void:
 		b.toggle_mode = false
 		for cn in b.pressed.get_connections():
 			b.pressed.disconnect(cn["callable"])
-		var ok := land and not u.is_empty()
+		var ok := not u.is_empty() and (land or navy != null)
 		# GFX_unit_banner_checkbox: 0 desmarcada, 1 desmarcada com o mouse, 2 marcada, 3 marcada com o mouse
-		b.set_frame(2 if unit == t and land else 0)
+		b.set_frame(2 if (unit == t and land) or (ship == t and not land) else 0)
 		b.texture_disabled = null
 		b.disabled = not ok
 		b.greyed = not ok
@@ -630,13 +648,23 @@ func _fill_units(land: bool) -> void:
 				b.pressed.connect(func():
 					unit = "" if unit == t else t
 					refresh())
-		else:
-			b.tooltip_text = Loc.s("A frota ainda não existe neste jogo", "Fleets are not in this game yet")
+		elif navy:
+			var tipn := "%s\n%s" % [str(u.get("name", Loc.t(UNIT_KEYS[t][0], UNIT_KEYS[t][1]))),
+					Loc.s("%s ducados, %d marinheiros, %d dias", "%s ducats, %d sailors, %d days") % [
+					_n(snappedf(navy.ship_cost(player, t), 0.01)), int(navy.ship_sailors(t)), navy.ship_days(player, t)]]
+			tipn += "\n" + (Loc.s("Nenhuma unidade desse tipo liberada", "No unit of this type unlocked") if u.is_empty()
+					else Loc.s("Escolha e toque nos seus portos no mapa para construir", "Select it and click your ports on the map to build"))
+			b.tooltip_text = tipn
+			if ok:
+				b.pressed.connect(func():
+					ship = "" if ship == t else t
+					refresh())
 	var fl := _root.find_child("force_limit", false, false) as Label
 	if fl:
 		fl.text = Loc.clean(Loc.f("MACRO_ARMY_FORCE_LIMIT", {"VAL": "%d/%d" % [army.regiments(player),
 				roundi(army.force_limit(player))]}, "Limite de força do exército: $VAL$")) if land \
-				else Loc.clean(Loc.f("MACRO_NAVAL_FORCE_LIMIT", {"VAL": "—"}, "Limite de força naval: $VAL$"))
+				else Loc.clean(Loc.f("MACRO_NAVAL_FORCE_LIMIT", {"VAL": "%d/%d" % [navy.ships(player), roundi(navy.force_limit(player))]
+				if navy else "—"}, "Limite de força naval: $VAL$"))
 	var st := _root.find_child("units_in_production", false, false) as Label
 	if st:
 		if land:

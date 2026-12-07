@@ -20,6 +20,9 @@ var prestige := Prestige.new()
 var stability := Stability.new()
 var legitimacy := Legitimacy.new()
 var army := Army.new()
+var navy := Navy.new()                 # frotas
+var navy_layer: NavyLayer              # marcadores das frotas no mapa
+var selected_fleet := -1
 var war := War.new()
 var combat := Combat.new()
 var war_exhaustion := WarExhaustion.new()
@@ -236,6 +239,8 @@ func _setup() -> void:
 	diplo.prestige = prestige
 	army.setup(map, clock, power, economy, manpower, diplomacy)
 	economy.army = army
+	navy.setup(map, clock, power, economy, diplomacy)
+	economy.navy = navy
 	combat.setup(map, clock, power, army, war, prestige)
 	siege.setup(map, clock, army, war)
 	siege.power = power
@@ -260,6 +265,9 @@ func _setup() -> void:
 	effects.tradition = tradition
 	cbs.tradition = tradition
 	leaders.setup(map, clock, power, army, war, tradition)
+	leaders.navy = navy
+	navy.leaders = leaders
+	navy.war = war
 	combat.leaders = leaders
 	army.leaders = leaders
 	siege.leaders = leaders
@@ -313,6 +321,13 @@ func _setup() -> void:
 	army_layer.siege = siege
 	army_layer.discovery = discovery
 	discovery.view_changed.connect(army_layer.queue_redraw)
+	navy.discovery = discovery
+	navy_layer = NavyLayer.new()
+	map.add_child(navy_layer)
+	navy_layer.setup(map, navy)
+	navy_layer.discovery = discovery
+	navy_layer.war = war
+	discovery.view_changed.connect(navy_layer.queue_redraw)
 
 	camera = MapCamera.new()           # zoom do EU4 (altura da câmera, em direção ao ponteiro)
 	add_child(camera)
@@ -510,6 +525,7 @@ func _setup_eu4_hud() -> void:
 		country_view.war_exhaustion = war_exhaustion
 		country_view.tradition = tradition
 		country_view.leaders = leaders
+		country_view.navy = navy
 		country_view.cores = cores
 		country_view.rebels = rebels
 		country_view.army = army
@@ -551,6 +567,7 @@ func _setup_eu4_hud() -> void:
 	ui.add_child(macro_builder)
 	ui.move_child(macro_builder, 3)
 	macro_builder.army = army
+	macro_builder.navy = navy
 	if macro_builder.setup(g, map, power, economy, religion, construction):
 		eu4_hud.build_pressed.connect(func():
 			if player_tag == "":
@@ -1031,6 +1048,7 @@ func _start_game(tag: String) -> void:
 	rivals.start()                      # a IA escolhe os rivais (o jogador na aba Diplomacia)
 	events.player = tag
 	events.load_events()
+	navy.start()                        # frotas de 1444
 	var cap: int = int(map.countries[tag]["capital"])
 	camera.focus(map.province_center(cap), float(Eu4Data.define("NGui", "PROVINCE_FOCUS_ZOOM_HEIGHT", 0.25)))
 	map.select(cap)
@@ -1439,6 +1457,40 @@ func _select_army(id: int) -> void:
 		unit_panel.hide()
 
 
+## Frota selecionada (sem painel próprio ainda: o aviso mostra nome, navios e destino).
+func _select_fleet(id: int) -> void:
+	selected_fleet = id if navy.fleets.has(id) else -1
+	navy_layer.selected = selected_fleet
+	navy_layer.queue_redraw()
+	if selected_fleet >= 0:
+		_select_army(-1)
+		var f: Dictionary = navy.fleets[selected_fleet]
+		var parts := []
+		for t in Navy.TYPES:
+			var n := 0
+			for sh in f["ships"]:
+				if sh["type"] == t:
+					n += 1
+			if n > 0:
+				parts.append("%d %s" % [n, Loc.t(t.to_upper(), t)])
+		var ex := leaders.of_fleet(selected_fleet)
+		_toast("%s (%s): %s%s" % [f["name"], map.country_name(f["tag"]), ", ".join(parts),
+				(" — " + Loc.t("EXPLORER", "Explorador") + " " + str(ex["name"])) if not ex.is_empty() else ""])
+
+
+func _my_fleet_selected() -> bool:
+	return selected_fleet >= 0 and navy.fleets.has(selected_fleet) and navy.fleets[selected_fleet]["tag"] == player_tag
+
+
+func _order_fleet_move() -> void:
+	var pid := map.province_at_mouse()
+	if pid < 0:
+		return
+	if not navy.move(selected_fleet, pid):
+		_toast(Loc.s("A frota não chega a %s (só pelo mar conhecido e portos seus, de aliados e súditos)",
+				"The fleet cannot reach %s (only known seas and your, allied and subject ports)") % map.provinces[pid]["name"])
+
+
 func _my_army_selected() -> bool:
 	return selected_army >= 0 and army.armies.has(selected_army) and army.armies[selected_army]["tag"] == player_tag
 
@@ -1623,12 +1675,19 @@ func _unhandled_input(event: InputEvent) -> void:
 			_press_army = false
 			_dragged = false
 			if event.button_index == MOUSE_BUTTON_LEFT and player_tag != "":
+				var fh := navy_layer.fleet_at(navy_layer.get_local_mouse_position()) if navy_layer else -1
 				var hit := army_layer.army_at(army_layer.get_local_mouse_position())
-				if hit >= 0:
+				if fh >= 0 and hit < 0:
 					_press_army = true
+					_select_fleet(-1 if fh == selected_fleet else fh)
+				elif hit >= 0:
+					_press_army = true
+					_select_fleet(-1)
 					_select_army(-1 if hit == selected_army else hit)
 		elif not _dragged and not _press_army:
-			if player_tag != "" and _my_army_selected():
+			if player_tag != "" and _my_fleet_selected():
+				_order_fleet_move()
+			elif player_tag != "" and _my_army_selected():
 				_order_move()
 			elif event.button_index == MOUSE_BUTTON_LEFT:
 				_click_province()

@@ -1,0 +1,463 @@
+class_name Navy
+extends RefCounted
+## Frota (NMilitary/NCountry do defines.lua e common/units do EU4).
+##  - `fleets[id]` = {id, tag, name, loc (mar ou porto), ships [{type heavy_ship/light_ship/galley/transport,
+##    unit, str}], path, days, need}.
+##  - Limite de força naval = Σ desenvolvimento × naval_forcelimit do modificador estático `development` (0,1)
+##    das províncias com porto (costeiras) × (1 − autonomia) + naval_forcelimit (FL_FROM_PORTS do motor
+##    não está nos arquivos: fica de fora — APROXIMAÇÃO), × (1 + naval_forcelimit_modifier). Cada navio conta 1 (APROXIMAÇÃO).
+##  - Marinheiros: máximo = Σ desenvolvimento × local_sailors (60, `development`) dos portos × (1 − autonomia)
+##    + global_sailors, × (1 + global_sailors_modifier); recuperação = máximo ÷ (MAX_SAILORS anos × 12), mín.
+##    MIN_MONTHLY_SAILORS (5); começa cheio.
+##  - Construir (`build`): <TIPO>_COST ducados × (1 + <tipo>_cost) e <TIPO>_SAILORS_COST marinheiros, em
+##    <TIPO>_TIME dias × (1 + ship_recruit_speed), num porto próprio.
+##  - Manutenção/mês = Σ custo × <TIPO>_MAINT_FACTOR ÷ 12 (como a do exército) × (1 + NAVAL_TECH_MAINTENANCE_IMPACT × tecnologia dip) × (1 + naval_maintenance_modifier) × excesso do limite
+##    (1 + NAVAL_FORCELIMIT_EXTRA_COST_FACTOR × excesso ÷ limite) × (1 + inflação) (despesa "fleet").
+##  - 1444: STARTING_FLEET_SIZE (90%) do limite no porto da capital (ou o primeiro porto); composição
+##    (APROXIMAÇÃO do motor): ¼ pesados, ½ leves, ¼ transportes; galés no lugar dos pesados no Mediterrâneo/
+##    mares interiores não são separadas.
+##  - Movimento pelo mar (`find_path`: AStar das províncias de mar + portos; entra só em portos próprios, de
+##    aliados e súditos), velocidade = sail_speed da unidade mais lenta × PX_PER_SAIL px/dia (APROXIMAÇÃO).
+##    Sem explorador não entra em mar desconhecido (Terra Incógnita); ao chegar descobre a província e as
+##    vizinhas (o litoral).
+
+signal moved
+signal changed(tag: String)
+
+const TYPES := ["heavy_ship", "light_ship", "galley", "transport"]
+const DEF := {"heavy_ship": ["HEAVY_SHIP", 50.0, 730.0, 0.10, 200.0], "light_ship": ["LIGHT_SHIP", 20.0, 365.0, 0.03, 50.0],
+		"galley": ["GALLEY", 10.0, 365.0, 0.04, 50.0], "transport": ["TRANSPORT", 12.0, 365.0, 0.04, 50.0]}
+const PX_PER_SAIL := 1.0
+const PORT_FORCELIMIT := 0.0        # FL_FROM_PORTS: o valor do motor não está nos arquivos (0 aqui)
+
+var map: MapView
+var clock: GameClock
+var power: MonarchPower
+var economy: Economy
+var diplomacy: Diplomacy
+var discovery: Discovery
+var leaders: Leaders
+var war: War
+var fleets := {}
+var queue := {}                       # pid -> [{tag, type, left}]
+var sailors := {}                     # tag -> marinheiros atuais
+var _next := 1
+var _astar := AStar2D.new()
+var _fl := {}
+var _sl := {}
+var _fl_version := -1
+var _names := {}                      # tag -> contador de frotas
+
+
+func setup(m: MapView, c: GameClock, pw: MonarchPower, eco: Economy, d: Diplomacy) -> void:
+	map = m
+	clock = c
+	power = pw
+	economy = eco
+	diplomacy = d
+	_build_graph()
+	clock.day_passed.connect(_on_day)
+	clock.month_passed.connect(_on_month)
+
+
+func _d(block: String, k: String, def: float) -> float:
+	return float(Eu4Data.define(block, k, def))
+
+
+func _center(pid: int) -> Vector2:
+	var c: Array = map.provinces[pid]["center"]
+	return Vector2(c[0], c[1])
+
+
+func is_port(pid: int) -> bool:
+	var p: Dictionary = map.provinces[pid]
+	return not p["sea"] and bool(p.get("coastal", false))
+
+
+func _build_graph() -> void:
+	_astar.clear()
+	for p in map.provinces:
+		if p["sea"] or bool(p.get("coastal", false)):
+			_astar.add_point(int(p["id"]), _center(int(p["id"])))
+	for p in map.provinces:
+		var a := int(p["id"])
+		if not _astar.has_point(a):
+			continue
+		for n in p.get("neighbors", []):
+			var b := int(n)
+			if not _astar.has_point(b) or _astar.are_points_connected(a, b):
+				continue
+			if p["sea"] or map.provinces[b]["sea"]:          # porto ↔ mar e mar ↔ mar (não porto ↔ porto)
+				_astar.connect_points(a, b)
+
+
+# ------------------------------------------------------------------ limites e marinheiros
+func _recount() -> void:
+	var ver := map.owner_version
+	if _fl_version == ver:
+		return
+	_fl_version = ver
+	_fl.clear()
+	_sl.clear()
+	var dev: Dictionary = map.trade_rules.get("statics", {}).get("development", {})
+	var per_fl := float(dev.get("naval_forcelimit", 0.1))
+	var per_sl := float(dev.get("local_sailors", 60))
+	for p in map.provinces:
+		var o: String = p["owner"]
+		if o == "" or p["sea"] or not bool(p.get("coastal", false)):
+			continue
+		var keep := 1.0 - clampf(float(p.get("local_autonomy", 0.0)) / 100.0, 0.0, 1.0)
+		_fl[o] = float(_fl.get(o, 0.0)) + float(p["development"]) * per_fl * keep + PORT_FORCELIMIT
+		_sl[o] = float(_sl.get(o, 0.0)) + float(p["development"]) * per_sl * keep
+
+
+func force_limit(tag: String) -> float:
+	_recount()
+	return (float(_fl.get(tag, 0.0)) + power.modifier(tag, "naval_forcelimit")) \
+			* maxf(0.0, 1.0 + power.modifier(tag, "naval_forcelimit_modifier"))
+
+
+func max_sailors(tag: String) -> float:
+	_recount()
+	return (float(_sl.get(tag, 0.0)) + power.modifier(tag, "global_sailors")) \
+			* maxf(0.0, 1.0 + power.modifier(tag, "global_sailors_modifier"))
+
+
+func sailors_of(tag: String) -> float:
+	return minf(float(sailors.get(tag, max_sailors(tag))), max_sailors(tag))
+
+
+func monthly_sailors(tag: String) -> float:
+	var m := max_sailors(tag)
+	return maxf(_d("NMilitary", "MIN_MONTHLY_SAILORS", 5.0), m / (_d("NMilitary", "MAX_SAILORS", 10.0) * 12.0)) \
+			* maxf(0.0, 1.0 + power.modifier(tag, "sailors_recovery_speed"))
+
+
+func ships(tag: String) -> int:
+	var n := 0
+	for f in fleets.values():
+		if f["tag"] == tag:
+			n += f["ships"].size()
+	for pid in queue:
+		for q in queue[pid]:
+			if q["tag"] == tag:
+				n += 1
+	return n
+
+
+func count_type(tag: String, type: String) -> int:
+	var n := 0
+	for f in fleets.values():
+		if f["tag"] == tag:
+			for s in f["ships"]:
+				if s["type"] == type:
+					n += 1
+	return n
+
+
+func units(tag: String) -> Dictionary:
+	return TechWindow.current_units(map, tag, power)
+
+
+func ship_cost(tag: String, type: String) -> float:
+	var d: Array = DEF[type]
+	return _d("NMilitary", d[0] + "_COST", d[1]) \
+			* maxf(0.0, 1.0 + power.modifier(tag, type + "_cost") + power.modifier(tag, "global_ship_cost"))
+
+
+func ship_days(tag: String, type: String) -> int:
+	var d: Array = DEF[type]
+	return maxi(1, roundi(_d("NMilitary", d[0] + "_TIME", d[2]) * maxf(0.1, 1.0 + power.modifier(tag, "ship_recruit_speed"))))
+
+
+func ship_sailors(type: String) -> float:
+	var key: String = {"heavy_ship": "HEAVY_SHIP", "light_ship": "LIGHT_SHIP", "galley": "GALLEY_SHIP", "transport": "TRANSPORT_SHIP"}[type]
+	return _d("NMilitary", key + "_SAILORS_COST", DEF[type][4])
+
+
+## Manutenção da frota por mês.
+func maintenance(tag: String) -> float:
+	var m := 0.0
+	var n := 0
+	for f in fleets.values():
+		if f["tag"] != tag:
+			continue
+		for s in f["ships"]:
+			var d: Array = DEF[s["type"]]
+			m += ship_cost(tag, s["type"]) * _d("NCountry", d[0] + "_MAINT_FACTOR", d[3]) / 12.0
+			n += 1
+	if n == 0:
+		return 0.0
+	m *= 1.0 + _d("NCountry", "NAVAL_TECH_MAINTENANCE_IMPACT", 0.02) * TechWindow.level_of(map, tag, "dip", power)
+	m *= maxf(0.0, 1.0 + power.modifier(tag, "naval_maintenance_modifier"))
+	var fl := force_limit(tag)
+	if fl > 0.0 and n > fl:
+		m *= 1.0 + _d("NCountry", "NAVAL_FORCELIMIT_EXTRA_COST_FACTOR", 2.0) * (n - fl) / fl
+	return m * (1.0 + economy.inflation_of(tag) / 100.0)
+
+
+# ------------------------------------------------------------------ frotas
+func _new_fleet(tag: String, pid: int) -> Dictionary:
+	var id := _next
+	_next += 1
+	_names[tag] = int(_names.get(tag, 0)) + 1
+	var n := int(_names[tag])
+	var f := {"id": id, "tag": tag, "name": Loc.f("NAVY_NAME", {"NUM": str(n), "ORDER": Army.ordinal(n)}, "%dª Frota" % n),
+			"loc": pid, "ships": [], "path": [], "days": 0, "need": 0}
+	fleets[id] = f
+	return f
+
+
+func _ship(tag: String, type: String) -> Dictionary:
+	var u: Dictionary = units(tag).get(type, {})
+	return {"type": type, "unit": str(u.get("id", "")), "str": 1.0}
+
+
+func home_port(tag: String) -> int:
+	var cap := int(map.countries.get(tag, {}).get("capital", -1))
+	if cap >= 0 and is_port(cap):
+		return cap
+	var best := -1
+	var bd := INF
+	for p in map.provinces_of(tag):
+		var pid := int(p["id"])
+		if is_port(pid):
+			var d := _center(pid).distance_to(_center(cap)) if cap >= 0 else 0.0
+			if d < bd:
+				bd = d
+				best = pid
+	return best
+
+
+## Frotas de 1444: STARTING_FLEET_SIZE do limite de força no porto da capital.
+func start() -> void:
+	var size := _d("NMilitary", "STARTING_FLEET_SIZE", 0.9)
+	for tag in map.countries:
+		if not map.owns_any(tag):
+			continue
+		var n := floori(force_limit(tag) * size)
+		var port := home_port(tag)
+		if n <= 0 or port < 0:
+			continue
+		var u := units(tag)
+		var f := _new_fleet(tag, port)
+		for i in n:
+			var t := "light_ship"
+			if i % 4 == 0 and u.has("heavy_ship"):
+				t = "heavy_ship"
+			elif i % 4 == 3 and u.has("transport"):
+				t = "transport"
+			if u.has(t):
+				f["ships"].append(_ship(tag, t))
+		if f["ships"].is_empty():
+			fleets.erase(f["id"])
+		sailors[tag] = max_sailors(tag)
+
+
+func fleets_of(tag: String) -> Array:
+	return fleets.values().filter(func(f): return f["tag"] == tag)
+
+
+func fleets_at(pid: int) -> Array:
+	return fleets.values().filter(func(f): return int(f["loc"]) == pid)
+
+
+func strength_text(f: Dictionary) -> String:
+	return str(f["ships"].size())
+
+
+# ------------------------------------------------------------------ construir
+func why_not_build(tag: String, pid: int, type: String) -> String:
+	if pid < 0 or map.provinces[pid]["owner"] != tag or not is_port(pid):
+		return Loc.s("Só num porto seu", "Only in your own port")
+	if not units(tag).has(type):
+		return Loc.s("Unidade ainda não liberada", "Unit not unlocked yet")
+	if economy.money(tag) < ship_cost(tag, type):
+		return Loc.s("Faltam ducados (%.1f)", "Not enough ducats (%.1f)") % ship_cost(tag, type)
+	if sailors_of(tag) < ship_sailors(type):
+		return Loc.s("Faltam marinheiros (%d)", "Not enough sailors (%d)") % int(ship_sailors(type))
+	return ""
+
+
+func build(tag: String, pid: int, type: String) -> bool:
+	if why_not_build(tag, pid, type) != "":
+		return false
+	economy.spend(tag, ship_cost(tag, type))
+	sailors[tag] = sailors_of(tag) - ship_sailors(type)
+	if not queue.has(pid):
+		queue[pid] = []
+	queue[pid].append({"tag": tag, "type": type, "left": ship_days(tag, type)})
+	_changed(tag)
+	return true
+
+
+# ------------------------------------------------------------------ movimento
+func allowed_port_owners(tag: String) -> Dictionary:
+	var ok := {tag: true}
+	if diplomacy:
+		for t in diplomacy.allies(tag):
+			ok[t] = true
+		for s in diplomacy.subjects(tag):
+			ok[s[0]] = true
+		for o in diplomacy.overlord(tag):
+			ok[o] = true
+	return ok
+
+
+## Explorador na frota (`Leaders`: líder com "fleet" = id).
+func _explores(fid: int) -> bool:
+	return leaders != null and fid >= 0 and leaders.explorer_of_fleet(fid)
+
+
+func can_enter(tag: String, pid: int, fid := -1) -> bool:
+	var p: Dictionary = map.provinces[pid]
+	if not p["sea"] and not allowed_port_owners(tag).has(p["owner"]):
+		return false
+	if discovery and discovery.available() and not discovery.knows(tag, pid) and not _explores(fid):
+		return false
+	return true
+
+
+func find_path(tag: String, from: int, to: int, fid := -1) -> Array:
+	if not _astar.has_point(from) or not _astar.has_point(to) or not can_enter(tag, to, fid):
+		return []
+	var off := []
+	for id in _astar.get_point_ids():
+		if id != from and id != to and not can_enter(tag, id, fid):
+			_astar.set_point_disabled(id, true)
+			off.append(id)
+	var path := _astar.get_id_path(from, to)
+	for id in off:
+		_astar.set_point_disabled(id, false)
+	var out := []
+	for i in range(1, path.size()):
+		var pid := int(path[i])
+		if i < path.size() - 1 and not map.provinces[pid]["sea"]:
+			return []                 # não atravessa portos no meio do caminho
+		out.append(pid)
+	return out
+
+
+func speed(f: Dictionary) -> float:
+	var s := INF
+	for sh in f["ships"]:
+		s = minf(s, float(map.units.get(sh["unit"], {}).get("sail_speed", 6.0)))
+	if s == INF:
+		s = 6.0
+	return s * PX_PER_SAIL * maxf(0.1, 1.0 + power.modifier(f["tag"], "naval_unit_speed") if power else 1.0)
+
+
+func hop_days(f: Dictionary, from: int, to: int) -> int:
+	var d := _center(from).distance_to(_center(to))
+	if d > map.map_w * 0.5:
+		d = map.map_w - d
+	return maxi(1, roundi(d / maxf(0.1, speed(f))))
+
+
+func move(id: int, to: int) -> bool:
+	var f: Dictionary = fleets.get(id, {})
+	if f.is_empty():
+		return false
+	if to == int(f["loc"]):
+		f["path"] = []
+		moved.emit()
+		return true
+	var path := find_path(f["tag"], int(f["loc"]), to, id)
+	if path.is_empty():
+		return false
+	f["path"] = path
+	f["days"] = 0
+	f["need"] = hop_days(f, int(f["loc"]), int(path[0]))
+	moved.emit()
+	return true
+
+
+func eta(f: Dictionary) -> int:
+	if f["path"].is_empty():
+		return 0
+	var d := int(f["need"]) - int(f["days"])
+	var prev := int(f["path"][0])
+	for i in range(1, f["path"].size()):
+		d += hop_days(f, prev, int(f["path"][i]))
+		prev = int(f["path"][i])
+	return d
+
+
+func _discover_around(tag: String, pid: int) -> void:
+	if discovery == null:
+		return
+	discovery.discover(tag, pid)
+	for n in map.provinces[pid].get("neighbors", []):
+		discovery.discover(tag, int(n))
+
+
+# ------------------------------------------------------------------ relógio
+func _on_day() -> void:
+	var any := false
+	for f in fleets.values():
+		if f["path"].is_empty():
+			continue
+		any = true
+		f["days"] = int(f["days"]) + 1
+		if int(f["days"]) >= int(f["need"]):
+			f["loc"] = int(f["path"].pop_front())
+			f["days"] = 0
+			_discover_around(f["tag"], int(f["loc"]))
+			if not f["path"].is_empty():
+				if not can_enter(f["tag"], int(f["path"][0]), int(f["id"])):
+					f["path"] = []
+				else:
+					f["need"] = hop_days(f, int(f["loc"]), int(f["path"][0]))
+	var done := []
+	for pid in queue:
+		for q in queue[pid]:
+			q["left"] = int(q["left"]) - 1
+			if int(q["left"]) <= 0:
+				done.append([pid, q])
+	for d in done:
+		var pid: int = d[0]
+		var q: Dictionary = d[1]
+		queue[pid].erase(q)
+		if queue[pid].is_empty():
+			queue.erase(pid)
+		var tag: String = q["tag"]
+		if map.provinces[pid]["owner"] != tag:
+			continue
+		var f: Dictionary = {}
+		for g in fleets_at(pid):
+			if g["tag"] == tag and g["path"].is_empty():
+				f = g
+				break
+		if f.is_empty():
+			f = _new_fleet(tag, pid)
+		f["ships"].append(_ship(tag, q["type"]))
+		_changed(tag)
+		any = true
+	if any:
+		moved.emit()
+
+
+func _on_month() -> void:
+	for tag in sailors.keys():
+		sailors[tag] = minf(max_sailors(tag), sailors_of(tag) + monthly_sailors(tag))
+	# reparo no porto (APROXIMAÇÃO: 10% por mês num porto próprio)
+	for f in fleets.values():
+		if f["path"].is_empty() and not map.provinces[int(f["loc"])]["sea"]:
+			for s in f["ships"]:
+				s["str"] = minf(1.0, float(s["str"]) + 0.1)
+	if power.player != "":
+		_changed(power.player)
+
+
+func disband(id: int) -> void:
+	var f: Dictionary = fleets.get(id, {})
+	if f.is_empty():
+		return
+	fleets.erase(id)
+	moved.emit()
+	_changed(f["tag"])
+
+
+func _changed(tag: String) -> void:
+	if tag == power.player:
+		changed.emit(tag)

@@ -88,6 +88,7 @@ var war_exhaustion: WarExhaustion   # main.gd define (cansaço de guerra)
 var tradition: Tradition            # main.gd define (tradição militar/naval)
 var cores: Cores                    # main.gd define (sobre-extensão)
 var leaders: Leaders                # main.gd define (generais)
+var navy: Navy                      # main.gd define (frota: navios, limite naval)
 var army: Army                      # main.gd define (exércitos)
 var _tabs: Control
 var _court: Control

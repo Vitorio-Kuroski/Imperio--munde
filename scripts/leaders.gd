@@ -289,6 +289,73 @@ func recruit_conquistador(tag: String) -> int:
 	return id
 
 
+## Explorador (RECRUIT_EXPLORER): como o conquistador (may_explore, PS_BUY_EXPLORER pontos dip — £dip da
+## RECRUIT_EXPLORER_IRO —, EXPLORER_LEADER_POWER),
+## mas lidera uma frota (`fleet` = id da frota em `Navy`): a frota com explorador entra no mar desconhecido.
+var navy: Navy                     # main.gd define (frotas dos exploradores)
+
+
+func explorer_cost(tag: String) -> int:
+	return roundi(_d("NCountry", "PS_BUY_EXPLORER", 50) * maxf(0.0, 1.0 + power.power_cost(tag, "leader_cost")))
+
+
+func why_not_recruit_explorer(tag: String) -> String:
+	if not may_explore(tag):
+		return Loc.s("Precisa de ideias que liberem a exploração (may_explore)", "Requires ideas that allow exploration (may_explore)")
+	if power.points(tag, "dip") < explorer_cost(tag):
+		return Loc.s("Faltam pontos diplomáticos (%d de %d)", "Not enough diplomatic power (%d of %d)") % [
+				power.points(tag, "dip"), explorer_cost(tag)]
+	return ""
+
+
+func recruit_explorer(tag: String) -> int:
+	if why_not_recruit_explorer(tag) != "":
+		return -1
+	power.state[tag]["points"]["dip"] -= explorer_cost(tag)
+	var p := _roll(tag, 0, "EXPLORER_LEADER_POWER")
+	var id := _add(tag, _gen_name(tag), p["fire"], p["shock"], p["maneuver"], p["siege"])
+	leaders[id]["type"] = "explorer"
+	leaders[id]["fleet"] = -1
+	# APROXIMAÇÃO: o painel da frota ainda não existe; o explorador vai para a maior frota sem líder
+	if navy:
+		var best := {}
+		for f in navy.fleets_of(tag):
+			if of_fleet(int(f["id"])).is_empty() and (best.is_empty() or f["ships"].size() > best["ships"].size()):
+				best = f
+		if not best.is_empty():
+			leaders[id]["fleet"] = int(best["id"])
+	power.notify(tag)
+	_changed(tag)
+	return id
+
+
+func explorer_of_fleet(fid: int) -> bool:
+	for l in leaders.values():
+		if str(l.get("type", "")) == "explorer" and int(l.get("fleet", -1)) == fid:
+			return true
+	return false
+
+
+func of_fleet(fid: int) -> Dictionary:
+	for l in leaders.values():
+		if int(l.get("fleet", -1)) == fid:
+			return l
+	return {}
+
+
+## Põe o explorador `id` na frota `fid` (−1 tira); a frota antiga dele fica sem.
+func assign_fleet(id: int, fid: int) -> void:
+	var l: Dictionary = leaders.get(id, {})
+	if l.is_empty():
+		return
+	if fid >= 0:
+		var old := of_fleet(fid)
+		if not old.is_empty():
+			old["fleet"] = -1
+	l["fleet"] = fid
+	_changed(l["tag"])
+
+
 ## O exército tem um conquistador?
 func explores(army_id: int) -> bool:
 	return army_id >= 0 and str(of_army(army_id).get("type", "")) == "conquistador"
@@ -298,6 +365,8 @@ func explores(army_id: int) -> bool:
 static func type_frame(l: Dictionary) -> int:
 	if str(l.get("type", "")) == "conquistador":
 		return 2
+	if str(l.get("type", "")) == "explorer":
+		return 3
 	match str(l.get("ruler", "")):
 		"ruler":
 			return 4
@@ -424,6 +493,8 @@ func assign(id: int, army_id: int) -> void:
 func best_free(tag: String) -> Dictionary:
 	var best := {}
 	for l in of(tag):
+		if str(l.get("type", "")) == "explorer":
+			continue                      # explorador só lidera frotas
 		if int(l["army"]) < 0 or not army.armies.has(int(l["army"])):
 			if best.is_empty() or pips(l) > pips(best):
 				best = l
@@ -492,6 +563,8 @@ func _on_month() -> void:
 	var af := _d("NMilitary", "LEADER_AGE_DEATH_FACTOR", 3.0)
 	var wf := _d("NMilitary", "LEADER_WORK_YEARS_DEATH_FACTOR", 2.0)
 	for l in leaders.values():
+		if int(l.get("fleet", -1)) >= 0 and navy != null and not navy.fleets.has(int(l["fleet"])):
+			l["fleet"] = -1
 		if int(l["army"]) >= 0 and not army.armies.has(int(l["army"])):
 			l["army"] = -1
 			if l["tag"] == War.REBELS:       # líder rebelde some com o exército
