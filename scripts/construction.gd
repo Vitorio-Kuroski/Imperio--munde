@@ -231,7 +231,8 @@ func can_develop(tag: String, pid: int, kind: String) -> bool:
 
 
 ## +1 de imposto/produção/efetivo na província, pagando com os pontos de monarca da categoria.
-func develop(tag: String, pid: int, kind: String) -> bool:
+## `refresh` falso deixa para quem chama refazer as contas uma vez (`province_changed`), como a IA.
+func develop(tag: String, pid: int, kind: String, refresh := true) -> bool:
 	if not can_develop(tag, pid, kind):
 		return false
 	var p: Dictionary = map.provinces[pid]
@@ -240,12 +241,17 @@ func develop(tag: String, pid: int, kind: String) -> bool:
 	p[DEV_KINDS[kind][0]] = int(p.get(DEV_KINDS[kind][0], 0)) + 1
 	p["development"] = int(p["development"]) + 1
 	power.notify(tag)
-	_province_changed(tag)
+	if refresh:
+		_province_changed(tag)
 	return true
 
 
 # ------------------------------------------------------------------
 ## Renda, comércio e o desenvolvimento total são refeitos (como numa troca de dono).
+func province_changed(tag: String) -> void:
+	_province_changed(tag)
+
+
 func _province_changed(tag: String) -> void:
 	map.owner_version += 1
 	economy._recount()

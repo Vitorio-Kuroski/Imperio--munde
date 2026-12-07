@@ -40,6 +40,7 @@ var coalition := Coalition.new()
 var discovery := Discovery.new()      # Terra Incógnita e névoa de guerra
 var rivals := Rivals.new()            # rivais (aba Diplomacia)
 var policies := Policies.new()        # políticas (aba Decisões e Políticas)
+var build_ai := BuildAI.new()           # IA que constrói e desenvolve
 var diplo_ai := DiploAI.new()           # IA diplomática (alianças, casamentos, relações)
 var declare_ai := DeclareAI.new()       # IA que declara guerra
 var country_maker := CountryMaker.new()   # países criados em jogo (libertar na paz)
@@ -411,6 +412,7 @@ func _setup_eu4_hud() -> void:
 		country_maker.set(k, get(k))
 	peace.country_maker = country_maker
 	peace.rivals = rivals
+	build_ai.setup(map, clock, power, economy, construction, war, siege)
 	diplo_ai.setup(map, clock, power, diplomacy, diplo, rivals, cbs, war)
 	declare_ai.setup(map, clock, power, diplomacy, war, army, cbs)
 	declare_ai.rivals = rivals
