@@ -574,6 +574,15 @@ func _setup_eu4_hud() -> void:
 		unit_panel.queue_free()
 		unit_panel = null
 	eu4_hud.zoom_requested.connect(camera.zoom_center)
+	eu4_hud.minimap_pressed.connect(func(f: Vector2):
+		camera.position = f * Vector2(map.map_w, map.map_h)
+		camera.clamp_to_map())
+	eu4_hud.view_rect = func() -> Rect2:
+		var vs := camera.get_viewport_rect().size
+		var a := camera.screen_to_world(Vector2.ZERO)
+		var b := camera.screen_to_world(vs)
+		var ms := Vector2(map.map_w, map.map_h)
+		return Rect2(a / ms, (b - a) / ms)
 	_apply_gui_scale()
 
 

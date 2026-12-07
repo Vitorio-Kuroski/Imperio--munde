@@ -9,6 +9,7 @@ signal shield_pressed
 signal build_pressed                 # botão "construir" (martelo e espada) sob o escudo
 signal reforms_pressed               # botão das reformas de governo (coroa) ao lado do escudo
 signal zoom_requested(factor: float)
+signal minimap_pressed(frac: Vector2)   # ponto do minimapa (0–1 em x e y): o main centraliza a câmera ali
 
 ## Botões custom_mapmode_N do minimappanel.gui -> modo de mapa e sprite do EU4.
 const MAPMODES := [[MapView.MapMode.POLITICO, "GFX_mapmode_political"], [MapView.MapMode.TERRENO, "GFX_mapmode_terrain"],
@@ -21,11 +22,14 @@ const HIDDEN := ["player_shield_glow", "great_power_button_base", "great_power_b
 		"liberty_desire_topbar", "alerts_parent", "hotkey_assign_parent", "timeline_controls", "mapmode_list_window",
 		"mapmode_item", "add_mapmode_item", "icon_dev", "text_dev", "icon_meritocracy", "text_meritocracy", "icon_leg",
 		"text_leg", "icon_rep", "text_rep", "icon_unity", "text_unity", "current_age_button", "age_icon", "age_title",
-		"button_nextsong", "button_timeline", "button_achievements", "button_outliner", "history_button",
-		"menubar_modifiers_button", "menu_button", "ledger_button", "button_goto", "button_pick_shortcut", "closebutton",
-		"OPENbutton", "category_button_political", "category_button_map", "category_button_geographical",
-		"category_button_economical", "custom_mapmode_overlay", "custom_mapmode_10", "brown_bg", "topbar_1",
+		"button_nextsong", "button_timeline", "button_achievements", "button_outliner", "closebutton",
+		"custom_mapmode_overlay", "custom_mapmode_10", "brown_bg", "topbar_1",
 		"topbar_2", "topbar_3"]
+
+## Botões da faixa do minimapa que o jogo ainda não tem: aparecem apagados (cinza), como no EU4.
+const TODO_BUTTONS := ["history_button", "menubar_modifiers_button", "menu_button", "ledger_button", "button_goto",
+		"button_pick_shortcut", "OPENbutton", "category_button_political", "category_button_map",
+		"category_button_geographical", "category_button_economical"]
 
 var gui: Eu4Gui
 var map: MapView
@@ -40,6 +44,8 @@ var war_exhaustion: WarExhaustion  # opcional (a topbar.gui não tem o cansaço:
 var legitimacy: Legitimacy         # opcional (legitimidade/tradição republicana/devoção na barra)
 var fmt_mods: Callable              # formata efeitos (dica da corrupção)
 var player := ""
+var view_rect: Callable              # () -> Rect2 da câmera em frações do mapa (retângulo no minimapa)
+var _minimap: Control
 var _flag_tag := ""
 var _dev_version := -1
 var _dev := {}                     # tag -> desenvolvimento total (refeito quando um dono muda)
@@ -58,10 +64,17 @@ func setup(g: Eu4Gui, m: MapView, c: GameClock, pw: MonarchPower, eco: Economy) 
 		var c2 := g.build(w)
 		if c2 == null:
 			return false
+		if w == "minimap_panel":
+			_build_minimap()             # moldura e mapa por baixo dos botões
 		add_child(c2)
 	for n in HIDDEN:
 		if g.nodes.has(n):
 			g.nodes[n].hide()
+	for n in TODO_BUTTONS:
+		var tb := _node(n) as BaseButton
+		if tb:
+			Eu4Gui.set_enabled(tb, false)
+			tb.tooltip_text = Loc.s("Ainda não existe neste jogo", "Not in this game yet")
 	_text("pause_banner_text", Loc.t("CORE_PAUSED", "Pausado"))
 	var shield := _node("player_shield") as Eu4Gui.Button2
 	if shield:
@@ -243,3 +256,81 @@ func refresh() -> void:
 			rank += 1
 	_text("text_score", str(mine))
 	_text("text_score_rank", (Loc.s("%dº", "#%d")) % rank)
+
+
+# ------------------------------------------------------------------ minimapa
+## Minimapa do EU4 (menubar.gui): minimap_bg (GFX_minimap_bg, em (−319, −221)) e minimap_pic (GFX_minimap,
+## em (−276, −145), tamanho minimap_size 268 × 98), presos ao canto inferior direito da tela como o EU4 os
+## põe. Clicar ou arrastar na imagem leva a câmera ao ponto; o retângulo mostra o que a câmera vê.
+## APROXIMAÇÃO: o EU4 pinta por cima (motor) as terras do jogador, amigos e inimigos (MINIMAP_*_COLOR);
+## aqui fica só a imagem do minimap.dds.
+func _build_minimap() -> void:
+	if not gui.sprites.has("GFX_minimap_bg") or not gui.sprites.has("GFX_minimap"):
+		return
+	var root := Control.new()
+	root.name = "minimap_root"
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(root)
+	var bg := Eu4Gui.Icon.new()
+	bg.set_sprite(gui, "GFX_minimap_bg")
+	_corner(bg, Vector2(-319, -221))
+	root.add_child(bg)
+	var pic := _MinimapPic.new()
+	pic.hud = self
+	pic.set_sprite(gui, "GFX_minimap")
+	pic.mouse_filter = Control.MOUSE_FILTER_STOP
+	pic.tooltip_text = Loc.s("Minimapa: clique para ir ao lugar", "Minimap: click to go there")
+	_corner(pic, Vector2(-276, -145))
+	root.add_child(pic)
+	_minimap = pic
+
+
+func _corner(c: Control, pos: Vector2) -> void:
+	var sz := c.size
+	c.anchor_left = 1.0
+	c.anchor_top = 1.0
+	c.anchor_right = 1.0
+	c.anchor_bottom = 1.0
+	c.offset_left = pos.x
+	c.offset_top = pos.y
+	c.offset_right = pos.x + sz.x
+	c.offset_bottom = pos.y + sz.y
+
+
+func _process(_d: float) -> void:
+	if _minimap and _minimap.is_visible_in_tree():
+		_minimap.queue_redraw()
+
+
+class _MinimapPic extends Eu4Gui.Icon:
+	var hud: Eu4Hud
+	var _drag := false
+
+	func _gui_input(e: InputEvent) -> void:
+		if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT:
+			_drag = e.pressed
+			if e.pressed:
+				_go(e.position)
+			accept_event()
+		elif e is InputEventMouseMotion and _drag:
+			_go(e.position)
+			accept_event()
+		elif e is InputEventScreenTouch or e is InputEventScreenDrag:
+			_go(e.position)
+			accept_event()
+
+	func _go(p: Vector2) -> void:
+		hud.minimap_pressed.emit((p / size).clamp(Vector2.ZERO, Vector2.ONE))
+
+	func _has_point(p: Vector2) -> bool:
+		return Rect2(Vector2.ZERO, size).has_point(p)
+
+	func _draw() -> void:
+		if not hud.view_rect.is_valid():
+			return
+		var r: Rect2 = hud.view_rect.call()
+		var a := (r.position * size).clamp(Vector2.ZERO, size)
+		var b := ((r.position + r.size) * size).clamp(Vector2.ZERO, size)
+		if b.x > a.x and b.y > a.y:
+			draw_rect(Rect2(a, b - a), Color(1, 1, 1, 0.9), false, 1.0)
