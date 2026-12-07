@@ -257,6 +257,55 @@ func why_not_recruit(tag: String) -> String:
 	return ""
 
 
+## Conquistador (RECRUIT_CONQUISTADOR): exige o efeito may_explore (ideias de exploração e nacionais);
+## PS_BUY_CONQUISTADOR (50) mil × (1 + leader_cost); pontos sorteados com EXPLORER_LEADER_POWER (0,8) no
+## lugar do REGULAR_LEADER_POWER. O exército dele entra na Terra Incógnita (`Army.can_enter`).
+func may_explore(tag: String) -> bool:
+	return power.modifier(tag, "may_explore") > 0.0
+
+
+func conquistador_cost(tag: String) -> int:
+	return roundi(_d("NCountry", "PS_BUY_CONQUISTADOR", 50) * maxf(0.0, 1.0 + power.power_cost(tag, "leader_cost")))
+
+
+func why_not_recruit_conquistador(tag: String) -> String:
+	if not may_explore(tag):
+		return Loc.s("Precisa de ideias que liberem a exploração (may_explore)", "Requires ideas that allow exploration (may_explore)")
+	if power.points(tag, "mil") < conquistador_cost(tag):
+		return Loc.s("Faltam pontos militares (%d de %d)", "Not enough military power (%d of %d)") % [
+				power.points(tag, "mil"), conquistador_cost(tag)]
+	return ""
+
+
+func recruit_conquistador(tag: String) -> int:
+	if why_not_recruit_conquistador(tag) != "":
+		return -1
+	power.state[tag]["points"]["mil"] -= conquistador_cost(tag)
+	var p := _roll(tag, 0, "EXPLORER_LEADER_POWER")
+	var id := _add(tag, _gen_name(tag), p["fire"], p["shock"], p["maneuver"], p["siege"])
+	leaders[id]["type"] = "conquistador"
+	power.notify(tag)
+	_changed(tag)
+	return id
+
+
+## O exército tem um conquistador?
+func explores(army_id: int) -> bool:
+	return army_id >= 0 and str(of_army(army_id).get("type", "")) == "conquistador"
+
+
+## Quadro do GFX_leader_types: 0 general, 2 conquistador, 4 governante general, 5 herdeiro general.
+static func type_frame(l: Dictionary) -> int:
+	if str(l.get("type", "")) == "conquistador":
+		return 2
+	match str(l.get("ruler", "")):
+		"ruler":
+			return 4
+		"heir":
+			return 5
+	return 0
+
+
 func recruit(tag: String) -> int:
 	if why_not_recruit(tag) != "":
 		return -1
@@ -269,9 +318,9 @@ func recruit(tag: String) -> int:
 
 
 ## Pontos sorteados pela tradição militar (+ `bonus` pontos no total).
-func _roll(tag: String, bonus: int) -> Dictionary:
+func _roll(tag: String, bonus: int, power_key := "REGULAR_LEADER_POWER") -> Dictionary:
 	var at := tradition.of(tag) if tradition else 0.0
-	var total := clampi(roundi(at / 20.0 * _d("NMilitary", "REGULAR_LEADER_POWER", 1.0)) + _rng.randi_range(0, 4) + bonus,
+	var total := clampi(roundi(at / 20.0 * _d("NMilitary", power_key, 1.0)) + _rng.randi_range(0, 4) + bonus,
 			int(_d("NMilitary", "LEADER_MIN_PIPS", 1)), 4 * int(_d("NMilitary", "LEADER_MAX_PIPS", 6)))
 	var p := {"fire": 0, "shock": 0, "maneuver": 0, "siege": 0}
 	var mx := int(_d("NMilitary", "LEADER_MAX_PIPS", 6))

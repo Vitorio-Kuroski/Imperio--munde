@@ -1250,7 +1250,7 @@ func _update_cursor() -> void:
 		_cursor_key = key
 		if pid == int(a["loc"]):
 			_cursor_name = "selected"
-		elif army.find_path(player_tag, int(a["loc"]), pid).is_empty():
+		elif army.find_path(player_tag, int(a["loc"]), pid, int(a.get("prev", -1)), true, selected_army).is_empty():
 			_cursor_name = "cant_move"
 		else:
 			_cursor_name = "friendly_move"

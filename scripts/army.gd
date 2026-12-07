@@ -477,8 +477,9 @@ func allowed_owners(tag: String) -> Dictionary:
 	return ok
 
 
-func can_enter(tag: String, pid: int) -> bool:
-	return allowed_owners(tag).has(map.provinces[pid]["owner"]) and _known_or_enemy(tag, pid)
+func can_enter(tag: String, pid: int, army_id := -1) -> bool:
+	return allowed_owners(tag).has(map.provinces[pid]["owner"]) and (_known_or_enemy(tag, pid)
+			or (leaders != null and leaders.explores(army_id)))
 
 
 ## Terra Incógnita: sem explorador/conquistador (o jogo ainda não tem) só se entra na terra de quem
@@ -524,9 +525,10 @@ func in_hostile_zoc(tag: String, pid: int) -> bool:
 
 ## Caminho de `from` até `to` (sem a origem); vazio se não houver. `prev` = província de onde o exército
 ## veio (pode voltar a ela mesmo na zona de controle); `zoc` falso ignora a zona (retirada).
-func find_path(tag: String, from: int, to: int, prev := -1, zoc := true) -> Array:
-	if not _astar.has_point(from) or not _astar.has_point(to) or not can_enter(tag, to):
+func find_path(tag: String, from: int, to: int, prev := -1, zoc := true, army_id := -1) -> Array:
+	if not _astar.has_point(from) or not _astar.has_point(to) or not can_enter(tag, to, army_id):
 		return []
+	var conq := leaders != null and leaders.explores(army_id)   # conquistador: entra na Terra Incógnita
 	var cut := []
 	if zoc:
 		var z := hostile_zoc(tag)
@@ -540,7 +542,7 @@ func find_path(tag: String, from: int, to: int, prev := -1, zoc := true) -> Arra
 	var known := discovery.known_of(tag) if discovery and discovery.available() else PackedByteArray()
 	for id in _astar.get_point_ids():
 		if id != from and (not ok.has(map.provinces[id]["owner"])
-				or (not known.is_empty() and known[id] == 0 and not _known_or_enemy(tag, id))):
+				or (not conq and not known.is_empty() and known[id] == 0 and not _known_or_enemy(tag, id))):
 			_astar.set_point_disabled(id, true)
 			off.append(id)
 	var path := _astar.get_id_path(from, to)
@@ -632,7 +634,7 @@ func move(id: int, to: int) -> bool:
 		a["path"] = []
 		moved.emit()
 		return true
-	var path := find_path(a["tag"], int(a["loc"]), to, int(a.get("prev", -1)))
+	var path := find_path(a["tag"], int(a["loc"]), to, int(a.get("prev", -1)), true, int(a["id"]))
 	if path.is_empty():
 		return false
 	var keep_progress: bool = not a["path"].is_empty() and int(a["path"][0]) == int(path[0])
@@ -676,7 +678,7 @@ func _on_day() -> void:
 			if a["path"].is_empty():
 				a["retreat"] = false
 			if not a["path"].is_empty():
-				if not can_enter(a["tag"], int(a["path"][0])):      # a fronteira fechou no caminho
+				if not can_enter(a["tag"], int(a["path"][0]), int(a["id"])):      # a fronteira fechou no caminho
 					a["path"] = []
 				else:
 					a["need"] = hop_days(a["tag"], int(a["loc"]), int(a["path"][0]), int(a["id"]))

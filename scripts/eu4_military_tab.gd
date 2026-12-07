@@ -35,7 +35,7 @@ const HINTS := {"icon_cost": "UNITBASECOST", "icon_power": "COMBATPOWER", "icon_
 const TYPE_FRAMES := {"unit_type_infantry": 0, "unit_type_cavalry": 1, "unit_type_artillery": 2,
 		"unit_type_bigship": 3, "unit_type_smallship": 4, "unit_type_galley": 5, "unit_type_transport": 6}
 ## Botões de coisas que o jogo ainda não tem: apagados (cinza), com a dica.
-const TODO_BUTTONS := ["button_recruit_conquistador", "button_recruit_admiral",
+const TODO_BUTTONS := ["button_recruit_admiral",
 		"button_recruit_explorer", "button_makeconsortgeneral",
 		"slacken_button", "automatic_full_maintenance_checkbox"]
 const HIDE := ["CoCbackground", "naval_doctrine_button", "army_professionalism", "button_makeconsortgeneral"]
@@ -69,6 +69,11 @@ func setup(v: Eu4CountryView) -> bool:
 			Eu4Gui.set_enabled(b, false)
 			var h := _hint("EXPCONQ" if n in ["button_recruit_conquistador", "button_recruit_explorer"] else "LEADERS")
 			b.tooltip_text = (h + "\n" if n.begins_with("button_") and h != "" else "") + todo
+	var rc := root.find_child("button_recruit_conquistador", true, false) as BaseButton
+	if rc:
+		rc.pressed.connect(func():
+			if view.leaders and view.leaders.recruit_conquistador(view.player) >= 0:
+				view.refresh())
 	var rg := root.find_child("button_recruit_general", true, false) as BaseButton
 	if rg:
 		rg.pressed.connect(func():
@@ -212,6 +217,14 @@ func _fill_leaders(tag: String) -> void:
 					"Beyond the %d free ones, each leader costs %d mil power per month") % [ld.free_pool(tag),
 					int(Eu4Data.define("NMilitary", "LEADER_MAINTENANCE_COST", 1))]
 		_fill_ruler_buttons(tag)
+		var rc := root.find_child("button_recruit_conquistador", true, false) as BaseButton
+		if rc:
+			var whyc := ld.why_not_recruit_conquistador(tag) if ld and tag == view.player \
+					else Loc.s("Só no seu país", "Only for your country")
+			Eu4Gui.set_enabled(rc, ld != null and whyc == "")
+			rc.tooltip_text = Loc.rich("RECRUIT_CONQUISTADOR_IRO", {"COST": str(ld.conquistador_cost(tag) if ld else 50)},
+					"Recrutar conquistador: $COST$ pontos militares") + Loc.t("RECRUIT_CONQUISTADOR_DRO", "") \
+					+ ("\n" + whyc if whyc != "" else "")
 		rg.tooltip_text = tip + ("
 " + why if why != "" else "")
 	var ll := root.find_child("leaderlist", true, false) as Control
@@ -223,8 +236,9 @@ func _fill_leaders(tag: String) -> void:
 		var row: Control = rows[i]
 		var ty := row.find_child("leader_types", true, false) as Eu4Gui.Button2
 		if ty:
-			ty.set_frame(0)
-			ty.tooltip_text = Loc.t("GENERAL", "General")
+			ty.set_frame(Leaders.type_frame(l))
+			ty.tooltip_text = Loc.t("CONQUISTADOR", "Conquistador") if l.get("type", "") == "conquistador" \
+					else Loc.t("GENERAL", "General")
 		Eu4CountryView._hide(row, "leader_gender")
 		var pi := row.find_child("leader_personality", true, false) as Control   # GFX_idea_unknown do .gui; dica com o traço
 		if pi:

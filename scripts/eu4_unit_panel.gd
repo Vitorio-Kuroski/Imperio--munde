@@ -509,7 +509,7 @@ func _fill_leader(a: Dictionary, mine: bool) -> void:
 	var ty := _find(_card, "leader_types") as Eu4Gui.Icon
 	if ty:
 		ty.visible = not l.is_empty()
-		ty.set_frame(0)
+		ty.set_frame(Leaders.type_frame(l))
 		if not l.is_empty():
 			ty.tooltip_text = "%s\n%s %d ·%s %d · %s %d · %s %d" % [l["name"], Loc.t("FIRE", "Fogo"), int(l["fire"]),
 					Loc.t("SHOCK", "Choque"), int(l["shock"]), Loc.t("MANEUVER", "Manobra"), int(l["maneuver"]),
