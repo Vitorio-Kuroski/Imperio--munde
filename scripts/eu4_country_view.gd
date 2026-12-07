@@ -531,6 +531,9 @@ func _fill_court() -> void:
 			crown.mouse_filter = Control.MOUSE_FILTER_PASS
 	# consorte (do history/countries; `Succession.consort`) ou "No Consort"
 	var q: Dictionary = succession.consort.get(tag, {}) if succession else {}
+	var regent := succession != null and succession.has_consort_regency(tag)
+	if regent:
+		q = succession.regent[tag]       # consorte regente (HAS_CONSORT_REGENCY)
 	_show_in(_court, "monarch_queen_name", true)
 	for n in ["monarch_queen_age", "monarch_queen_adm_value", "monarch_queen_adm_icon", "monarch_queen_dip_value",
 			"monarch_queen_dip_icon", "monarch_queen_mil_value", "monarch_queen_mil_icon", "monarch_queen_crown_icon",
@@ -549,6 +552,8 @@ func _fill_court() -> void:
 		var cr := _court.find_child("monarch_queen_crown_icon", true, false) as Control
 		if cr:
 			cr.tooltip_text = Loc.f("CONSORT_CROWN", {"NAME": str(q.get("name", ""))}, "")
+			if regent:
+				cr.tooltip_text += ("" if cr.tooltip_text == "" else String.chr(10)) + Loc.clean(Loc.t("HAS_CONSORT_REGENCY", "Regência do consorte")).strip_edges()
 			cr.mouse_filter = Control.MOUSE_FILTER_PASS
 	_fill_select()
 	_fill_succession()

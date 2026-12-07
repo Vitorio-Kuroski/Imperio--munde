@@ -215,6 +215,7 @@ func _setup() -> void:
 	army.leaders = leaders
 	siege.leaders = leaders
 	succession.setup(map, clock, power, stability, leaders, diplomacy)
+	power.succession = succession
 	succession.notice.connect(_toast)
 	succession.legitimacy = legitimacy
 	diplo.succession = succession

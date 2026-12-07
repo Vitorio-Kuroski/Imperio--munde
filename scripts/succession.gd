@@ -46,6 +46,7 @@ var reign_start := {}              # tag -> AAAAMMDD da posse do governante atua
 var _rng := RandomNumberGenerator.new()
 var next_election := {}            # tag -> AAAAMMDD do fim do mandato (só repúblicas com mandato)
 var consort := {}                  # tag -> {name, dynasty, birth_date, adm, dip, mil, country_of_origin}
+var regent := {}                   # tag -> consorte regente (herdeiro menor subiu com consorte vivo)
 
 
 func setup(m: MapView, c: GameClock, pw: MonarchPower, st: Stability, ld: Leaders, d: Diplomacy) -> void:
@@ -111,6 +112,7 @@ func _on_month() -> void:
 		if Eu4DiplomacyTab._regency[tag] and map.countries.has(tag) and not _is_junior(tag) and today >= regency_end(tag):
 			Eu4DiplomacyTab._regency[tag] = false
 			regency_until.erase(tag)
+			regent.erase(tag)
 			_sync(tag)
 	for tag in map.countries:
 		if _slot(tag) != clock.month - 1:
@@ -175,6 +177,9 @@ func ruler_dies(tag: String) -> void:
 		elect(tag, str(old.get("name", "?")))           # on_death_election
 		return
 	var q: Dictionary = consort.get(tag, {})
+	if q.is_empty() and regent.has(tag):
+		q = regent[tag]                # o governante menor morreu: o consorte regente é quem sobrou
+	regent.erase(tag)
 	consort.erase(tag)                 # o consorte era do governante que morreu
 	var h: Variant = c.get("heir")
 	if not (h is Dictionary and str(h.get("name", "")) != "") and not q.is_empty() and _is_monarchy(c):
@@ -201,6 +206,8 @@ func ruler_dies(tag: String) -> void:
 		_claim_to_legitimacy(tag, h)
 		Eu4DiplomacyTab._regency[tag] = age_of(h, clock.year) < int(_d("AGE_OF_ADULTHOOD", 15.0))
 		regency_until.erase(tag)
+		if Eu4DiplomacyTab._regency[tag] and not q.is_empty() and _is_monarchy(c):
+			regent[tag] = q            # regência do consorte (HAS_CONSORT_REGENCY): governa pelo menor
 		if leaders:
 			var hg := leaders.ruler_general(tag, "heir")
 			if not hg.is_empty():
@@ -632,3 +639,16 @@ func _sync(tag: String) -> void:
 	power.invalidate(tag)
 	if tag == power.player:
 		changed.emit(tag)
+
+
+## Quem governa de fato para os pontos de monarca: o consorte regente durante a regência dele, senão o
+## governante. (Conselho de regência sem consorte: continua o governante — APROXIMAÇÃO.)
+func ruler_for_power(tag: String) -> Dictionary:
+	if regent.has(tag) and Eu4DiplomacyTab._regency.get(tag, false):
+		return regent[tag]
+	var m: Variant = map.countries.get(tag, {}).get("monarch", {})
+	return m if m is Dictionary else {}
+
+
+func has_consort_regency(tag: String) -> bool:
+	return regent.has(tag) and Eu4DiplomacyTab._regency.get(tag, false)

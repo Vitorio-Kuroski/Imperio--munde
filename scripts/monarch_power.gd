@@ -29,6 +29,7 @@ var idea_groups := {}            # id -> grupo (map.idea_groups)
 var national_ideas := {}         # id -> conjunto (map.national_ideas)
 var _mods_cache := {}            # tag -> modificadores somados
 var _slots_at := PackedInt32Array() # vagas de grupos de ideias por nível adm (acumulado)
+var succession: Succession         # main.gd define (consorte regente)
 var advisors: Advisors           # conselheiros somam nível aos pontos e efeitos aos modificadores
 var institutions: Institutions   # instituições não adotadas encarecem tecnologias; adotadas dão bônus
 var policies: Policies           # efeitos das políticas adotadas
@@ -73,10 +74,11 @@ func tech(tag: String, cat: String) -> int:
 
 ## Ganho mensal: base + nota do governante + nível do conselheiro (adm/dip/mil).
 func gain(tag: String, cat: String) -> int:
-	var m: Dictionary = map.countries.get(tag, {}).get("monarch", {})
+	var m: Dictionary = succession.ruler_for_power(tag) if succession else map.countries.get(tag, {}).get("monarch", {})
 	# + country_admin/diplomatic/military_power (privilégios, reformas, eventos), como no EU4
 	var key: String = {"adm": "country_admin_power", "dip": "country_diplomatic_power", "mil": "country_military_power"}.get(cat, "")
-	return BASE_GAIN + int(m.get(cat, 0)) + (advisors.skill(tag, cat) if advisors else 0) + int(roundf(modifier(tag, key))) if key != "" 			else BASE_GAIN + int(m.get(cat, 0)) + (advisors.skill(tag, cat) if advisors else 0)
+	var g := BASE_GAIN + int(m.get(cat, 0)) + (advisors.skill(tag, cat) if advisors else 0)
+	return g + int(roundf(modifier(tag, key))) if key != "" else g
 
 
 ## Esquece a soma de efeitos guardada (ideias ou conselheiros mudaram).
