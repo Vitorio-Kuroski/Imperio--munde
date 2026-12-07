@@ -157,6 +157,57 @@ func demandable(w: Dictionary, receiver: String, giver: String) -> Array:
 	return out
 
 
+## Devolver núcleos (PEACE_RETURN_CORES): províncias do bloco de quem entrega, ocupadas pelo lado de quem
+## recebe, com núcleo de um país que existe e não está do lado de quem entrega (o núcleo de quem recebe é
+## "tomar província"); [[pid, país]]. Custo desenvolvimento × PEACE_COST_RETURN_CORE (0,8), prestígio
+## PO_RETURN_CORES_PRESTIGE (0,25) por desenvolvimento. APROXIMAÇÃO: exigir a ocupação; sem a AE
+## PO_RETURN_CORES_AE de devolver aos súditos de quem vence.
+func returnable(w: Dictionary, receiver: String, giver: String) -> Array:
+	var rside := side_of(w, receiver)
+	var gside := side_of(w, giver)
+	var out := []
+	for t in giver_bloc(w, giver):
+		for p in map.provinces_of(t):
+			var pid := int(p["id"])
+			if not (war.controller.get(pid, "") in w[rside]):
+				continue
+			for c in p.get("cores", []):
+				var ct := str(c)
+				if ct != t and ct != receiver and map.countries.has(ct) and map.owns_any(ct) and not (ct in w[gside]):
+					out.append([pid, ct])
+					break
+	return out
+
+
+func return_cost(pid: int) -> float:
+	return float(map.provinces[pid]["development"]) * _d("PEACE_COST_RETURN_CORE", 0.8)
+
+
+## Renunciar aos núcleos (GIVE_UP_CORES, REVOKE_CORE_TOOLTIP): quem entrega perde os núcleos que tem nas
+## províncias de quem recebe. Custo desenvolvimento × PEACE_COST_REVOKE_CORE (0,4), prestígio
+## PO_REVOKE_CORES_PRESTIGE (0,1) por desenvolvimento.
+func revocable(receiver: String, giver: String) -> Array:
+	var out := []
+	for p in map.provinces_of(receiver):
+		if giver in p.get("cores", []):
+			out.append(int(p["id"]))
+	return out
+
+
+func revoke_cost(receiver: String, giver: String) -> float:
+	var c := 0.0
+	for pid in revocable(receiver, giver):
+		c += float(map.provinces[pid]["development"]) * _d("PEACE_COST_REVOKE_CORE", 0.4)
+	return c
+
+
+func revoke_prestige(receiver: String, giver: String) -> float:
+	var c := 0.0
+	for pid in revocable(receiver, giver):
+		c += float(map.provinces[pid]["development"]) * _d("PO_REVOKE_CORES_PRESTIGE", 0.1)
+	return c
+
+
 func vassal_cost(giver: String) -> float:
 	return minf(100.0, economy.development(giver) * _d("PEACE_COST_BECOME_VASSAL", 0.8))
 
@@ -183,6 +234,10 @@ func cost(deal: Dictionary) -> float:
 	c += float(deal.get("gold", 0)) * _d("PEACE_COST_GOLD_STEP", 5)
 	if deal.get("concede", false):
 		c += _d("PEACE_COST_CONCEDE", 10)
+	for rc in deal.get("return_cores", []):
+		c += return_cost(int(rc[0]))
+	if deal.get("revoke", false):
+		c += revoke_cost(deal["receiver"], deal["giver"])
 	return c
 
 
@@ -194,6 +249,10 @@ func prestige_gain(deal: Dictionary) -> float:
 		g += economy.development(deal["giver"]) * _d("PO_BECOME_VASSAL_PRESTIGE", 0.25)
 	if deal.get("concede", false):
 		g += _d("PO_CONCEDE_DEFEAT_PRESTIGE", 10)
+	for rc in deal.get("return_cores", []):
+		g += float(map.provinces[int(rc[0])]["development"]) * _d("PO_RETURN_CORES_PRESTIGE", 0.25)
+	if deal.get("revoke", false):
+		g += revoke_prestige(deal["receiver"], deal["giver"])
 	return minf(g, _d("MAX_PEACE_TREATY_PRESTIGE", 100))
 
 
@@ -239,6 +298,14 @@ func sign(deal: Dictionary) -> void:
 		losers[p["owner"]] = true
 		war.controller.erase(int(pid))
 		map.set_owner_of(int(pid), rec)
+	for rc in deal.get("return_cores", []):
+		var p: Dictionary = map.provinces[int(rc[0])]
+		losers[p["owner"]] = true
+		war.controller.erase(int(rc[0]))
+		map.set_owner_of(int(rc[0]), str(rc[1]))
+	if deal.get("revoke", false):
+		for pid in revocable(rec, giv):
+			(map.provinces[pid]["cores"] as Array).erase(giv)
 	for t in losers:
 		_fix_capital(t)
 	if deal.get("vassal", false):
@@ -371,6 +438,12 @@ func describe(deal: Dictionary) -> String:
 		parts.append(Loc.s("%d ducados", "%d ducats") % roundi(gold_amount(deal["giver"], int(deal["gold"]))))
 	if deal.get("concede", false):
 		parts.append(Loc.s("conceder derrota", "concede defeat"))
+	var rcs: Array = deal.get("return_cores", [])
+	if not rcs.is_empty():
+		parts.append(Loc.t("PEACE_RETURN_CORES", "devolver núcleos") + ": " + ", ".join(rcs.map(func(x):
+				return "%s → %s" % [map.provinces[int(x[0])]["name"], map.country_name(str(x[1]))])))
+	if deal.get("revoke", false):
+		parts.append(Loc.s("renunciar aos núcleos", "revoke cores"))
 	if parts.is_empty():
 		parts.append(Loc.s("paz branca", "white peace"))
 	return "; ".join(parts)

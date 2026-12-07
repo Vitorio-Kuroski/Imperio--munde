@@ -2,7 +2,8 @@ class_name Eu4PeaceView
 extends Control
 ## Tela de paz do EU4 (peace_view, peaceview.gui): negociação do jogador com um país inimigo.
 ##  - Abas Exigir (demand_tab: o jogador recebe) e Oferecer (offer_tab: o jogador entrega).
-##  - Categorias: províncias (secede_provinces) e tratados (treaties: vassalizar, conceder derrota);
+##  - Categorias: províncias (secede_provinces), renunciar aos núcleos (give_up_cores), devolver núcleos
+##    (return_cores) e tratados (treaties: vassalizar, conceder derrota);
 ##    as outras categorias do EU4 ainda não existem e ficam escondidas.
 ##  - Lista (peace_list de peace_entry): clicar põe/tira o termo; cada linha com a bandeira de quem
 ##    entrega, o custo em placar e o prestígio; ícone do objetivo de guerra nas províncias que ele
@@ -14,8 +15,7 @@ extends Control
 
 signal message(text: String)
 
-const HIDE := ["give_up_cores", "peace_icon_revokecores", "peace_icon_revokecores_glow", "return_cores",
-		"peace_icon_returncores", "peace_icon_returncores_glow", "cancel_vassals", "peace_icon_cancelvassal",
+const HIDE := ["peace_icon_revokecores_glow", "peace_icon_returncores_glow", "cancel_vassals", "peace_icon_cancelvassal",
 		"peace_icon_cancelvassal_glow", "release_nations", "peace_icon_releasenation", "peace_icon_releasenation_glow",
 		"annul_treaties", "peace_icon_annultreaty", "peace_icon_annultreaty_glow", "suggest_peace_button",
 		"surrender_button", "dip_icon", "dip_value", "coalition_icon",
@@ -31,7 +31,7 @@ var player := ""
 var enemy := ""
 var deal := {}
 var mode := "demand"              # "demand" (exigir) ou "offer" (oferecer)
-var category := "provinces"       # "provinces" ou "treaties"
+var category := "provinces"       # "provinces", "revoke", "return" ou "treaties"
 var _root: Control
 var _flags := {}                  # nome do escudo -> TextureRect com a bandeira
 
@@ -78,6 +78,12 @@ func setup(g: Eu4Gui, m: MapView, p: Peace, w: War) -> bool:
 	_button("peace_icon_cede", func():
 		category = "provinces"
 		refresh(), Loc.s("Províncias", "Provinces"))
+	for b in [["give_up_cores", "revoke"], ["peace_icon_revokecores", "revoke"], ["return_cores", "return"],
+			["peace_icon_returncores", "return"]]:
+		var cat: String = b[1]
+		_button(b[0], func():
+			category = cat
+			refresh(), Loc.t("GIVE_UP_CORES", "Núcleos") if cat == "revoke" else Loc.t("PEACE_RETURN_CORES", "Devolver núcleos"))
 	_button("treaties", func():
 		category = "treaties"
 		refresh(), Loc.s("Tratados: vassalizar, conceder derrota", "Treaties: vassalize, concede defeat"))
@@ -165,7 +171,7 @@ func _clear() -> void:
 	var rec := player if mode == "demand" else enemy
 	var giv := enemy if mode == "demand" else player
 	deal = {"war": int(w.get("id", -1)), "receiver": rec, "giver": giv, "provinces": [], "vassal": false, "gold": 0,
-			"concede": false}
+			"concede": false, "return_cores": [], "revoke": false}
 
 
 func _set_mode(m: String) -> void:
@@ -266,6 +272,17 @@ func _fill_list(w: Dictionary) -> void:
 			items.append(["province", pid, "%s (%d)" % [p["name"], int(p["development"])], c,
 					float(p["development"]) * peace._d("PO_DEMAND_PROVINCES_PRESTIGE", 0.25), p["owner"],
 					peace._goal_factor(w, pid, rec) < 1.0])
+	elif category == "return":
+		for rc in peace.returnable(w, rec, giv):
+			var p: Dictionary = map.provinces[int(rc[0])]
+			items.append(["return", rc, Loc.clean(Loc.f("RETURN_CORE_TOOLTIP", {"COUNTRY": map.country_name(str(p["owner"])),
+					"PROVINCE": str(p["name"]), "TO": map.country_name(str(rc[1]))}, "$COUNTRY$ devolve $PROVINCE$ a $TO$.")),
+					peace.return_cost(int(rc[0])), float(p["development"]) * peace._d("PO_RETURN_CORES_PRESTIGE", 0.25), rc[1], false])
+	elif category == "revoke":
+		var rv := peace.revocable(rec, giv)
+		if not rv.is_empty():
+			items.append(["revoke", true, Loc.s("%s renuncia aos núcleos (%d)", "%s revokes their cores (%d)") % [
+					map.country_name(giv), rv.size()], peace.revoke_cost(rec, giv), peace.revoke_prestige(rec, giv), giv, false])
 	else:
 		if peace.can_vassalize(w, rec, giv):
 			items.append(["vassal", true, Loc.s("Vassalizar %s", "Vassalize %s") % map.countries[giv]["name"],
@@ -315,6 +332,12 @@ func _has(it: Array) -> bool:
 			return deal.get("vassal", false)
 		"concede":
 			return deal.get("concede", false)
+		"revoke":
+			return deal.get("revoke", false)
+		"return":
+			for x in deal.get("return_cores", []):
+				if int(x[0]) == int(it[1][0]):
+					return true
 	return false
 
 
@@ -330,6 +353,17 @@ func _toggle(it: Array) -> void:
 			deal["vassal"] = not deal.get("vassal", false)
 		"concede":
 			deal["concede"] = not deal.get("concede", false)
+		"revoke":
+			deal["revoke"] = not deal.get("revoke", false)
+		"return":
+			if not deal.has("return_cores"):
+				deal["return_cores"] = []
+			if _has(it):
+				for x in deal["return_cores"].duplicate():
+					if int(x[0]) == int(it[1][0]):
+						deal["return_cores"].erase(x)
+			else:
+				deal["return_cores"].append(it[1])
 
 
 func _send() -> void:
