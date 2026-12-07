@@ -410,18 +410,32 @@ func ai_deal(w: Dictionary, winner: String, loser: String, score: float) -> Dict
 	var deal := {"war": int(w["id"]), "receiver": winner, "giver": loser, "provinces": [], "vassal": false, "gold": 0,
 			"concede": false}
 	var left := score
+	# primeiro os núcleos dos países do lado dela que ela ocupa (vão a eles, não a ela), depois as
+	# províncias e a renúncia aos núcleos do perdedor nas terras dela (APROXIMAÇÃO das prioridades da IA)
+	deal["return_cores"] = []
+	var returned := {}
+	for rc in returnable(w, winner, loser):
+		var c := return_cost(int(rc[0]))
+		if str(rc[1]) in w[ws] and c <= left:
+			deal["return_cores"].append(rc)
+			returned[int(rc[0])] = true
+			left -= c
 	for pid in demandable(w, winner, loser):
-		if not (war.controller.get(pid, "") in w[ws]):
+		if returned.has(pid) or not (war.controller.get(pid, "") in w[ws]):
 			continue                                      # a IA pede só o que ocupa
 		var c := province_cost(w, pid, winner)
 		if c <= left:
 			deal["provinces"].append(pid)
 			left -= c
+	var rv := revoke_cost(winner, loser)
+	if rv > 0.0 and rv <= left:
+		deal["revoke"] = true
+		left -= rv
 	var steps := mini(int(_d("PEACE_COST_GOLD_MAX", 5)), int(left / _d("PEACE_COST_GOLD_STEP", 5)))
 	if steps > 0 and economy.money(loser) > 0.0:
 		deal["gold"] = steps
 		left -= steps * _d("PEACE_COST_GOLD_STEP", 5)
-	if deal["provinces"].is_empty() and deal["gold"] == 0 and left >= _d("PEACE_COST_CONCEDE", 10):
+	if deal["provinces"].is_empty() and deal["gold"] == 0 and deal["return_cores"].is_empty() and not deal.get("revoke", false) and left >= _d("PEACE_COST_CONCEDE", 10):
 		deal["concede"] = true
 	return deal
 
