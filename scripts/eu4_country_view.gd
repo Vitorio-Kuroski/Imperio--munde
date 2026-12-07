@@ -520,13 +520,27 @@ func _fill_court() -> void:
 		_txt(_court, "monarch_heir_name", Loc.t("NO_HEIR", "Sem herdeiro legítimo"))
 	else:
 		_person("monarch_heir", heir, Loc.t("HEIR", "Herdeiro") + ": ")
-	# consorte (o jogo ainda não tem: "No Consort", como o EU4 sem consorte)
+	# consorte (do history/countries; `Succession.consort`) ou "No Consort"
+	var q: Dictionary = succession.consort.get(tag, {}) if succession else {}
 	_show_in(_court, "monarch_queen_name", true)
-	_txt(_court, "monarch_queen_name", Loc.s("Sem consorte", "No Consort"))
 	for n in ["monarch_queen_age", "monarch_queen_adm_value", "monarch_queen_adm_icon", "monarch_queen_dip_value",
 			"monarch_queen_dip_icon", "monarch_queen_mil_value", "monarch_queen_mil_icon", "monarch_queen_crown_icon",
 			"queen_gender"]:
-		_show_in(_court, n, false)
+		_show_in(_court, n, not q.is_empty())
+	if q.is_empty():
+		_txt(_court, "monarch_queen_name", Loc.s("Sem consorte", "No Consort"))
+	else:
+		_person("monarch_queen", q, Loc.t("CONSORT", "Consorte") + ": ")
+		var origin := str(q.get("country_of_origin", ""))
+		var qn := _court.find_child("monarch_queen_name", true, false) as Control
+		if qn and origin != "":
+			qn.tooltip_text = Loc.f("CONSORT_COUNTRY_OF_ORIGIN", {"ORIGINCOUNTRY": str(map.countries.get(origin, {}).get("name", origin))},
+					"País de origem: %s" % origin).replace("\n", "")
+			qn.mouse_filter = Control.MOUSE_FILTER_PASS
+		var cr := _court.find_child("monarch_queen_crown_icon", true, false) as Control
+		if cr:
+			cr.tooltip_text = Loc.f("CONSORT_CROWN", {"NAME": str(q.get("name", ""))}, "")
+			cr.mouse_filter = Control.MOUSE_FILTER_PASS
 	_fill_select()
 	_fill_succession()
 	# conselheiros (uma linha por categoria)

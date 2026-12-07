@@ -45,6 +45,7 @@ var regency_until := {}           # tag -> AAAAMMDD (regência estendida)
 var reign_start := {}              # tag -> AAAAMMDD da posse do governante atual
 var _rng := RandomNumberGenerator.new()
 var next_election := {}            # tag -> AAAAMMDD do fim do mandato (só repúblicas com mandato)
+var consort := {}                  # tag -> {name, dynasty, birth_date, adm, dip, mil, country_of_origin}
 
 
 func setup(m: MapView, c: GameClock, pw: MonarchPower, st: Stability, ld: Leaders, d: Diplomacy) -> void:
@@ -61,6 +62,11 @@ func setup(m: MapView, c: GameClock, pw: MonarchPower, st: Stability, ld: Leader
 		var a := _accession(tag)
 		if a > 0:
 			reign_start[tag] = a
+		var q := _history_consort(tag, a)
+		if not q.is_empty():
+			consort[tag] = q
+	for tag in consort.keys():              # sócios menores de união pessoal: o consorte do maior
+		_copy_consort(tag)
 
 
 var _defs := {}
@@ -116,6 +122,13 @@ func _on_month() -> void:
 			if _rng.randf() < _death_chance(age_of(m, clock.year), _d("MONARCH_DEATH", 4.0)):
 				ruler_dies(tag)
 				continue
+		# consorte: mesma curva do governante (APROXIMAÇÃO: o EU4 não define a morte do consorte)
+		if consort.has(tag) and _rng.randf() < _death_chance(age_of(consort[tag], clock.year), _d("MONARCH_DEATH", 4.0)):
+			var qn := str(consort[tag].get("name", ""))
+			consort.erase(tag)
+			_sync(tag)
+			if tag == power.player:
+				notice.emit(Loc.s("O consorte %s morreu", "Consort %s has died") % qn)
 		var h: Variant = c.get("heir")
 		if h is Dictionary and str(h.get("name", "")) != "":
 			if _rng.randf() < _death_chance(age_of(h, clock.year), _d("HEIR_DEATH", 1.0)):
@@ -158,6 +171,7 @@ func ruler_dies(tag: String) -> void:
 	if term_years(tag) > 0 or str(c.get("government", "")) == "republic":
 		elect(tag, str(old.get("name", "?")))           # on_death_election
 		return
+	consort.erase(tag)                 # o consorte era do governante que morreu
 	var h: Variant = c.get("heir")
 	if h is Dictionary and str(h.get("name", "")) != "":
 		c["monarch"] = h
@@ -260,6 +274,43 @@ func _accession(tag: String) -> int:
 	return best
 
 
+## Consorte de 1444: o `queen` datado mais recente entre a posse do governante e o início, vivo na
+## data (death_date depois do início).
+func _history_consort(tag: String, accession: int) -> Dictionary:
+	if not _is_monarchy(map.countries[tag]):
+		return {}
+	var hist := Eu4Data.folder("history/countries")
+	var tree: Array = []
+	for k in hist:
+		if str(k).begins_with(tag + " ") or str(k).begins_with(tag + "-") or str(k) == tag:
+			tree = hist[k]
+			break
+	var best := -1
+	var out := {}
+	for kv in tree:
+		if not kv[1] is Array:
+			continue
+		var d := Discovery._date_num(str(kv[0]))
+		if d < 0 or d > 14441111 or d < accession or d < best:
+			continue
+		for x in kv[1]:
+			if x[0] != "queen" or not x[1] is Array:
+				continue
+			var q := {}
+			for y in x[1]:
+				q[str(y[0])] = y[1]
+			var dd := Discovery._date_num(str(q.get("death_date", "")))
+			if dd >= 0 and dd <= 14441111:
+				continue
+			best = d
+			out = {"name": str(q.get("name", "")).trim_prefix("\"").trim_suffix("\""),
+					"dynasty": str(q.get("dynasty", "")).trim_prefix("\"").trim_suffix("\""),
+					"birth_date": str(q.get("birth_date", "")), "adm": int(q.get("adm", 0)),
+					"dip": int(q.get("dip", 0)), "mil": int(q.get("mil", 0)),
+					"country_of_origin": str(q.get("country_of_origin", ""))}
+	return out
+
+
 ## Data AAAAMMDD como texto do EU4 ("11 November 1448").
 func election_text(tag: String) -> String:
 	if not next_election.has(tag):
@@ -320,6 +371,7 @@ func abdicate(tag: String) -> bool:
 			hg["ruler"] = "ruler"
 	c["monarch"] = h
 	c["heir"] = {}
+	consort.erase(tag)
 	reign_start[tag] = _today()
 	Eu4DiplomacyTab._regency[tag] = false
 	_sync(tag)
@@ -454,6 +506,16 @@ func _heir_dies(tag: String, quiet := false) -> void:
 
 
 ## Copia governante e herdeiro para os sócios menores e avisa as telas.
+func _copy_consort(tag: String) -> void:
+	if diplomacy == null:
+		return
+	for s in diplomacy.subjects(tag):
+		var st: String = s[0] if s is Array else str(s)
+		var kind: String = str(s[1]) if s is Array and s.size() > 1 else ""
+		if kind in ["union", "personal_union"]:
+			consort[st] = (consort[tag] as Dictionary).duplicate()
+
+
 func _sync(tag: String) -> void:
 	if diplomacy:
 		for s in diplomacy.subjects(tag):
@@ -462,6 +524,10 @@ func _sync(tag: String) -> void:
 			if kind in ["union", "personal_union"] and map.countries.has(st):
 				map.countries[st]["monarch"] = (map.countries[tag].get("monarch", {}) as Dictionary).duplicate(true)
 				map.countries[st]["heir"] = (map.countries[tag].get("heir", {}) as Dictionary).duplicate(true)
+				if consort.has(tag):
+					consort[st] = (consort[tag] as Dictionary).duplicate()
+				else:
+					consort.erase(st)
 				Eu4DiplomacyTab._regency[st] = Eu4DiplomacyTab.is_regency(tag)
 				power.invalidate(st)
 				if st == power.player:
