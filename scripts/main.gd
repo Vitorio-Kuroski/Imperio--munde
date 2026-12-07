@@ -3,6 +3,7 @@ extends Node2D
 
 const MAP_SCALE := 1.0
 const CAM_SPEED := 900.0
+const EDGE_SCROLL := 2.0               # px da borda da tela em que o ponteiro move o mapa
 const PAN_GESTURE_SPEED := 8.0     # px da tela por unidade do delta do InputEventPanGesture
 
 var map: MapView
@@ -1241,9 +1242,33 @@ func _process(delta: float) -> void:
 		dir.y -= 1
 	if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
 		dir.y += 1
+	dir += _edge_scroll()
 	if dir != Vector2.ZERO:
 		camera.position += dir.normalized() * CAM_SPEED * delta / camera.zoom.x
 		_clamp_camera()
+
+
+## Ponteiro encostado na borda da tela move o mapa, como no EU4 (só com mouse, janela em foco e o
+## ponteiro dentro dela; não no celular). APROXIMAÇÃO: a faixa (`EDGE_SCROLL` px) e a velocidade (a do
+## teclado) são do motor, não estão nos arquivos.
+func _edge_scroll() -> Vector2:
+	if OS.has_feature("mobile") or not get_window().has_focus():
+		return Vector2.ZERO
+	var vp := get_viewport()
+	var m := vp.get_mouse_position()
+	var sz := vp.get_visible_rect().size
+	if m.x < 0.0 or m.y < 0.0 or m.x > sz.x or m.y > sz.y:
+		return Vector2.ZERO
+	var d := Vector2.ZERO
+	if m.x <= EDGE_SCROLL:
+		d.x -= 1
+	elif m.x >= sz.x - 1.0 - EDGE_SCROLL:
+		d.x += 1
+	if m.y <= EDGE_SCROLL:
+		d.y -= 1
+	elif m.y >= sz.y - 1.0 - EDGE_SCROLL:
+		d.y += 1
+	return d
 
 
 func _update_tooltip() -> void:
