@@ -23,6 +23,7 @@ extends RefCounted
 
 signal moved
 signal changed(tag: String)
+signal battle_ended(pid: int, winner: String, loser: String)   # aviso para o jogador
 
 const TYPES := ["heavy_ship", "light_ship", "galley", "transport"]
 const DEF := {"heavy_ship": ["HEAVY_SHIP", 50.0, 730.0, 0.10, 200.0], "light_ship": ["LIGHT_SHIP", 20.0, 365.0, 0.03, 50.0],
@@ -47,6 +48,8 @@ var _fl := {}
 var _sl := {}
 var _fl_version := -1
 var _names := {}                      # tag -> contador de frotas
+var prestige: Prestige                # main.gd define (prestígio da batalha naval)
+var battles := {}                     # pid -> {day, dice: {tag: dado}} (combate naval em andamento)
 
 
 func setup(m: MapView, c: GameClock, pw: MonarchPower, eco: Economy, d: Diplomacy) -> void:
@@ -402,12 +405,15 @@ func _on_day() -> void:
 		if int(f["days"]) >= int(f["need"]):
 			f["loc"] = int(f["path"].pop_front())
 			f["days"] = 0
+			if f["path"].is_empty():
+				f["retreat"] = false
 			_discover_around(f["tag"], int(f["loc"]))
 			if not f["path"].is_empty():
 				if not can_enter(f["tag"], int(f["path"][0]), int(f["id"])):
 					f["path"] = []
 				else:
 					f["need"] = hop_days(f, int(f["loc"]), int(f["path"][0]))
+	_naval_combat()
 	var done := []
 	for pid in queue:
 		for q in queue[pid]:
@@ -440,6 +446,8 @@ func _on_day() -> void:
 func _on_month() -> void:
 	for tag in sailors.keys():
 		sailors[tag] = minf(max_sailors(tag), sailors_of(tag) + monthly_sailors(tag))
+	for f in fleets.values():
+		f["morale"] = minf(max_morale(f["tag"]), morale_of(f) + max_morale(f["tag"]) * 0.15)
 	# reparo no porto (APROXIMAÇÃO: 10% por mês num porto próprio)
 	for f in fleets.values():
 		if f["path"].is_empty() and not map.provinces[int(f["loc"])]["sea"]:
@@ -461,3 +469,181 @@ func disband(id: int) -> void:
 func _changed(tag: String) -> void:
 	if tag == power.player:
 		changed.emit(tag)
+
+
+# ------------------------------------------------------------------ combate naval
+## Combate naval (APROXIMAÇÃO das regras do motor, com as constantes do NMilitary): frotas paradas de países
+## hostis na mesma província lutam todo dia. Largura = NAVAL_BASE_ENGAGEMENT_WIDTH (5) + naval_engagement
+## (efeitos); pesados ocupam HEAVY_SHIP_COMBAT_WIDTH (3), os outros 1; os de fora não atiram. Dado 0–9 por
+## lado a cada 3 dias (fase). Dano de cada navio na linha = canhões (base_cannons) × (dado + 5) ÷ 10 ×
+## DAMAGE_SCALE × força, aplicado ao casco (hull_size) de um navio inimigo da linha (−força) e à moral da frota
+## inimiga (fração do casco perdida × MORALE_SCALE × moral máxima); a linha perde
+## BATTLE_DAILY_MORALE_DAMAGE (1%) da moral máxima por dia. Navio com força 0 afunda. Perde o lado sem moral
+## ou sem navios: recua ao porto mais perto (`retreat`); quem vence ganha até PRESTIGE_FROM_NAVAL (10)
+## de prestígio pela parte da frota inimiga destruída e placar (`War.add_battle`, 1 navio = 1 mil homens).
+## Moral máxima = Σ naval_morale das tecnologias dip × (1 + naval_morale); recupera 15%/mês (APROXIMAÇÃO).
+const DAMAGE_SCALE := 0.1
+const MORALE_SCALE := 0.25
+
+
+func max_morale(tag: String) -> float:
+	var lvl := TechWindow.level_of(map, tag, "dip", power)
+	var base := 0.0
+	var techs: Array = map.technologies.get("dip", [])
+	for i in mini(lvl + 1, techs.size()):
+		base += float(techs[i].get("modifiers", {}).get("naval_morale", 0.0))
+	if base <= 0.0:
+		base = 2.0
+	return base * maxf(0.0, 1.0 + power.modifier(tag, "naval_morale"))
+
+
+func morale_of(f: Dictionary) -> float:
+	return float(f.get("morale", max_morale(f["tag"])))
+
+
+func _width(tag: String) -> int:
+	return int(_d("NMilitary", "NAVAL_BASE_ENGAGEMENT_WIDTH", 5)) + int(power.modifier(tag, "naval_engagement"))
+
+
+func _line(fl: Array) -> Array:
+	var all := []
+	for f in fl:
+		for sh in f["ships"]:
+			all.append([f, sh])
+	all.sort_custom(func(a, b): return TYPES.find(a[1]["type"]) < TYPES.find(b[1]["type"]))
+	var w := _width(fl[0]["tag"])
+	var out := []
+	var used := 0
+	for x in all:
+		var cw := int(_d("NMilitary", "HEAVY_SHIP_COMBAT_WIDTH", 3)) if x[1]["type"] == "heavy_ship" else 1
+		if used + cw > w:
+			continue
+		used += cw
+		out.append(x)
+	return out
+
+
+func _naval_combat() -> void:
+	if war == null:
+		return
+	var by_pid := {}
+	for f in fleets.values():
+		if not f["path"].is_empty() or f.get("retreat", false) or f["ships"].is_empty():
+			continue
+		var pid := int(f["loc"])
+		if not by_pid.has(pid):
+			by_pid[pid] = []
+		by_pid[pid].append(f)
+	for pid in battles.keys():
+		if not by_pid.has(pid):
+			battles.erase(pid)
+	for pid in by_pid:
+		var list: Array = by_pid[pid]
+		if list.size() < 2:
+			continue
+		var a_tag: String = list[0]["tag"]
+		var side_a := []
+		var side_b := []
+		for f in list:
+			if f["tag"] == a_tag or not war.hostile(a_tag, f["tag"]):
+				side_a.append(f)
+			else:
+				side_b.append(f)
+		if side_b.is_empty():
+			continue
+		_round(pid, side_a, side_b)
+
+
+func _round(pid: int, side_a: Array, side_b: Array) -> void:
+	var b: Dictionary = battles.get(pid, {})
+	if b.is_empty():
+		b = {"day": 0, "dice": {}, "start_a": _count(side_a), "start_b": _count(side_b)}
+		battles[pid] = b
+	if int(b["day"]) % 3 == 0:
+		b["dice"] = {"a": randi() % 10, "b": randi() % 10}
+	b["day"] = int(b["day"]) + 1
+	var la := _line(side_a)
+	var lb := _line(side_b)
+	_fire(la, lb, int(b["dice"]["a"]))
+	_fire(lb, la, int(b["dice"]["b"]))
+	for side in [side_a, side_b]:
+		for f in side:
+			f["morale"] = maxf(0.0, morale_of(f) - max_morale(f["tag"]) * _d("NMilitary", "BATTLE_DAILY_MORALE_DAMAGE", 0.01))
+			f["ships"] = f["ships"].filter(func(sh): return float(sh["str"]) > 0.0)
+	var a_out := _beaten(side_a)
+	var b_out := _beaten(side_b)
+	if a_out or b_out:
+		var win := side_b if a_out else side_a
+		var lose := side_a if a_out else side_b
+		var lost := float(b["start_a"] - _count(side_a)) if a_out else float(b["start_b"] - _count(side_b))
+		var start_l := float(b["start_a"] if a_out else b["start_b"])
+		battles.erase(pid)
+		for f in lose:
+			if f["ships"].is_empty():
+				fleets.erase(f["id"])
+			else:
+				retreat(int(f["id"]))
+		var wt: String = win[0]["tag"]
+		var lt: String = lose[0]["tag"]
+		if prestige and start_l > 0.0:
+			prestige.add(wt, _d("NMilitary", "PRESTIGE_FROM_NAVAL", 10.0) * clampf(lost / start_l, 0.0, 1.0))
+		if war and not war.war_between(wt, lt).is_empty():
+			war.add_battle(wt, lt, lost)
+		battle_ended.emit(pid, wt, lt)
+		moved.emit()
+
+
+func _count(side: Array) -> int:
+	var n := 0
+	for f in side:
+		n += f["ships"].size()
+	return n
+
+
+func _beaten(side: Array) -> bool:
+	var ships_left := 0
+	var morale := 0.0
+	for f in side:
+		ships_left += f["ships"].size()
+		morale += morale_of(f)
+	return ships_left == 0 or morale <= 0.0
+
+
+func _fire(line: Array, tl: Array, dice: int) -> void:
+	if tl.is_empty():
+		return
+	var min_md := _d("NMilitary", "NAVAL_CASUALTY_MIN_MORALE_DAMAGE", 0.2)
+	for i in line.size():
+		var sh: Dictionary = line[i][1]
+		var u: Dictionary = map.units.get(sh["unit"], {})
+		var dmg := float(u.get("base_cannons", 10)) * (dice + 5) / 10.0 * DAMAGE_SCALE * float(sh["str"]) \
+				* maxf(0.0, 1.0 + power.modifier(line[i][0]["tag"], sh["type"] + "_power"))
+		var t: Array = tl[i % tl.size()]
+		var tu: Dictionary = map.units.get(t[1]["unit"], {})
+		t[1]["str"] = float(t[1]["str"]) - dmg / maxf(1.0, float(tu.get("hull_size", 10)))
+		var tf: Dictionary = t[0]
+		var frac := dmg / maxf(1.0, float(tu.get("hull_size", 10)))
+		tf["morale"] = maxf(0.0, morale_of(tf) - maxf(min_md * frac, frac) * MORALE_SCALE * max_morale(tf["tag"]))
+
+
+## Recuo depois de perder: vai ao porto próprio (ou de aliado) mais perto, sem lutar no caminho.
+func retreat(id: int) -> void:
+	var f: Dictionary = fleets.get(id, {})
+	if f.is_empty():
+		return
+	var best := -1
+	var bd := INF
+	var c0 := _center(int(f["loc"]))
+	for o in allowed_port_owners(f["tag"]):
+		for p in map.provinces_of(o):
+			var pid := int(p["id"])
+			if is_port(pid):
+				var d := _center(pid).distance_to(c0)
+				if d < bd and not find_path(f["tag"], int(f["loc"]), pid, id).is_empty():
+					bd = d
+					best = pid
+	if best < 0:
+		fleets.erase(id)
+		return
+	move(id, best)
+	f["retreat"] = true

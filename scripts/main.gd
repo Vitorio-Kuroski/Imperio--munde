@@ -268,6 +268,11 @@ func _setup() -> void:
 	leaders.navy = navy
 	navy.leaders = leaders
 	navy.war = war
+	navy.prestige = prestige
+	navy.battle_ended.connect(func(pid: int, w: String, l: String):
+		if player_tag in [w, l]:
+			_toast(Loc.s("Batalha naval em %s: %s venceu %s", "Naval battle at %s: %s defeated %s") % [
+					map.provinces[pid]["name"], map.country_name(w), map.country_name(l)]))
 	combat.leaders = leaders
 	army.leaders = leaders
 	siege.leaders = leaders
