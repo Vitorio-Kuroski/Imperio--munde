@@ -220,7 +220,7 @@ func _cond(k: String, v: Variant, scope: Dictionary, root: String, from: String)
 			return _test(v, scope, root, from) if v is Array else null
 		"OR", "or":
 			return _any(v, scope, root, from) if v is Array else null
-		"NOT":
+		"NOT", "not":
 			return _not(_any(v, scope, root, from)) if v is Array else null
 		"FROM", "from":
 			return _test(v, {"tag": from}, root, from) if v is Array else null
@@ -387,6 +387,12 @@ func _country_cond(k: String, v: Variant, tag: String, root: String, from: Strin
 		"has_matching_religion":
 			var o := _country(s, root, from)
 			return o != "" and str(c.get("religion", "")) == str(map.countries[o].get("religion", ""))
+		"accepted_culture":             # cultura principal ou aceita do país
+			var cul := str(map.countries[_country(s, root, from)].get("primary_culture", "")) if _country(s, root, from) != "" else s
+			return str(c.get("primary_culture", "")) == cul or cul in c.get("accepted_cultures", [])
+		"unit_type":                    # o tipo de unidade do EU4 é o do grupo tecnológico (unit_type das unidades)
+			var o := _country(s, root, from)
+			return str(c.get("tech_group", "")) == (str(map.countries[o].get("tech_group", "")) if o != "" else s)
 		"primary_culture":
 			var o := _country(s, root, from)
 			return str(c.get("primary_culture", "")) == (str(map.countries[o].get("primary_culture", "")) if o != "" else s)
@@ -492,6 +498,17 @@ func _country_cond(k: String, v: Variant, tag: String, root: String, from: Strin
 				elif x[0] == "value" and str(x[1]).is_valid_float():
 					val = float(str(x[1]))
 			return null if who == "" else diplo.opinion(tag, who) >= val
+		"reverse_has_opinion":          # opinião de X sobre este país ≥ N
+			if not (v is Array) or diplo == null:
+				return null
+			var rwho := ""
+			var rval := 0.0
+			for x in v:
+				if x[0] == "who":
+					rwho = _country(str(x[1]), root, from)
+				elif x[0] == "value" and str(x[1]).is_valid_float():
+					rval = float(str(x[1]))
+			return null if rwho == "" else diplo.opinion(rwho, tag) >= rval
 		"adm_power", "dip_power", "mil_power":
 			return s.is_valid_float() and power.points(tag, k.substr(0, 3)) >= float(s)
 		"treasury":
