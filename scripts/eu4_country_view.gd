@@ -42,7 +42,7 @@ const GOV_HIDE := ["revolution_target_icon", "claim_revolution_icon", "claim_rev
 		"max_revolutionary_zeal_value", "revolution_spread_button", "revolution_spread_icon",
 		"revolution_spread_bad_bar", "revolution_spread_good_bar", "revolution_spread_frame", "election_info",
 		"accepted_sort_name_btn", "accepted_sort_union_btn", "accepted_sort_dev_btn", "non_accepted_sort_name_btn",
-		"non_accepted_sort_brother_btn", "non_accepted_sort_dev_btn", "accepted_culture_slots",
+		"non_accepted_sort_brother_btn", "non_accepted_sort_dev_btn",
 		"assimilated_cultures_window", "modifier_view_button", "modifier_view", "bg_top"]
 const GOV_FRAMES := {"monarchy": 0, "republic": 1, "theocracy": 2, "tribal": 3, "native": 4}
 
@@ -77,6 +77,7 @@ var diplo: DiploActions             # main.gd define (opiniões e ações diplom
 var manpower: Manpower              # main.gd define (efetivo)
 var prestige: Prestige              # main.gd define (prestígio)
 var succession: Succession          # main.gd define (abdicar, deserdar, eleições)
+var cultures: Cultures              # main.gd define (promover/rebaixar culturas)
 var _succ_confirm: ConfirmationDialog
 var _succ_action := ""
 var stability: Stability            # main.gd define (estabilidade)
@@ -144,12 +145,16 @@ func setup(g: Eu4Gui, m: MapView, c: GameClock) -> bool:
 	_succ_confirm = ConfirmationDialog.new()
 	_succ_confirm.cancel_button_text = Loc.t("CANCEL", "Cancelar")
 	_succ_confirm.confirmed.connect(func():
-		if succession == null:
+		if succession == null and not _succ_action.contains(":"):
 			return
 		if _succ_action == "abdicate":
 			succession.abdicate(tag)
 		elif _succ_action == "extend_regency":
 			succession.extend_regency(tag)
+		elif _succ_action.begins_with("promote:"):
+			cultures.promote(tag, _succ_action.substr(8))
+		elif _succ_action.begins_with("demote:"):
+			cultures.demote(tag, _succ_action.substr(7))
 		else:
 			succession.disinherit(tag)
 		refresh())
@@ -563,6 +568,33 @@ func _fill_succession() -> void:
 		_txt(_court, "election_info", Loc.t("NEXT_ELECTION", "Próxima eleição") + ": " + el)
 
 
+## Promover (não aceitas) ou rebaixar (promovidas) — só no país do jogador; confirmação como no EU4.
+func _culture_button(row: Control, cid: String) -> void:
+	if cultures == null or tag != player:
+		return
+	var c: Dictionary = map.countries[tag]
+	if cid == str(c.get("primary_culture", "")):
+		return
+	var promote := not cultures.is_accepted(tag, cid)
+	var b := row.find_child("promote_button" if promote else "demote_button", true, false) as BaseButton
+	if b == null:
+		return
+	b.show()
+	var why := cultures.why_not_promote(tag, cid) if promote else cultures.why_not_demote(tag, cid)
+	Eu4Gui.set_enabled(b, why == "")
+	b.tooltip_text = cultures.promote_tooltip(tag, cid) if promote else cultures.demote_tooltip(tag, cid)
+	b.pressed.connect(func():
+		if (cultures.why_not_promote(tag, cid) if promote else cultures.why_not_demote(tag, cid)) != "":
+			return
+		var name := Loc.t(cid, str(map.cultures.get(cid, {}).get("name", cid)))
+		_succ_action = ("promote:" if promote else "demote:") + cid
+		_succ_confirm.title = Loc.t("PROMOTE_CULTURE_CONFIRM_TITLE" if promote else "DEMOTE_CULTURE_CONFIRM_TITLE", "")
+		_succ_confirm.dialog_text = Loc.clean(Loc.f("PROMOTE_CULTURE_CONFIRM_DESC", {"NAME": name, "COST": str(cultures.promote_cost(tag))}, name)
+				if promote else cultures.demote_desc(tag, cid))
+		_succ_confirm.ok_button_text = Loc.t("CONFIRM", "OK")
+		_succ_confirm.popup_centered())
+
+
 func _succ_why(act: String) -> String:
 	match act:
 		"abdicate": return succession.why_not_abdicate(tag)
@@ -739,6 +771,10 @@ func _fill_gov() -> void:
 	others.sort_custom(func(a, b): return dev[a] > dev[b])
 	_culture_list("accepted_cultures_listbox", acc.filter(func(x): return x != ""), dev)
 	_culture_list("non_accepted_cultures_listbox", others, dev)
+	_show_in(_gov, "accepted_culture_slots", cultures != null)
+	if cultures:
+		_txt(_gov, "accepted_culture_slots", "%d/%d" % [cultures.accepted(tag).size(), cultures.slots(tag)],
+				cultures.slots_tooltip(tag))
 	# religião, instituições adotadas e grupos de ideias nas faixas de modificadores
 	var boxes := []
 	for i in range(1, 5):
@@ -790,6 +826,7 @@ func _culture_list(n: String, ids: Array, dev: Dictionary) -> void:
 		for h in ["acceptance_level_icon", "select_button", "promote_button", "demote_button"]:
 			_hide(rows[i], h)
 		var cid: String = ids[i]
+		_culture_button(rows[i], cid)
 		var grp := str(map.cultures.get(cid, {}).get("group", ""))
 		_txt(rows[i], "name", _culture_name(cid), Loc.t("GROUP", "Grupo") + ": " + Loc.t(grp, grp) if grp != "" else "")
 		_txt(rows[i], "dev", str(dev.get(cid, 0)))

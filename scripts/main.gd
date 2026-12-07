@@ -25,6 +25,7 @@ var war_exhaustion := WarExhaustion.new()
 var tradition := Tradition.new()
 var leaders := Leaders.new()
 var succession := Succession.new()
+var cultures := Cultures.new()
 var autonomy := Autonomy.new()
 var unrest := Unrest.new()
 var cores := Cores.new()
@@ -214,6 +215,7 @@ func _setup() -> void:
 	succession.legitimacy = legitimacy
 	succession.prestige = prestige
 	succession.war = war
+	cultures.setup(map, clock, power)
 	war_ai.setup(map, clock, power, army, war)
 	peace.setup(map, clock, power, diplomacy, war, economy, army, prestige, cbs)
 	peace.offered.connect(_on_peace_offered)
@@ -354,6 +356,7 @@ func _setup_eu4_hud() -> void:
 	province_view.autonomy = autonomy
 	unrest.clock = clock
 	unrest.setup(map, power, religion, army, autonomy)
+	unrest.cultures = cultures
 	province_view.unrest = unrest
 	province_view.core_maker = cores
 	ui.add_child(province_view)
@@ -387,6 +390,7 @@ func _setup_eu4_hud() -> void:
 		country_view.prestige = prestige
 		country_view.stability = stability
 		country_view.succession = succession
+		country_view.cultures = cultures
 		country_view.war_exhaustion = war_exhaustion
 		country_view.tradition = tradition
 		country_view.leaders = leaders
@@ -645,6 +649,7 @@ func _build_ui() -> void:
 		refresh_all.call(_t))
 	economy.changed.connect(refresh_all)
 	succession.changed.connect(refresh_all)
+	cultures.changed.connect(refresh_all)
 	religion.changed.connect(refresh_all)
 	advisors.changed.connect(func(t):
 		if t == player_tag:

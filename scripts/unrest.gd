@@ -23,6 +23,7 @@ var army: Army
 var autonomy: Autonomy
 var _st := {}                          # modificador estático -> {chave: número}
 var clock: GameClock
+var cultures: Cultures                 # main.gd define (agitação de cultura rebaixada)
 var nationalism := {}                  # pid -> ano (fracionário) em que o separatismo acaba
 
 
@@ -35,7 +36,7 @@ func setup(m: MapView, pw: MonarchPower, rel: Religion, a: Army, aut: Autonomy) 
 	map.owner_changed.connect(_on_owner_changed)
 	var sm := Eu4Data.merged("common/static_modifiers")
 	for k in ["nationalism", "tolerance", "intolerance", "non_accepted_culture", "active_missionary", "friendly_regiments",
-			"autonomy_increased", "autonomy_decreased", "base_values"]:
+			"autonomy_increased", "autonomy_decreased", "accepted_culture_demoted", "base_values"]:
 		_st[k] = WarExhaustion._nums(sm.get(k, []))
 
 
@@ -100,6 +101,9 @@ func parts(pid: int) -> Array:
 	if cul != "" and cul != c.get("primary_culture", "") and not (cul in c.get("accepted_cultures", [])):
 		out.append([Loc.t("non_accepted_culture", Loc.s("Cultura não aceita", "Non-accepted culture")),
 				_s("non_accepted_culture", "local_unrest", 2.0)])
+	if cultures and cul != "" and cultures.recently_demoted(o, cul):
+		out.append([Loc.t("accepted_culture_demoted", Loc.s("Cultura rebaixada", "Demoted culture")),
+				_s("accepted_culture_demoted", "local_unrest", 5.0)])
 	if religion and religion.missions.get(o, {}).has(pid):
 		out.append([Loc.t("active_missionary", Loc.s("Missionário ativo", "Active missionary")),
 				_s("active_missionary", "local_unrest", 6.0)])

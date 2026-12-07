@@ -10,7 +10,7 @@ extends RefCounted
 static var table := {}
 static var dec := ","                  # separador decimal: "." com a localização do EU4 (inglês)
 static var _color := RegEx.create_from_string("§[A-Za-z!]")
-static var _icon := RegEx.create_from_string("£[^£ ]*£?")
+static var _icon := RegEx.create_from_string("£[A-Za-z0-9_|]*£?")
 
 
 static func load_file(path: String) -> void:
