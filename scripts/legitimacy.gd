@@ -268,10 +268,18 @@ func tooltip(tag: String) -> String:
 	return t
 
 
+const AI_STRENGTHEN_BELOW := 50.0     # IA fortalece abaixo disto (APROXIMAÇÃO)
+const AI_POINTS_RESERVE := 200        # pontos que a IA guarda além do custo (APROXIMAÇÃO)
+
+
 func _on_month() -> void:
 	for t in value:
 		var y := yearly(t)
 		if y != 0.0:
 			value[t] = clampf(float(value[t]) + y / 12.0, MIN, MAX)
+		# IA: fortalece o governo quando está baixo e sobram pontos militares
+		if t != power.player and of(t) < AI_STRENGTHEN_BELOW and power.state.has(t) \
+				and power.points(t, "mil") >= strengthen_cost(t) + AI_POINTS_RESERVE:
+			strengthen(t)
 	if power.player != "":
 		changed.emit(power.player)

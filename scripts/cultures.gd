@@ -262,7 +262,11 @@ func conversion_progress(pid: int) -> float:
 	return 0.0 if c.is_empty() else 1.0 - float(c["left"]) / maxf(1.0, float(c["total"]))
 
 
+const AI_RESERVE := 200          # pontos dip que a IA guarda além do custo (APROXIMAÇÃO)
+
+
 func _on_month() -> void:
+	_ai()
 	for pid in converting.keys():
 		var c: Dictionary = converting[pid]
 		if war and war.controller_of(pid) != c["tag"]:
@@ -272,6 +276,43 @@ func _on_month() -> void:
 			converting.erase(pid)
 			map.set_culture_of(pid, c["culture"])
 			_changed(c["tag"])
+
+
+## IA (cada país uma vez por ano, no seu mês; APROXIMAÇÃO): promove a não aceita de maior desenvolvimento
+## quando há vaga e, sem nada a promover, converte a província de cultura não aceita mais barata.
+func _ai() -> void:
+	var m := clock.month - 1
+	for tag in map.countries:
+		if tag == power.player or not power.state.has(tag) or absi(hash(tag)) % 12 != m or not map.owns_any(tag):
+			continue
+		var dip := power.points(tag, "dip")
+		if free_slots(tag) > 0 and dip >= promote_cost(tag) + AI_RESERVE:
+			var best := ""
+			var bd := 0
+			var devs := {}
+			for p in map.provinces_of(tag):
+				var cid := str(p.get("culture", ""))
+				if cid != "" and not is_accepted(tag, cid):
+					devs[cid] = int(devs.get(cid, 0)) + int(p["development"])
+			for cid in devs:
+				if devs[cid] > bd:
+					bd = devs[cid]
+					best = cid
+			if best != "" and why_not_promote(tag, best) == "":
+				promote(tag, best)
+				continue
+		if _converting_of(tag) < 0 and dip >= AI_RESERVE * 2:
+			var pick := -1
+			var pc := 1 << 30
+			for p in map.provinces_of(tag):
+				var cid := str(p.get("culture", ""))
+				if cid != "" and not is_accepted(tag, cid) and why_not_convert(tag, p["id"]) == "":
+					var c := conversion_cost(tag, p["id"])
+					if c < pc:
+						pc = c
+						pick = p["id"]
+			if pick >= 0 and dip >= pc + AI_RESERVE:
+				start_conversion(tag, pick)
 
 
 func conversion_tooltip(tag: String, pid: int) -> String:
