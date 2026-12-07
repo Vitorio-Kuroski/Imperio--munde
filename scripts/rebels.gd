@@ -52,7 +52,7 @@ func _d(k: String, def: float) -> float:
 	return float(Eu4Data.define("NCountry", k, def))
 
 
-func _val(tree: Variant, key: String, def: Variant) -> Variant:
+static func _val(tree: Variant, key: String, def: Variant) -> Variant:
 	if tree is Array:
 		for kv in tree:
 			if kv[0] == key:
@@ -219,6 +219,10 @@ func _on_captured(pid: int, by: String, _from: String) -> void:
 func _check_broken() -> void:
 	var now := clock.year * 12 + clock.month
 	for o in war.rebel_wars.keys():
+		var oc := occupied_count(o)
+		if oc.y > 0 and oc.x * 2 > oc.y:     # CV_BREAK_COUNTRY_CITIES (APROXIMAÇÃO: "may break" = quebra já)
+			break_country(o)
+			continue
 		var cap := int(map.countries.get(o, {}).get("capital", -1))
 		if cap < 0 or war.controller_of(cap) != War.REBELS:
 			capital_held.erase(o)
@@ -315,3 +319,168 @@ func progress_text(pid: int) -> String:
 		return ""
 	return Loc.s("Progresso da revolta (%s): %d%%", "Revolt progress (%s): %d%%") % [
 			Loc.t(type_of(pid) + "_title", type_of(pid)), int(progress[pid])]
+
+
+## Facções do país (lista da aba Estabilidade): revoltas ativas (exércitos REB contra o dono) e possíveis
+## (províncias com progresso), agrupadas por tipo e país da revolta, as ativas primeiro e depois pelo
+## maior progresso. Cada uma = {type, tag, active, armies [ids], regs, leader, provinces [pids com
+## progresso], progress (o maior), occupied (províncias ocupadas por ela)}.
+func factions(o: String) -> Array:
+	var by := {}
+	for a in army.armies.values():
+		if a["tag"] != War.REBELS or a.get("rebel_of", "") != o or a["regs"].is_empty():
+			continue
+		var f := _faction(by, str(a.get("rebel_type", "")), str(a.get("rebel_tag", "")))
+		f["active"] = true
+		f["armies"].append(int(a["id"]))
+		f["regs"] += a["regs"].size()
+		if leaders and not leaders.of_army(int(a["id"])).is_empty():
+			f["leader"] = true
+	for pid in progress:
+		if map.provinces[pid].get("owner", "") != o:
+			continue
+		var t := type_of(pid)
+		var f := _faction(by, t, rebel_tag(pid) if t == "nationalist_rebels" else "")
+		f["provinces"].append(pid)
+		f["progress"] = maxf(float(f["progress"]), float(progress[pid]))
+		if not f["active"]:
+			f["regs"] = maxi(int(f["regs"]), size_of(pid))
+	for pid in held:
+		if map.provinces[pid].get("owner", "") == o and war.controller_of(pid) == War.REBELS:
+			var f := _faction(by, str(held[pid]["type"]), str(held[pid]["tag"]))
+			f["occupied"] += 1
+	var out: Array = by.values()
+	out.sort_custom(func(a, b): return a["active"] if a["active"] != b["active"] else float(a["progress"]) > float(b["progress"]))
+	return out
+
+
+func _faction(by: Dictionary, t: String, tag: String) -> Dictionary:
+	var k := t + "|" + tag
+	if not by.has(k):
+		by[k] = {"type": t, "tag": tag, "active": false, "armies": [], "regs": 0, "leader": false,
+				"provinces": [], "progress": 0.0, "occupied": 0}
+	return by[k]
+
+
+func type_tree(t: String) -> Variant:
+	return _types.get(t, [])
+
+
+## Nome da facção (<tipo>_name do EU4: "$COUNTRY$ Peasants", "$INDEP$ Separatists", "$RELIGION$ Zealots").
+func faction_name(o: String, f: Dictionary) -> String:
+	return Loc.f(str(f["type"]) + "_name", _vars(o, f), Loc.t(str(f["type"]) + "_title", str(f["type"])))
+
+
+## O que exigem (demands_description do tipo: "Lowered Taxes", "Independence for $INDEPENDENCE_COUNTRY$").
+func demand_name(o: String, f: Dictionary) -> String:
+	var k := str(_val(_types.get(str(f["type"]), []), "demands_description", ""))
+	return Loc.f(k, _vars(o, f), k) if k != "" else ""
+
+
+func _vars(o: String, f: Dictionary) -> Dictionary:
+	var t := str(f["tag"])
+	var rid := ""
+	for pid in f["provinces"]:
+		rid = str(map.provinces[pid].get("religion", ""))
+		break
+	if rid == "":
+		for id in f["armies"]:
+			rid = str(map.provinces[int(army.armies[id]["loc"])].get("religion", ""))
+			break
+	var rname := str(map.religions.get(rid, {}).get("name", rid))
+	return {"COUNTRY": Loc.t(o + "_ADJ", map.country_name(o)), "COUNTRYNAME": map.country_name(o),
+			"INDEP": Loc.t(t + "_ADJ", map.country_name(t)) if t != "" else "",
+			"INDEPENDENCE_COUNTRY": map.country_name(t) if t != "" else "",
+			"RELIGION": rname, "HERETIC": rname, "HERETIC_RELIGION": rname}
+
+
+## Aceitar as exigências (CV_ACCEPT_DEMANDS; handle_action_negotiate do tipo): só revoltas ativas cujo
+## can_negotiate_trigger vale (CANT_NEGOTIATE). APROXIMAÇÃO: o EU4 também espera um prazo entre negociações.
+func why_not_accept(o: String, f: Dictionary) -> String:
+	var tree: Variant = _types.get(str(f["type"]), [])
+	if str(_val(tree, "handle_action_negotiate", "no")) != "yes":
+		return Loc.t("CV_GOVREBELS_HASNOTACCEPTDEMANDS", "Eles nunca vão negociar")
+	if not f["active"]:
+		return Loc.s("Só com os rebeldes em armas", "Only with rebels in arms")
+	var trig: Variant = _val(tree, "can_negotiate_trigger", null)
+	if trig is Array and cbs and cbs.check(trig, o, o) != true:
+		return Loc.t("CANT_NEGOTIATE", "As exigências são inaceitáveis")
+	return ""
+
+
+## Aceita: roda o demands_enforced_effect do tipo para o dono; os exércitos da facção se dispersam,
+## as províncias ocupadas por ela voltam e o progresso das províncias dela zera.
+func accept_demands(o: String, f: Dictionary) -> bool:
+	if why_not_accept(o, f) != "":
+		return false
+	var eff: Variant = _val(_types.get(str(f["type"]), []), "demands_enforced_effect", null)
+	if eff is Array and effects:
+		effects.run(eff, o)
+	_end_faction(o, f)
+	if o == power.player:
+		notice.emit(Loc.s("Exigências aceitas: %s", "Demands accepted: %s") % faction_name(o, f))
+	return true
+
+
+func _end_faction(o: String, f: Dictionary) -> void:
+	for id in f["armies"]:
+		if army.armies.has(id):
+			army.disband(int(id))
+	for pid in held.keys():
+		if map.provinces[pid].get("owner", "") == o and str(held[pid]["type"]) == str(f["type"]) \
+				and str(held[pid]["tag"]) == str(f["tag"]):
+			if war.controller_of(pid) == War.REBELS:
+				war.controller.erase(pid)
+			held.erase(pid)
+	for pid in f["provinces"]:
+		progress.erase(pid)
+	_check_ended()
+	army.moved.emit()
+	war.changed.emit()
+	changed.emit()
+
+
+## Províncias do dono ocupadas por rebeldes e o total (CV_BREAK_COUNTRY_CITIES).
+func occupied_count(o: String) -> Vector2i:
+	var n := 0
+	var tot := 0
+	for p in map.provinces_of(o):
+		if p.get("sea", false):
+			continue
+		tot += 1
+		if war.controller_of(int(p["id"])) == War.REBELS:
+			n += 1
+	return Vector2i(n, tot)
+
+
+## Tratamento severo (HARSHTREATMENT_SPEND_DESC): gasta pontos mil para tirar PS_HARSH_TREATMENT_REDUCE (30)
+## do progresso das províncias da facção. Custo = PS_HARSH_TREATMENT_COST (200, "Max cost ... scales to
+## revolt size") × o maior progresso ÷ 100, mín. MIN_HARSH_TREATMENT_COST (5) (APROXIMAÇÃO da escala do motor).
+func harsh_cost(o: String, f: Dictionary) -> int:
+	var c := maxf(_d("MIN_HARSH_TREATMENT_COST", 5.0), _d("PS_HARSH_TREATMENT_COST", 200.0) * float(f["progress"]) / 100.0)
+	return int(round(c * (1.0 + power.power_cost(o, "harsh_treatment_cost"))))
+
+
+func why_not_harsh(o: String, f: Dictionary) -> String:
+	if f["provinces"].is_empty():
+		return Loc.t("HARSH_NO_RR", "Não há possíveis rebeldes para tratar com severidade aqui.")
+	if int(power.state[o]["points"]["mil"]) < harsh_cost(o, f):
+		return Loc.s("Pontos militares insuficientes", "Not enough military power")
+	return ""
+
+
+func harsh(o: String, f: Dictionary) -> bool:
+	if why_not_harsh(o, f) != "":
+		return false
+	power.state[o]["points"]["mil"] -= harsh_cost(o, f)
+	var red := _d("PS_HARSH_TREATMENT_REDUCE", 30.0)
+	for pid in f["provinces"]:
+		if progress.has(pid):
+			var v := float(progress[pid]) - red
+			if v <= 0.0:
+				progress.erase(pid)
+			else:
+				progress[pid] = v
+	power.changed.emit(o)
+	changed.emit()
+	return true
