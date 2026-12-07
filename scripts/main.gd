@@ -184,6 +184,7 @@ func _setup() -> void:
 	combat.war_exhaustion = war_exhaustion
 	effects.war_exhaustion = war_exhaustion
 	cbs.war_exhaustion = war_exhaustion
+	peace.war_exhaustion = war_exhaustion
 	war_ai.setup(map, clock, power, army, war)
 	peace.setup(map, clock, power, diplomacy, war, economy, army, prestige, cbs)
 	peace.offered.connect(_on_peace_offered)

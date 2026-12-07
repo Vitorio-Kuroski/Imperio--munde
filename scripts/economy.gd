@@ -148,7 +148,16 @@ func vassal_fee(tag: String) -> float:
 ## Renda mensal: {"tax", "production", "trade", "gold", "vassals", "total"} (as outras linhas do EU4 são 0).
 func income(tag: String) -> Dictionary:
 	if _inc_cache.has(tag):
-		return _inc_cache[tag]
+		# o que os vassalos pagam depende dos impostos deles, que mudam fora deste cache
+		# (efeitos dos estamentos, estabilidade...): refeito a cada leitura, como as linhas do súdito
+		var c: Dictionary = _inc_cache[tag]
+		if _vassals.has(tag):
+			var v := 0.0
+			for x in _vassals[tag]:
+				v += vassal_fee(x)
+			c["total"] = float(c["total"]) - float(c["vassals"]) + v
+			c["vassals"] = v
+		return c
 	var b := _b(tag)
 	var tax := _tax(tag)
 	var prod: float = b["prod"] / 12.0 * maxf(0.0, 1.0 + power.modifier(tag, "production_efficiency"))

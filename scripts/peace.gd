@@ -36,6 +36,7 @@ var army: Army
 var prestige: Prestige
 var cbs: CasusBelli
 var coalition: Coalition          # main.gd define (expansão agressiva ao assinar)
+var war_exhaustion: WarExhaustion # main.gd define (a IA cansada aceita paz mais fácil)
 var _defs := {}
 var _rng := RandomNumberGenerator.new()
 
@@ -205,10 +206,21 @@ func accepts(deal: Dictionary, asker: String) -> bool:
 	var other: String = deal["giver"] if deal["receiver"] == asker else deal["receiver"]
 	if c <= 0.0:                                          # paz branca (a coalizão resiste mais)
 		var coal := _d("PEACE_COALITION_FACTOR", 30) if w.get("coalition", false) and other in w["attackers"] else 0.0
-		return war.score_for(w, other) <= 10.0 - coal
+		return war.score_for(w, other) <= 10.0 - coal + exhaustion_will(other)
 	if deal["receiver"] == asker:                         # exigência
 		return c <= war.score_for(w, asker) + 0.001
-	return c + 0.001 >= war.score_for(w, other)          # oferta: o que recebem paga o placar deles
+	return c + 0.001 + exhaustion_will(other) >= war.score_for(w, other)   # oferta: o que recebem paga o placar deles
+
+
+## Vontade de paz da IA pelo cansaço de guerra (NAI): cansaço × PEACE_WAR_EXHAUSTION_FACTOR (1) +
+## o que passa de PEACE_HIGH_WAR_EXHAUSTION_THRESHOLD (10) × PEACE_HIGH_WAR_EXHAUSTION_FACTOR (2).
+## APROXIMAÇÃO: no EU4 isso é uma parcela da aceitação somada a outras (tempo, direção da guerra,
+## forças...); aqui só relaxa o placar exigido para a paz branca e para as ofertas.
+func exhaustion_will(tag: String) -> float:
+	if war_exhaustion == null:
+		return 0.0
+	var we := war_exhaustion.of(tag)
+	return we * float(Eu4Data.define("NAI", "PEACE_WAR_EXHAUSTION_FACTOR", 1.0)) 			+ maxf(0.0, we - float(Eu4Data.define("NAI", "PEACE_HIGH_WAR_EXHAUSTION_THRESHOLD", 10.0))) 			* float(Eu4Data.define("NAI", "PEACE_HIGH_WAR_EXHAUSTION_FACTOR", 2.0))
 
 
 # ------------------------------------------------------------------ assinar

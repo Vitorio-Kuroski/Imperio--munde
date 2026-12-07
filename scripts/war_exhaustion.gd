@@ -13,11 +13,15 @@ extends RefCounted
 ##  - Efeitos: modificador estático `war_exhaustion` × cansaço (+1 de agitação, −1% de recuperação de
 ##    efetivo, −2% de produtos produzidos... por ponto), somados em `MonarchPower.modifier` fora do
 ##    cache, como a estabilidade.
+##  - IA: reduz em guerra com cansaço ≥ AI_REDUCE_AT e, em paz, sempre que tem os pontos (APROXIMAÇÃO).
+##  - Paz: a IA cansada aceita paz branca e ofertas com placar pior (`Peace.exhaustion_will`).
 
 signal changed(tag: String)
 
 ## Ganho por 1000 homens perdidos (APROXIMAÇÃO: regra do motor do EU4).
 const LOSS_PER_THOUSAND := 0.1
+## A IA em guerra reduz a partir deste cansaço (fora de guerra, sempre que pode; APROXIMAÇÃO).
+const AI_REDUCE_AT := 5.0
 ## Efeitos mostrados na aba (os de facções, sociedade militarizada... ficam de fora).
 const TIP_KEYS := ["global_unrest", "manpower_recovery_speed", "sailors_recovery_speed", "siege_ability",
 		"global_trade_goods_size_modifier", "global_regiment_recruit_speed", "global_ship_recruit_speed",
@@ -171,4 +175,17 @@ func _on_month() -> void:
 		last_change[t] = of(t) - old
 		if t == power.player and of(t) != old:
 			changed.emit(t)
+		elif t != power.player and _ai_wants_reduce(t):
+			reduce(t)
 	_losses.clear()
+
+
+## IA: reduz quando o cansaço passa de AI_REDUCE_AT (em guerra) ou ainda sobra depois da paz.
+## APROXIMAÇÃO: a decisão da IA do EU4 é do motor.
+func _ai_wants_reduce(t: String) -> bool:
+	var w := of(t)
+	var step := float(Eu4Data.define("NCountry", "WAREXHAUSTION_REDUCTION", 2))
+	if w < step:
+		return false
+	var at_war := war != null and war.at_war(t)
+	return (w >= AI_REDUCE_AT or not at_war) and why_not_reduce(t) == ""
