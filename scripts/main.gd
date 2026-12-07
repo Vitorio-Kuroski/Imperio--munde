@@ -269,6 +269,7 @@ func _setup() -> void:
 	events.setup(map, clock, power, cbs, effects)
 	effects.events = events
 	cbs.succession = succession
+	cbs.rivals = rivals
 	succession.notice.connect(_toast)
 	succession.legitimacy = legitimacy
 	diplo.succession = succession

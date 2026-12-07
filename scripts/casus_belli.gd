@@ -175,6 +175,14 @@ func war_goal_of(cb: String) -> String:
 func _test(items: Array, scope: Dictionary, root: String, from: String) -> Variant:
 	var res: Variant = true
 	var taken: Variant = true          # algum if/else_if anterior da corrente teve o limit verdadeiro
+	# desempenho: as condições simples (sem bloco) primeiro — num AND, uma falsa encerra antes dos escopos
+	# caros (any_country...); a ordem dos blocos (if/else) fica a mesma
+	var simple := []
+	var blocks := []
+	for it in items:
+		(blocks if it[1] is Array else simple).append(it)
+	if not simple.is_empty() and not blocks.is_empty():
+		items = simple + blocks
 	for it in items:
 		var k := str(it[0])
 		var v: Variant
@@ -252,7 +260,7 @@ var root_pid := -1                # ROOT é uma província (spawn_chance dos reb
 
 
 func _cond(k: String, v: Variant, scope: Dictionary, root: String, from: String) -> Variant:
-	if k in ALWAYS_FALSE:
+	if k in ALWAYS_FALSE or k.begins_with("event_target:"):   # alvos de evento não são guardados
 		return false
 	match k:                          # coisas que ainda não existem no jogo (desastres, revoluções, colônias)
 		"has_disaster", "nationalism_debug":
@@ -402,11 +410,33 @@ func _cond(k: String, v: Variant, scope: Dictionary, root: String, from: String)
 			return _test(v, {"tag": k}, root, from)
 		if k.is_valid_int() and int(k) > 0 and int(k) < map.provinces.size():
 			return _test(v, {"pid": int(k)}, root, from)
+	if v is Array and COUNTRY_SCOPES.has(k):
+		var who := _owner_of(scope)
+		if who == "":
+			return null
+		return _countries_scope(_scope_list(COUNTRY_SCOPES[k], who), v, k.begins_with("every_"), root, from)
+	if k == "overlord" and v is Array:
+		var ow := _owner_of(scope)
+		var ol: Array = diplomacy.overlord(ow) if ow != "" and diplomacy else []
+		return _test(v, {"tag": str(ol[0])}, root, from) if not ol.is_empty() else false
 	var r: Variant = null
 	if pid >= 0:
 		r = _prov_cond(k, v, pid, root, from)
 	elif tag != "":
 		r = _country_cond(k, v, tag, root, from)
+	if r == null and tag != "" and str(v).is_valid_float():
+		if map.trade_goods.has(k):       # grain = 5: ao menos 5 províncias produzindo grãos
+			var ng := 0
+			for p in map.provinces_of(tag):
+				if str(p.get("trade_goods", "")) == k:
+					ng += 1
+			r = ng >= int(float(str(v)))
+		elif _advisor_type(k):           # statesman = 2: conselheiro desse tipo com nível ≥ 2
+			r = false
+			if power != null and power.advisors != null:
+				for a in (power.advisors.hired.get(tag, {}) as Dictionary).values():
+					if a is Dictionary and str(a.get("type", "")) == k and int(a.get("skill", 0)) >= int(float(str(v))):
+						r = true
 	if r == null and v is String and (v == "yes" or v == "no"):
 		# gatilho pronto do EU4 (common/scripted_triggers): "x = yes" avalia o bloco, "x = no" o nega
 		var st: Variant = Eu4Data.merged("common/scripted_triggers").get(k)
@@ -437,6 +467,140 @@ func _country_cond(k: String, v: Variant, tag: String, root: String, from: Strin
 			"culture_group":
 				return _cul_group(str(c.get("primary_culture", ""))) == _cul_group(str(rp.get("culture", "")))
 	match k:
+		# mecânicas que ainda não existem: personalidades, facções, cultos, deuses, piedade, Estados Gerais
+		"ruler_has_personality", "ruler_has_personality_ancestor", "heir_has_personality", "consort_has_personality", "heir_has_personality_ancestor", "consort_has_personality_ancestor", "faction_in_power", "has_faction", "has_estate_influence_modifier", "has_estate_loyalty_modifier", "has_adopted_cult", "has_personal_deity", "has_states_general_mechanic", "has_government_mechanic", "has_consort_flag", "has_heir_flag", "has_ruler_flag", "government_power_frozen", "has_government_power", "primitives", "uses_piety", "uses_doom", "uses_authority", "uses_isolationism", "uses_karma", "uses_church_aspects", "uses_fervor", "uses_patriarch_authority", "uses_harmony", "uses_syncretic_faiths", "has_unlocked_cult", "is_great_power", "has_active_debate", "has_seat_in_parliament":
+			return false
+		"luck", "has_monsoon", "holy_order", "is_federation_leader", "is_federation_nation", "is_papal_controller", "has_church_aspect", "current_icon", "has_estate_led_regency", "estate_led_regency_influence", "has_great_project", "trading_bonus", "has_trade_company_investment_in_area", "is_owned_by_trade_company", "any_hired_mercenary_company":
+			return false
+		"innovativeness", "num_federation_advancements", "num_of_cardinals", "num_of_colonies", "num_of_streltsy", "num_of_colonists":
+			return s.is_valid_float() and 0.0 >= float(s)
+		"num_of_subjects":
+			return diplomacy != null and s.is_valid_float() and diplomacy.subjects(tag).size() >= int(float(s))
+		"monthly_income":
+			return economy != null and s.is_valid_float() and float(economy.income(tag).get("total", 0.0)) >= float(s)
+		"ruler_culture":                # APROXIMAÇÃO: a cultura do governante = a principal do país
+			var o := _country(s, root, from)
+			return str(c.get("primary_culture", "")) == (str(map.countries[o].get("primary_culture", "")) if o != "" else s)
+		"num_of_rebel_controlled_provinces":
+			var nr := 0
+			if war:
+				for p in map.provinces_of(tag):
+					if war.controller_of(int(p["id"])) == War.REBELS:
+						nr += 1
+			return s.is_valid_float() and nr >= int(float(s))
+		"had_country_flag", "had_global_flag":   # { flag = x days = n }: a marca existe há ≥ n dias
+			if not (v is Array) or effects == null:
+				return null
+			var fl := ""
+			var dd := 0
+			for x in v:
+				if x[0] == "flag":
+					fl = str(x[1])
+				elif x[0] == "days":
+					dd = int(float(str(x[1])))
+				elif x[0] == "years":
+					dd = int(float(str(x[1])) * 365.0)
+			var since: Variant = (effects.flags.get(tag, {}) as Dictionary).get(fl) if k == "had_country_flag" else effects.global_flags.get(fl)
+			return since != null and effects.day - int(since) >= dd
+		"calc_true_if":                 # { amount = n condições }: ao menos n condições valem
+			if not (v is Array):
+				return null
+			var amount := 1
+			var hits := 0
+			for x in v:
+				if x[0] == "amount":
+					amount = int(float(str(x[1])))
+				else:
+					if _test([x], {"tag": tag}, root, from) == true:
+						hits += 1
+			return hits >= amount
+		"uses_devotion", "uses_legitimacy", "uses_republican_tradition":
+			var lk := effects.legitimacy.kind(tag) if effects and effects.legitimacy else ""
+			var want: String = {"uses_devotion": "devotion", "uses_legitimacy": "legitimacy",
+					"uses_republican_tradition": "republican_tradition"}[k]
+			return (lk == want) == _yes(v)
+		"devotion":
+			var lk := effects.legitimacy.kind(tag) if effects and effects.legitimacy else ""
+			return lk == "devotion" and s.is_valid_float() and effects.legitimacy.of(tag) >= float(s)
+		"piety":
+			return false
+		"mercantilism":
+			return s.is_valid_float() and float(c.get("mercantilism", 10)) >= float(s)
+		"num_of_ports":
+			var ports := 0
+			for p in map.provinces_of(tag):
+				if bool(p.get("coastal", false)):
+					ports += 1
+			return s.is_valid_float() and ports >= int(float(s))
+		"num_of_loans":
+			return economy != null and s.is_valid_float() and (economy.loans.get(tag, []) as Array).size() >= int(float(s))
+		"inflation":
+			return economy != null and s.is_valid_float() and economy.inflation_of(tag) >= float(s)
+		"navy_size", "num_of_heavy_ship", "num_of_light_ship", "num_of_galley", "num_of_transport", "num_of_ships":
+			return s.is_valid_float() and 0.0 >= float(s)          # a frota não existe
+		"has_idea":
+			for g in power.adopted(tag):
+				var gi: Variant = null
+				for ig in map.idea_groups:
+					if ig["id"] == g["id"]:
+						gi = ig
+				if gi is Dictionary:
+					var ideas: Array = gi.get("ideas", [])
+					for i in mini(int(g["n"]), ideas.size()):
+						if str(ideas[i].get("id", "")) == s:
+							return true
+			return false
+		"heir_age":
+			var h: Dictionary = c.get("heir", {})
+			var bd := str(h.get("birth_date", ""))
+			if h.is_empty() or bd == "" or power.clock == null or not s.is_valid_float():
+				return false
+			return power.clock.year - int(bd.split(".")[0]) >= int(float(s))
+		"employed_advisor":             # { category/type/culture/religion }: algum conselheiro contratado
+			if not (v is Array) or power == null or power.advisors == null:
+				return null
+			for cat in power.advisors.hired.get(tag, {}):
+				var a: Dictionary = power.advisors.hired[tag][cat]
+				var ok: Variant = true
+				for x in v:
+					var xv := str(x[1])
+					var loc := int(a.get("location", -1))
+					var lp: Dictionary = map.provinces[loc] if loc >= 0 and loc < map.provinces.size() else {}
+					match str(x[0]):
+						"category":
+							ok = ok == true and str(cat).to_upper() == xv.to_upper()
+						"type":
+							ok = ok == true and str(a.get("type", "")) == xv
+						"culture":
+							var o := _country(xv, root, from) if xv.to_upper() != "PREV" else tag
+							var want := str(map.countries[o].get("primary_culture", "")) if o != "" else xv
+							ok = ok == true and str(lp.get("culture", "")) == want
+						"religion":
+							var o2 := _country(xv, root, from) if xv.to_upper() != "PREV" else tag
+							var want2 := str(map.countries[o2].get("religion", "")) if o2 != "" else xv
+							ok = ok == true and str(lp.get("religion", "")) == want2
+						_:
+							ok = null if ok == true else ok
+				if ok == true:
+					return true
+			return false
+		"has_consort_regency":
+			return succession != null and succession.has_consort_regency(tag) == _yes(v)
+		"estate_loyalty":               # estate_loyalty = { estate = x loyalty = n }
+			if not (v is Array) or estates == null:
+				return null
+			var est := ""
+			var lv := 0.0
+			for x in v:
+				if x[0] == "estate":
+					est = str(x[1])
+				elif x[0] == "loyalty":
+					lv = float(str(x[1]))
+			return est != "" and estates.has(tag, est) and estates.loyalty_of(tag, est) >= lv
+		"is_institution_enabled":
+			return institutions != null and institutions.born.has(s)
+		"is_religion_enabled":          # religiões com `date` em common/religions só depois da data
+			return _religion_enabled(s)
 		"tag":
 			if s.to_upper() == "ROOT" or s.to_upper() == "FROM":
 				return tag == _country(s, root, from)
@@ -735,6 +899,38 @@ func _prov_cond(k: String, v: Variant, pid: int, root: String, from: String) -> 
 	var p: Dictionary = map.provinces[pid]
 	var s := str(v)
 	match k:
+		"has_monsoon", "is_owned_by_trade_company", "has_trade_company_investment_in_area", "holy_order", "has_great_project", "has_seat_in_parliament", "has_cardinal", "expelling_minorities", "is_in_trade_league":
+			return false
+		"has_owner_culture":
+			var ow := str(p.get("owner", ""))
+			return (ow != "" and str(p.get("culture", "")) == str(map.countries.get(ow, {}).get("primary_culture", ""))) == _yes(v)
+		"is_state_core":
+			var o := _country(s, root, from)
+			return o != "" and str(p.get("owner", "")) == o and (not p.has("cores") or o in p["cores"])
+		"is_state":                     # APROXIMAÇÃO: estados não existem; núcleo do dono = estado
+			var ow := str(p.get("owner", ""))
+			return (ow != "" and (not p.has("cores") or ow in p["cores"])) == _yes(v)
+		"is_territory":
+			var ow := str(p.get("owner", ""))
+			return (ow != "" and p.has("cores") and not ow in p["cores"]) == _yes(v)
+		"is_city":                      # colônias não existem: toda província com dono é cidade
+			return (str(p.get("owner", "")) != "") == _yes(v)
+		"trade_goods":
+			return str(p.get("trade_goods", "")) == s
+		"has_port":
+			return bool(p.get("coastal", false)) == _yes(v)
+		"has_building":
+			return s in p.get("buildings", [])
+		"is_in_capital_area":
+			var ow := str(p.get("owner", ""))
+			var cap := int(map.countries.get(ow, {}).get("capital", -1))
+			return (cap >= 0 and str(map.provinces[cap].get("area", "")) == str(p.get("area", ""))) == _yes(v)
+		"culture_group":
+			var o := _country(s, root, from)
+			var pg := _cul_group_id(str(p.get("culture", "")))
+			if o == "":
+				return pg == s
+			return pg != "" and pg == _cul_group_id(str(map.countries[o].get("primary_culture", "")))
 		"tolerance_to_this":            # tolerância do dono à religião da província
 			var ow := str(map.provinces[pid].get("owner", ""))
 			if ow == "" or unrest == null or not str(v).is_valid_float():
@@ -810,6 +1006,56 @@ var _rel_groups := {}
 
 ## Id do grupo religioso em common/religions ("christian" para catholic). O mapa guarda só o nome
 ## traduzido do grupo ("Cristã"), que não serve para comparar com religion_group = christian.
+## Escopos de países: chave -> lista (vizinhos, conhecidos, todos, rivais, aliados, súditos).
+const COUNTRY_SCOPES := {"any_neighbor_country": "neighbors", "every_neighbor_country": "neighbors",
+		"any_known_country": "all", "every_known_country": "all", "any_country": "all", "every_country": "all",
+		"any_rival_country": "rivals", "every_rival_country": "rivals", "any_ally": "allies", "every_ally": "allies",
+		"any_subject_country": "subjects", "every_subject_country": "subjects"}
+var rivals: Rivals                # main.gd define (any_rival_country)
+
+
+func _owner_of(scope: Dictionary) -> String:
+	if scope.has("tag"):
+		return str(scope["tag"])
+	var pid := int(scope.get("pid", -1))
+	return str(map.provinces[pid].get("owner", "")) if pid >= 0 and pid < map.provinces.size() else ""
+
+
+## APROXIMAÇÃO: "known" = todos os países com províncias (a diplomacia não tem o conhecimento por país).
+func _scope_list(kind: String, tag: String) -> Array:
+	match kind:
+		"neighbors":
+			return _neighbors(tag).keys()
+		"rivals":
+			return rivals.of(tag) if rivals else []
+		"allies":
+			return diplomacy.allies(tag) if diplomacy else []
+		"subjects":
+			return diplomacy.subjects(tag).map(func(x): return x[0]) if diplomacy else []
+	var out := []
+	for t in map.countries:
+		if t != tag and map.owns_any(t):
+			out.append(t)
+	return out
+
+
+func _countries_scope(list: Array, v: Array, every: bool, root: String, from: String) -> Variant:
+	var res: Variant = true if every else false
+	for t in list:
+		var r: Variant = _test(v, {"tag": str(t)}, root, from)
+		if every:
+			if r == false:
+				return false
+			if r == null:
+				res = null
+		else:
+			if r == true:
+				return true
+			if r == null:
+				res = null
+	return res
+
+
 func _rel_group(rid: String) -> String:
 	if _rel_groups.is_empty():
 		var rel := Eu4Data.merged("common/religions")
@@ -866,6 +1112,28 @@ func _neighbors(tag: String) -> Dictionary:
 
 
 ## Era atual (common/ages): a última cujo `start` já passou (APROXIMAÇÃO: o EU4 também exige o can_start).
+func _advisor_type(k: String) -> bool:
+	for a in map.advisor_types:
+		if str(a.get("id", "")) == k:
+			return true
+	return false
+
+
+func _religion_enabled(rid: String) -> bool:
+	for gv in Eu4Data.merged("common/religions").values():
+		if not (gv is Array):
+			continue
+		for rv in gv:
+			if str(rv[0]) == rid and rv[1] is Array:
+				for x in rv[1]:
+					if x[0] == "date" and power != null and power.clock != null:
+						var d := str(x[1]).split(".")
+						var today := power.clock.year * 10000 + power.clock.month * 100 + power.clock.day
+						return today >= int(d[0]) * 10000 + (int(d[1]) if d.size() > 1 else 1) * 100 + (int(d[2]) if d.size() > 2 else 1)
+				return true
+	return true
+
+
 func _current_age() -> String:
 	var y := power.clock.year if power and power.clock else 1444
 	var best := ""

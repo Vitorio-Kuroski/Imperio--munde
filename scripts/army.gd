@@ -745,18 +745,25 @@ func _on_month() -> void:
 	_ai_recruit()
 	if manpower == null:
 		return
+	var rates := {}                   # por país, uma vez (manpower.of refaz o máximo a cada chamada)
+	var pool := {}
 	for a in armies.values():
 		var tag: String = a["tag"]
-		var rate := _rule("monthly_reinforce", 0.1) * maxf(0.0, 1.0 + power.modifier(tag, "reinforce_speed")) * budget_of(tag)
+		if not rates.has(tag):
+			rates[tag] = _rule("monthly_reinforce", 0.1) * maxf(0.0, 1.0 + power.modifier(tag, "reinforce_speed")) * budget_of(tag)
+			pool[tag] = manpower.of(tag)
+		var rate: float = rates[tag]
 		for r in a["regs"]:
 			var miss := 1.0 - float(r["str"])
 			if miss <= 0.0:
 				continue
-			var add := minf(minf(miss, rate), manpower.of(tag))
+			var add := minf(minf(miss, rate), float(pool[tag]))
 			if add <= 0.0:
 				break
 			r["str"] = float(r["str"]) + add
-			manpower.current[tag] = manpower.of(tag) - add
+			pool[tag] = float(pool[tag]) - add
+	for tag in pool:
+		manpower.current[tag] = float(pool[tag])
 	if power.player != "":
 		_changed(power.player)
 
