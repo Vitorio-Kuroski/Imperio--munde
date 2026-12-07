@@ -68,6 +68,8 @@ var _vassals := {}                     # suserano -> [vassalos que pagam]
 const MECHANIC_ONLY := ["monthly_russian_modernization", "monthly_ottoman_decadence",
 		"monthly_arabic_trade_influence_power", "monthly_authority_power", "monthly_heir_claim_increase"]
 var _cor_mods := {}                    # modificador estático `corruption` (efeito com 100 de corrupção)
+var _infl_fort := 0.01                 # fort_maintenance_modifier do modificador estático inflation
+var _fort_cache := {}                  # tag -> [fortes pagos, manutenção] (limpo com _inc_cache)
 var _inc_cache := {}                   # tag -> income() (limpo todo mês e quando os efeitos mudam)
 
 
@@ -79,6 +81,8 @@ func setup(m: MapView, c: GameClock, pw: MonarchPower, adv: Advisors) -> void:
 	for tag in map.countries:
 		treasury[tag] = START_TREASURY
 	_cor_mods = WarExhaustion._nums(Eu4Data.merged("common/static_modifiers").get("corruption", []))
+	_infl_fort = float(WarExhaustion._nums(Eu4Data.merged("common/static_modifiers").get("inflation", [])).get(
+			"fort_maintenance_modifier", 0.01))
 	if _cor_mods.is_empty():          # sem os dados importados: o principal efeito do EU4
 		_cor_mods = {"all_power_cost": 1.0, "min_autonomy": 50.0}
 	_recount()
@@ -94,6 +98,7 @@ func _today() -> int:
 func _recount() -> void:
 	_counted_version = map.owner_version
 	_inc_cache.clear()
+	_fort_cache.clear()
 	_base.clear()
 	for p in map.provinces:
 		var tag: String = p["owner"]
@@ -182,6 +187,7 @@ func income(tag: String) -> Dictionary:
 ## Esquece a renda guardada (efeitos do país mudaram; o suserano depende do imposto do vassalo).
 func invalidate(tag: String) -> void:
 	_inc_cache.erase(tag)
+	_fort_cache.erase(tag)
 	if _overlord.has(tag):
 		_inc_cache.erase(_overlord[tag])
 
@@ -196,8 +202,43 @@ func expenses(tag: String) -> Dictionary:
 	var cor := root_out_cost(tag)
 	var mis := religion.cost(tag) if religion else 0.0
 	var arm := army.maintenance(tag) if army else 0.0
+	var forts := fort_maintenance(tag)
 	return {"advisors": adv, "interest": interest, "diplomatic": dip, "corruption": cor, "missionaries": mis,
-			"army": arm, "total": adv + interest + dip + cor + mis + arm}
+			"army": arm, "forts": forts, "total": adv + interest + dip + cor + mis + arm + forts}
+
+
+## Manutenção dos fortes por mês: Σ fort_level das construções × FORTRESS_COST (0,5, NMilitary:
+## castelo 1, bastião 2, forte estrela 3, fortaleza 4) × (1 + fort_maintenance_modifier + inflação ×
+## o fort_maintenance_modifier do modificador estático `inflation` (0,01 por ponto)),
+## só os fortes que o país controla (FORT_MAINTENANCE_LOCK_NONC); o +1 da capital não custa.
+## Fortes desativados (mothball) ainda não existem.
+func fort_maintenance(tag: String) -> float:
+	return float(_forts(tag)[1])
+
+
+## Quantos fortes o país paga.
+func forts_paid(tag: String) -> int:
+	return int(_forts(tag)[0])
+
+
+func _forts(tag: String) -> Array:
+	if _fort_cache.has(tag):
+		return _fort_cache[tag]
+	var n := 0
+	var lvl := 0.0
+	for p in map.provinces_of(tag):
+		var pid := int(p["id"])
+		var l := map.building_mod(p, "fort_level")
+		if l <= 0.0:
+			continue
+		if army and army.war and army.war.controller_of(pid) != tag:
+			continue
+		n += 1
+		lvl += l
+	var m := lvl * float(Eu4Data.define("NMilitary", "FORTRESS_COST", 0.5)) \
+			* maxf(0.0, 1.0 + power.modifier(tag, "fort_maintenance_modifier") + inflation_of(tag) * _infl_fort)
+	_fort_cache[tag] = [n, m]
+	return _fort_cache[tag]
 
 
 func balance(tag: String) -> float:
@@ -426,6 +467,7 @@ func _on_month() -> void:
 	if map.owner_version != _counted_version:   # só recalcula quando algum dono muda
 		_recount()
 	_inc_cache.clear()
+	_fort_cache.clear()
 	if trade:
 		trade.recompute()
 	var today := _today()

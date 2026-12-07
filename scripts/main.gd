@@ -237,6 +237,7 @@ func _setup() -> void:
 	camera.setup(Vector2(map.map_w, map.map_h) * MAP_SCALE)
 	camera.make_current()
 
+	power.invalidate_all()
 	_build_ui()
 	_setup_eu4_hud()
 	if not map.river_lines.is_empty():   # rios em curvas, sob os nomes

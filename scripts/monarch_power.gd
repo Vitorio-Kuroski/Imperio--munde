@@ -79,6 +79,13 @@ func gain(tag: String, cat: String) -> int:
 
 
 ## Esquece a soma de efeitos guardada (ideias ou conselheiros mudaram).
+## Esquece todos os modificadores somados (fim da inicialização: o cache pode ter sido montado
+## antes de todos os sistemas estarem ligados).
+func invalidate_all() -> void:
+	for t in _mods_cache.keys():
+		invalidate(t)
+
+
 func invalidate(tag: String) -> void:
 	_mods_cache.erase(tag)
 	if economy:
@@ -262,6 +269,12 @@ func _sum_mods(tag: String) -> Dictionary:
 		add.call(map.religions[rid].get("modifiers", {}))
 	if prestige:
 		add.call(prestige.static_modifiers(tag))
+		# súdito: pu_subject_bonus (união pessoal) e march_bonus (marca) de common/static_modifiers
+		if prestige.diplomacy:
+			var ov: Array = prestige.diplomacy.overlord(tag)
+			if ov.size() >= 2 and str(ov[1]) in ["union", "march"]:
+				var blk := "pu_subject_bonus" if str(ov[1]) == "union" else "march_bonus"
+				add.call(WarExhaustion._nums(Eu4Data.merged("common/static_modifiers").get(blk, [])))
 	if effects:
 		add.call(effects.modifiers(tag))
 	add.call(reform_modifiers(tag))
