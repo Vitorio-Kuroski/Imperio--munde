@@ -56,6 +56,7 @@ var institutions: Institutions
 var terrain_tip: Callable          # rótulo do terreno -> texto extra (main.gd)
 var army: Army                     # main.gd define (suprimento)
 var siege: Siege                   # forte e guarnição
+var autonomy: Autonomy             # autonomia local (botões e valor)
 var construction: Construction     # desenvolver
 var power: MonarchPower            # tecnologia militar, jogador
 var diplo: DiploActions            # opinião
@@ -128,11 +129,17 @@ func setup(g: Eu4Gui, m: MapView, inst: Institutions) -> bool:
 	_tip("development_icon", Loc.t("DEVELOPMENT", "Desenvolvimento"))
 	_off = Loc.s("Ainda não existe neste jogo", "Not in this game yet")
 	_setup_state()
-	for n in ["inc_autonomy_button", "dec_autonomy_button", "select_allied_objective"]:
+	for n in ["select_allied_objective"]:
 		var b := _n(n) as BaseButton
 		if b:
 			Eu4UnitPanel._set_enabled(b, false)
 			b.tooltip_text = _off
+	for ab in [["inc_autonomy_button", true], ["dec_autonomy_button", false]]:
+		var b := _n(ab[0]) as BaseButton
+		if b:
+			b.pressed.connect(func():
+				if autonomy and power and pid >= 0 and autonomy.change(power.player, pid, ab[1]):
+					show_province(pid))
 	var cb := _n("fort_maintenance_checkbox") as BaseButton
 	if cb:              # marcada = forte mantido; desmarcar desativa (mothball)
 		cb.button_pressed = true
@@ -552,12 +559,22 @@ func show_province(id: int) -> void:
 			box2.add_child(item)
 	_txt("unrest_value", "---" if foreign else "0.00")
 	_tip("unrest_value", _off)
-	_txt("local_autonomy_value", ("%.1f%%" % 0.0).replace(".", Loc.dec))
-	_tip("local_autonomy_value", _off)
+	var aut := autonomy.of(id) if autonomy else 0.0
+	_txt("local_autonomy_value", ("%.1f%%" % aut).replace(".", Loc.dec))
+	_tip("local_autonomy_value", autonomy.tooltip(id) if autonomy else _off)
+	for ab in [["inc_autonomy_button", true], ["dec_autonomy_button", false]]:
+		var b := _n(ab[0]) as BaseButton
+		if b:
+			var why := autonomy.why_not_change(power.player if power else "", id, ab[1]) if autonomy else _off
+			Eu4UnitPanel._set_enabled(b, why == "")
+			b.tooltip_text = Loc.s("Aumentar a autonomia em 25", "Increase autonomy by 25") if ab[1] \
+					else Loc.s("Diminuir a autonomia em 25", "Decrease autonomy by 25")
+			if why != "":
+				b.tooltip_text += "\n" + why
 	var gid: String = p.get("trade_goods", "")
 	var price := float(map.trade_goods[gid]["price"]) if map.trade_goods.has(gid) else 0.0
-	var tax := bt * (1.0 + map.building_mod(p, "local_tax_modifier")) / 12.0
-	var prod := map.goods_produced(p) * price * (1.0 + map.building_mod(p, "local_production_efficiency")) / 12.0
+	var tax := bt * (1.0 + map.building_mod(p, "local_tax_modifier")) / 12.0 * (1.0 - aut / 100.0)
+	var prod := map.goods_produced(p) * price * (1.0 + map.building_mod(p, "local_production_efficiency")) / 12.0 * (1.0 - aut / 100.0)
 	_txt("tax_value", _num(tax))
 	_txt("production_value", _num(prod))
 	_txt("total_value", _num(tax + prod))

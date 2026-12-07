@@ -24,6 +24,7 @@ var combat := Combat.new()
 var war_exhaustion := WarExhaustion.new()
 var tradition := Tradition.new()
 var leaders := Leaders.new()
+var autonomy := Autonomy.new()
 var siege := Siege.new()
 var war_ai := WarAI.new()
 var cbs := CasusBelli.new()
@@ -182,6 +183,9 @@ func _setup() -> void:
 	combat.setup(map, clock, power, army, war, prestige)
 	siege.setup(map, clock, army, war)
 	siege.power = power
+	autonomy.setup(map, clock, power, war)
+	economy.autonomy = autonomy
+	army.autonomy = autonomy
 	siege.economy = economy
 	siege.diplomacy = diplomacy
 	war_exhaustion.setup(map, clock, power, war)
@@ -335,6 +339,7 @@ func _setup_eu4_hud() -> void:
 				country_view.tab = "gov"
 			_show_country(player_tag))
 	province_view = Eu4ProvinceView.new()
+	province_view.autonomy = autonomy
 	ui.add_child(province_view)
 	ui.move_child(province_view, 1)
 	if province_view.setup(g, map, institutions):

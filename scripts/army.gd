@@ -57,6 +57,7 @@ var war: War                      # main.gd define (guerras: entrar em terra ini
 var war_exhaustion: WarExhaustion # main.gd define (perdas por atrito somam cansaço)
 var combat: Combat                # Combat.setup define
 var siege: Siege                  # Siege.setup define
+var autonomy: Autonomy            # main.gd define (limite de força × (1 − autonomia))
 var leaders: Leaders              # main.gd define (traços dos generais: movement_speed, land_attrition)
 var discovery: Discovery          # main.gd define (Terra Incógnita: só entra em terra de inimigo)
 var _day := 0                     # dias desde o início (ordem de chegada nas províncias)
@@ -88,14 +89,16 @@ func _rule(k: String, default: float) -> float:
 
 # ------------------------------------------------------------------ limite de força e custos
 func force_limit(tag: String) -> float:
-	if _fl_version != map.owner_version:
-		_fl_version = map.owner_version
+	var ver := map.owner_version * 100000 + (autonomy.version if autonomy else 0)
+	if _fl_version != ver:
+		_fl_version = ver
 		_fl.clear()
 		var per_dev := float(_rules.get("statics", {}).get("development", {}).get("land_forcelimit", 0.1))
 		for p in map.provinces:
 			var o: String = p["owner"]
 			if o != "" and not p["sea"]:
-				_fl[o] = float(_fl.get(o, 0.0)) + float(p["development"]) * per_dev
+				_fl[o] = float(_fl.get(o, 0.0)) + float(p["development"]) * per_dev \
+						* (1.0 - clampf(float(p.get("local_autonomy", 0.0)) / 100.0, 0.0, 1.0))
 	return (BASE_FORCELIMIT + float(_fl.get(tag, 0.0)) + power.modifier(tag, "land_forcelimit")) \
 			* maxf(0.0, 1.0 + power.modifier(tag, "land_forcelimit_modifier"))
 

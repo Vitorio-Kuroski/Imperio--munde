@@ -69,6 +69,8 @@ const MECHANIC_ONLY := ["monthly_russian_modernization", "monthly_ottoman_decade
 		"monthly_arabic_trade_influence_power", "monthly_authority_power", "monthly_heir_claim_increase"]
 var _cor_mods := {}                    # modificador estático `corruption` (efeito com 100 de corrupção)
 var _infl_fort := 0.01                 # fort_maintenance_modifier do modificador estático inflation
+var autonomy: Autonomy                  # main.gd define (impostos e produção × (1 − autonomia))
+var _counted_aut := -1
 var _fort_cache := {}                  # tag -> [fortes pagos, manutenção] (limpo com _inc_cache)
 var _inc_cache := {}                   # tag -> income() (limpo todo mês e quando os efeitos mudam)
 
@@ -97,6 +99,7 @@ func _today() -> int:
 ## Soma imposto, produção, ouro e desenvolvimento (por ano, sem modificadores) numa passada.
 func _recount() -> void:
 	_counted_version = map.owner_version
+	_counted_aut = autonomy.version if autonomy else -1
 	_inc_cache.clear()
 	_fort_cache.clear()
 	_base.clear()
@@ -105,9 +108,11 @@ func _recount() -> void:
 		if tag == "" or p["sea"]:
 			continue
 		# construções: local_tax_modifier, local_production_efficiency e trade_goods_size (manufaturas)
-		var tax := float(p.get("base_tax", float(p["development"]) / 3.0)) * (1.0 + map.building_mod(p, "local_tax_modifier"))
+		# autonomia local (local_autonomy_multiplicative: × (1 − autonomia))
+		var aut := 1.0 - clampf(float(p.get("local_autonomy", 0.0)) / 100.0, 0.0, 1.0)
+		var tax := float(p.get("base_tax", float(p["development"]) / 3.0)) * (1.0 + map.building_mod(p, "local_tax_modifier")) * aut
 		var goods := map.goods_produced(p)
-		var prod_eff := 1.0 + map.building_mod(p, "local_production_efficiency")
+		var prod_eff := (1.0 + map.building_mod(p, "local_production_efficiency")) * aut
 		var gid: String = p.get("trade_goods", "")
 		if not _base.has(tag):
 			_base[tag] = {"tax": 0.0, "prod": 0.0, "gold": 0.0, "dev": 0.0}
@@ -474,8 +479,8 @@ func modifiers(tag: String) -> Dictionary:
 
 # ------------------------------------------------------------------ mês e ano
 func _on_month() -> void:
-	if map.owner_version != _counted_version:   # só recalcula quando algum dono muda
-		_recount()
+	if map.owner_version != _counted_version or (autonomy and autonomy.version != _counted_aut):
+		_recount()                                # só recalcula quando algum dono ou autonomia muda
 	_inc_cache.clear()
 	_fort_cache.clear()
 	if trade:
