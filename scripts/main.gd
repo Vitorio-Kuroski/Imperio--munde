@@ -383,6 +383,9 @@ func _setup_eu4_hud() -> void:
 	diplo.espionage = espionage
 	espionage.changed.connect(func(): diplo.changed.emit(power.player))
 	espionage.war = war
+	power.espionage = espionage
+	siege.espionage = espionage
+	coalition.espionage = espionage
 	rebels.notice.connect(_toast)
 	unrest.cultures = cultures
 	province_view.cultures = cultures

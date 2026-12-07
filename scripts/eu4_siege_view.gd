@@ -233,12 +233,11 @@ func refresh() -> void:
 		var v := _n(vn)
 		if v:
 			_tip(n, v.tooltip_text)
-	var left := 0
-	if lvl > 0:
-		var phase := int(siege._rule("days_per_siege_phase", 30))
-		left = phase - int(s["days"]) % phase
-	else:
-		left = maxi(0, int(siege._rule("days_per_siege_phase", 30) * 0.5) - int(s["days"]))
+	# dias até a próxima fase (cada dia vale 1 + capacidade de cerco, `Siege.siege_ability`)
+	var phase := siege._rule("days_per_siege_phase", 30) * (1.0 if lvl > 0 else 0.5)
+	var prog := float(s.get("prog", s["days"]))
+	var per_day := maxf(0.1, 1.0 + siege.siege_ability(str(s["tag"]), pid))
+	var left := ceili((phase - fmod(prog, phase)) / per_day) if lvl > 0 else maxi(0, ceili((phase - prog) / per_day))
 	var chance := siege.win_chance(pid)
 	_txt("siege_chance_value", "%d%%" % int(round(chance * 100.0)),
 			Loc.f("SIEGE_DATES", {"TOTAL": str(int(s["days"])), "LEFT": str(left)}, ""))

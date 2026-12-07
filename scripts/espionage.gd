@@ -99,6 +99,9 @@ func tooltip(a: String, b: String) -> String:
 	elif size(a, b) > 0.0:
 		t += "\n" + Loc.clean(Loc.f("SPYNETWORK_OUTLINER_MINUS", {"AMT": ("%.2f" % _d("SPY_NETWORK_DECAY", 1.0)).replace(".", Loc.dec)},
 				"Diminui $AMT$ por mês."))
+	var ben := benefits_tooltip(a, b)
+	if ben != "":
+		t += "\n" + ben
 	return t
 
 
@@ -316,3 +319,49 @@ func fabricate(a: String, pid: int) -> bool:
 	claim_until["%d|%s" % [pid, a]] = _now() + int(_claim_years() * 12.0)
 	changed.emit()
 	return true
+
+
+# ------------------------------------------------------------------ benefícios da rede
+## SPYNETWORK_BENEFITS: AE −30%, cerco +20% e tecnologia −5% por nível que o alvo está à frente
+## (até −30%), proporcionais ao tamanho da rede (APROXIMAÇÃO: a escala é do motor).
+func ae_factor(taker: String, observer: String) -> float:
+	return 1.0 + _d("SPY_NETWORK_AE_EFFECT", -0.3) * size(taker, observer) / 100.0
+
+
+func siege_bonus(a: String, b: String) -> float:
+	return _d("SPY_NETWORK_SIEGE_EFFECT", 0.2) * size(a, b) / 100.0
+
+
+func _tech_bonus_from(a: String, b: String, cat: String) -> float:
+	var ahead := power.tech(b, cat) - power.tech(a, cat)
+	if ahead <= 0:
+		return 0.0
+	return maxf(_d("SPY_NETWORK_TECH_EFFECT_MAX", -0.3), _d("SPY_NETWORK_TECH_EFFECT", -0.05) * ahead) * size(a, b) / 100.0
+
+
+## Redução do custo da tecnologia `cat`: só a maior de todas as redes vale (SPYNETWORK_BENEFITS_TECH).
+func tech_bonus(a: String, cat: String) -> float:
+	var best := 0.0
+	for k in network:
+		var kp := (k as String).split(">")
+		if kp[0] == a and map.countries.has(kp[1]):
+			best = minf(best, _tech_bonus_from(a, kp[1], cat))
+	return best
+
+
+func benefits_tooltip(a: String, b: String) -> String:
+	if size(a, b) <= 0.0:
+		return ""
+	var who := map.country_name(b)
+	var lines := [Loc.t("SPYNETWORK_BENEFITS", "Isso nos dá:")]
+	lines.append(Loc.clean(Loc.f("SPYNETWORK_BENEFITS_AE", {"AMT": "%+.1f%%" % ((ae_factor(a, b) - 1.0) * 100.0), "WHO": who},
+			"  $AMT$ de expansão agressiva com $WHO$")).replace(".", Loc.dec))
+	lines.append(Loc.clean(Loc.f("SPYNETWORK_BENEFITS_SIEGE", {"AMT": "%+.1f%%" % (siege_bonus(a, b) * 100.0), "WHO": who},
+			"  $AMT$ de capacidade de cerco contra $WHO$")).replace(".", Loc.dec))
+	for cat in ["adm", "dip", "mil"]:
+		var t := _tech_bonus_from(a, b, cat)
+		if t < 0.0:
+			lines.append(Loc.clean(Loc.f("SPYNETWORK_BENEFITS_TECH_" + cat.to_upper(), {"AMT": "%.1f%%" % (t * 100.0)},
+					"$AMT$ no custo da tecnologia")).replace(".", Loc.dec))
+	lines.append(Loc.t("SPYNETWORK_BENEFITS_TECH", "Só a maior redução de custo de tecnologia entre as redes vale."))
+	return "\n".join(lines)

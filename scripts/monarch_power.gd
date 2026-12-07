@@ -41,6 +41,7 @@ var estates: Estates             # efeitos dos estamentos (fora do cache, mudam 
 var war_exhaustion: WarExhaustion  # efeitos do cansaço de guerra (fora do cache)
 var tradition: Tradition           # efeitos da tradição militar/naval (fora do cache)
 var cores: Cores                   # efeitos da sobre-extensão (fora do cache)
+var espionage: Espionage           # redes de espiões (custo da tecnologia, SPY_NETWORK_TECH_EFFECT)
 var effects: Eu4Effects          # modificadores de país dos efeitos do EU4 (decisões)
 
 
@@ -110,7 +111,7 @@ func tech_cost(tag: String, cat: String) -> int:
 	var g: String = map.countries.get(tag, {}).get("tech_group", "")
 	var mod := float(map.tech_groups[g]["cost_modifier"]) if map.tech_groups.has(g) else 0.0
 	var ahead := maxi(0, int(techs[nxt]["year"]) - clock.year)
-	var ideas_mod := power_cost(tag, "technology_cost") + modifier(tag, cat + "_tech_cost_modifier")
+	var ideas_mod := power_cost(tag, "technology_cost") + modifier(tag, cat + "_tech_cost_modifier") 			+ (espionage.tech_bonus(tag, cat) if espionage else 0.0)
 	var inst_pen := institutions.tech_penalty(tag, techs[nxt]) if institutions else 0.0
 	return roundi(BASE_TECH_COST * (1.0 + mod) * (1.0 + AHEAD_PENALTY * ahead) * maxf(0.1, 1.0 + ideas_mod)
 			* (1.0 + inst_pen))

@@ -31,6 +31,7 @@ const VASSAL_AE := 0.5
 const COALITION_CB := "cb_super_badboy"
 const MIN_MEMBERS := 3          # sem os dados do EU4 (num_of_coalition_members do cb_super_badboy)
 
+var espionage: Espionage           # main.gd define (rede de espiões do tomador: SPY_NETWORK_AE_EFFECT)
 var map: MapView
 var clock: GameClock
 var power: MonarchPower
@@ -187,7 +188,7 @@ func deal_ae(deal: Dictionary) -> Dictionary:
 				rel += _d("AE_INFIDEL_CONQUEST", 0.25)
 			if hre_taker and p.get("hre", false) and _in_hre(o):
 				rel += _d("AE_HRE_INTERNAL", 0.5)
-			var v := base * maxf(0.0, rel) * dm
+			var v := base * maxf(0.0, rel) * dm * (espionage.ae_factor(taker, o) if espionage else 1.0)
 			if v > 0.0:
 				out[o] = float(out.get(o, 0.0)) + v
 	for o in out.keys():

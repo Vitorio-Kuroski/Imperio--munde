@@ -32,6 +32,7 @@ var power: MonarchPower           # main.gd define (desativar avisa a economia)
 var economy: Economy              # main.gd define (IA desativa fortes no vermelho)
 var diplomacy: Diplomacy          # main.gd define (fronteiras amigas da IA)
 var leaders: Leaders              # main.gd define (pontos de cerco do general somam ao dado)
+var espionage: Espionage          # main.gd define (rede de espiões: SPY_NETWORK_SIEGE_EFFECT)
 var _rules := {}
 var _rng := RandomNumberGenerator.new()
 
@@ -181,7 +182,17 @@ func phase_progress(pid: int) -> float:
 	if s.is_empty():
 		return 0.0
 	var len := _rule("days_per_siege_phase", 30) * (0.5 if int(s["level"]) == 0 else 1.0)
-	return fmod(float(s["days"]), len) / len
+	return fmod(float(s.get("prog", s["days"])), len) / len
+
+
+## Capacidade de cerco de `tag` contra o dono da província: siege_ability + a rede de espiões nele
+## (SPY_NETWORK_SIEGE_EFFECT × tamanho ÷ 100). Cada dia de cerco vale 1 + isso
+## (APROXIMAÇÃO: no EU4 a capacidade encurta as fases; a escala pela rede é do motor).
+func siege_ability(tag: String, pid: int) -> float:
+	var v := power.modifier(tag, "siege_ability") if power else 0.0
+	if espionage:
+		v += espionage.siege_bonus(tag, str(map.provinces[pid]["owner"]))
+	return v
 
 
 func _on_day() -> void:
@@ -221,6 +232,8 @@ func _on_day() -> void:
 			sieges[pid] = {"tag": tag, "days": 0, "status": 0, "level": lvl, "last_roll": 0, "breach": 0}
 		var s: Dictionary = sieges[pid]
 		s["days"] = int(s["days"]) + 1
+		var before := float(s.get("prog", 0.0))
+		s["prog"] = before + maxf(0.1, 1.0 + siege_ability(tag, pid))
 		# IA: assalta assim que há brecha e pode (APROXIMAÇÃO da decisão da IA do EU4)
 		if power and tag != power.player and int(s.get("breach", 0)) > 0 and not s.get("assault", false) 				and why_not_assault(tag, pid) == "":
 			assault(tag, pid)
@@ -229,10 +242,10 @@ func _on_day() -> void:
 				continue
 		var phase := _rule("days_per_siege_phase", 30)
 		if lvl == 0:
-			if s["days"] >= phase * 0.5:
+			if float(s["prog"]) >= phase * 0.5:
 				_capture(pid, tag)
 			continue
-		if int(s["days"]) % int(phase) != 0:
+		if floori(float(s["prog"]) / phase) == floori(before / phase):
 			continue
 		var roll := _rng.randi_range(1, 14)
 		var bonus := mini(5, art / maxi(1, lvl)) + int(s.get("breach", 0))
