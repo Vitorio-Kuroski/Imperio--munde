@@ -53,6 +53,8 @@ var _army_names := {}             # tag -> army_names de common/countries do EU4
 var _rules := {}
 var _terrain := {}                # id do terreno -> custo de movimento
 var _astar := AStar2D.new()
+var _forts: Array = []              # províncias com forte das construções (zona de controle)
+var _fort_version := -1
 var war: War                      # main.gd define (guerras: entrar em terra inimiga)
 var war_exhaustion: WarExhaustion # main.gd define (perdas por atrito somam cansaço)
 var combat: Combat                # Combat.setup define
@@ -488,10 +490,51 @@ func _known_or_enemy(tag: String, pid: int) -> bool:
 	return o != "" and war != null and war.hostile(tag, o)
 
 
-## Caminho de `from` até `to` (sem a origem); vazio se não houver.
-func find_path(tag: String, from: int, to: int) -> Array:
+## Zona de controle (PROVINCE_IN_HOSTILE_FORT_ZONE_OF_CONTROL): províncias de terra vizinhas de um forte
+## ativo (fort_level das construções, sem o +1 da capital nem os desativados) cujo controlador é hostil ao
+## país. Entre duas províncias da zona não se anda (só para fora dela, para o forte ou de volta à província
+## de onde veio, PREV_NO_ZOC_FORT_ICON); quem recua ignora. APROXIMAÇÃO: a zona vale para os vizinhos de
+## qualquer dono.
+func hostile_zoc(tag: String) -> Dictionary:
+	var z := {}
+	if war == null or war.enemies_of(tag).is_empty():
+		return z
+	if _fort_version != map.owner_version:
+		_fort_version = map.owner_version
+		_forts = []
+		for p in map.provinces:
+			if not p["sea"] and map.building_mod(p, "fort_level") > 0.0:
+				_forts.append(int(p["id"]))
+	var forts := {}
+	for f in _forts:
+		if siege and siege.mothballed.has(f):
+			continue
+		if war.hostile(tag, war.controller_of(f)):
+			forts[f] = true
+	for f in forts:
+		for n in map.provinces[f].get("neighbors", []):
+			if not forts.has(int(n)) and _astar.has_point(int(n)):
+				z[int(n)] = true
+	return z
+
+
+func in_hostile_zoc(tag: String, pid: int) -> bool:
+	return hostile_zoc(tag).has(pid)
+
+
+## Caminho de `from` até `to` (sem a origem); vazio se não houver. `prev` = província de onde o exército
+## veio (pode voltar a ela mesmo na zona de controle); `zoc` falso ignora a zona (retirada).
+func find_path(tag: String, from: int, to: int, prev := -1, zoc := true) -> Array:
 	if not _astar.has_point(from) or not _astar.has_point(to) or not can_enter(tag, to):
 		return []
+	var cut := []
+	if zoc:
+		var z := hostile_zoc(tag)
+		for x in z:
+			for n in _astar.get_point_connections(x):
+				if n > x and z.has(n) and not ((x == from and n == prev) or (n == from and x == prev)):
+					_astar.disconnect_points(x, n)
+					cut.append([x, n])
 	var ok := allowed_owners(tag)
 	var off := []
 	var known := discovery.known_of(tag) if discovery and discovery.available() else PackedByteArray()
@@ -503,6 +546,8 @@ func find_path(tag: String, from: int, to: int) -> Array:
 	var path := _astar.get_id_path(from, to)
 	for id in off:
 		_astar.set_point_disabled(id, false)
+	for c in cut:
+		_astar.connect_points(c[0], c[1])
 	var out := []
 	for i in range(1, path.size()):
 		out.append(int(path[i]))
@@ -587,7 +632,7 @@ func move(id: int, to: int) -> bool:
 		a["path"] = []
 		moved.emit()
 		return true
-	var path := find_path(a["tag"], int(a["loc"]), to)
+	var path := find_path(a["tag"], int(a["loc"]), to, int(a.get("prev", -1)))
 	if path.is_empty():
 		return false
 	var keep_progress: bool = not a["path"].is_empty() and int(a["path"][0]) == int(path[0])
@@ -620,6 +665,7 @@ func _on_day() -> void:
 		any = true                    # a posição no mapa anda todo dia
 		a["days"] = int(a["days"]) + 1
 		if int(a["days"]) >= int(a["need"]):
+			a["prev"] = int(a["loc"])
 			a["loc"] = int(a["path"].pop_front())
 			if a.get("force_march", false):
 				_pay_force_march(a)
@@ -721,7 +767,7 @@ func retreat(id: int) -> void:
 			if not enemy:
 				target = n
 				break
-	var path := find_path(tag, start, target) if target >= 0 else []
+	var path := find_path(tag, start, target, -1, false) if target >= 0 else []
 	if path.is_empty():
 		disband(id)
 		return
