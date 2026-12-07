@@ -56,7 +56,8 @@ const ACTIONS := {"improve": ["IMPROVERELATIONTITLE", "Melhorar relações", "GF
 		"justify_trade_conflict": ["JUSTIFY_TRADE_CONFLICTTITLE", "Justificar conflito comercial", "GFX_diplomacy_action_covert"],
 		"agitate_for_liberty": ["AGITATEFORLIBERTYTITLE", "Agitar pela liberdade", "GFX_diplomacy_action_covert"],
 		"support_independence": ["OFFERSUPPORTINDEPENDENCETITLE", "Apoiar independência", "GFX_diplomacy_action_alliance"],
-		"ask_support_independence": ["ASKSUPPORTINDEPENDENCETITLE", "Pedir apoio à independência", "GFX_diplomacy_action_alliance"]}
+		"ask_support_independence": ["ASKSUPPORTINDEPENDENCETITLE", "Pedir apoio à independência", "GFX_diplomacy_action_alliance"],
+		"share_maps": ["SHAREMAPTITLE", "Pedir mapas", "GFX_diplomacy_action_relation"]}
 ## Categorias da lista de ações do EU4, na ordem (chave DIPLOMACYACTION_CATEGORY_<id>, ícone) e as
 ## ações de cada uma (as nossas de DiploActions e, apagadas, as do EU4 que ainda não existem aqui).
 const CATEGORIES := [["alliance", "GFX_diplomacy_action_alliance"], ["influence", "GFX_diplomacy_action_influence"],
@@ -71,7 +72,7 @@ const CATEGORY_OF := {"alliance": "alliance", "break_alliance": "alliance", "joi
 		"sow_discontent": "covert", "sabotage_reputation": "covert", "corrupt_officials": "covert",
 		"infiltrate_administration": "covert", "steal_maps": "covert",
 		"justify_trade_conflict": "covert", "agitate_for_liberty": "covert",
-		"support_independence": "alliance", "ask_support_independence": "alliance"}
+		"support_independence": "alliance", "ask_support_independence": "alliance", "share_maps": "relation"}
 ## Ações do EU4 que o jogo ainda não tem: categoria -> [[chave do título, nome em português]].
 const TODO_ACTIONS := {"alliance": [["OFFERCONDOTTIERITITLE", "Oferecer condottieri"]],
 		"influence": [["ENFORCEPEACETITLE", "Impor a paz"], ["VASSALTITLE", "Oferecer vassalagem"],
@@ -868,6 +869,10 @@ func _action_row(row: Control, a: String, tag: String, player: String) -> void:
 			tip += String.chr(10) + dip.espionage.agitate_tooltip(player, tag)
 		elif dip.espionage and a == "justify_trade_conflict":
 			tip += String.chr(10) + dip.espionage.justify_tooltip(player, tag) + String.chr(10) + dip.espionage.tooltip(player, tag)
+		elif a == "share_maps":
+			var stt := dip.share_tooltip(player, tag)
+			if stt != "":
+				tip += String.chr(10) + stt
 		elif dip.espionage and a == "steal_maps":
 			tip += String.chr(10) + dip.espionage.steal_tooltip(player, tag) + String.chr(10) + dip.espionage.tooltip(player, tag)
 		elif dip.espionage and Espionage.COVERT.has(a):

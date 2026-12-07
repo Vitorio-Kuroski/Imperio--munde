@@ -649,22 +649,28 @@ func covert(action: String, a: String, b: String) -> bool:
 ## Roubar mapas (STEALMAPTITLE, may_steal_maps — dip 6): gasta STEAL_MAPS_COST (50) da rede e descobre as
 ## províncias que o alvo conhece e nós não numa região (STEALMAP_OFFDESC). APROXIMAÇÃO: o EU4 deixa escolher a
 ## região; aqui vai a que tem mais províncias novas.
-func steal_target(a: String, b: String) -> Array:
+## `known_only`: só regiões em que já conhecemos alguma província (Request to Share Maps).
+func steal_target(a: String, b: String, known_only := false) -> Array:
 	if discovery == null:
 		return []
 	var mine := discovery.known_of(a)
 	var theirs := discovery.known_of(b)
 	var by_reg := {}
+	var seen := {}
 	for i in mini(mine.size(), theirs.size()):
-		if theirs[i] == 1 and mine[i] == 0 and str(map.provinces[i]["owner"]) != a:
-			var r := str(map.provinces[i].get("region", ""))
-			if r == "":
-				continue
+		var r := str(map.provinces[i].get("region", ""))
+		if r == "":
+			continue
+		if mine[i] == 1:
+			seen[r] = true
+		elif theirs[i] == 1 and str(map.provinces[i]["owner"]) != a:
 			if not by_reg.has(r):
 				by_reg[r] = []
 			by_reg[r].append(i)
 	var best := ""
 	for r in by_reg:
+		if known_only and not seen.has(r):
+			continue
 		if best == "" or by_reg[r].size() > by_reg[best].size():
 			best = r
 	return [] if best == "" else [best, by_reg[best]]

@@ -26,7 +26,7 @@ const ACTIONS := ["improve", "alliance", "royal_marriage", "guarantee", "break_a
 		"declare_war", "white_peace", "join_coalition", "leave_coalition", "build_spy_network", "support_rebels", "fabricate_claim",
 		"slander_merchants", "sabotage_recruitment", "sow_discontent", "sabotage_reputation", "corrupt_officials",
 		"infiltrate_administration", "steal_maps", "justify_trade_conflict", "agitate_for_liberty",
-		"support_independence", "ask_support_independence"]
+		"support_independence", "ask_support_independence", "share_maps"]
 const IMPROVE_BASE := 3.0
 
 var liberty: Liberty                 # main.gd define (apoiar a independência)
@@ -42,6 +42,7 @@ var war: War                       # main.gd define (declarar guerra, paz branca
 var cbs: CasusBelli                # main.gd define (casus belli; sem motivo custa estabilidade)
 var coalition: Coalition           # main.gd define (entrar/sair de coalizões, guerra de coalizão)
 var rivals: Rivals                 # main.gd define (opinião rival/enemy, sem aliança entre rivais)
+var prestige: Prestige             # main.gd define (pedir mapas transfere prestígio)
 var espionage: Espionage           # main.gd define (rede de espiões e apoiar rebeldes; os diplomatas são os mesmos)
 var mods := {}                     # opinion_modifiers do EU4
 var timed := {}                    # "A>B" -> {modificador: [valor, meses restantes ou -1]} (opinião de A sobre B)
@@ -337,6 +338,8 @@ func _why_not(action: String, actor: String, target: String) -> String:
 			return espionage.why_not_fabricate(actor, target) if espionage else "?"
 		"steal_maps":
 			return espionage.why_not_steal(actor, target) if espionage else "?"
+		"share_maps":
+			return why_not_share(actor, target)
 		"agitate_for_liberty":
 			return espionage.why_not_agitate(actor, target) if espionage else "?"
 		"justify_trade_conflict":
@@ -464,6 +467,8 @@ func act(action: String, actor: String, target: String) -> String:
 		"steal_maps":
 			espionage.steal_maps(actor, target)
 			msg = Loc.t("STEALMAPTITLE", "Roubar mapas") + ": " + name
+		"share_maps":
+			msg = share_maps(actor, target)
 		"support_rebels":
 			espionage.support(actor, target)
 			msg = Loc.s("Apoiamos os rebeldes em %s", "We supported the rebels in %s") % name
@@ -504,3 +509,57 @@ func _on_month() -> void:
 			timed.erase(key)
 	if improving.has(power.player):
 		changed.emit(power.player)
+
+
+# ------------------------------------------------------------------ pedir mapas
+## Request to Share Maps (SHAREMAPTITLE): pede ao outro os mapas da região que ele conhece e nós não, entre
+## as em que já conhecemos alguma província (a com mais províncias — APROXIMAÇÃO: o EU4 deixa escolher a
+## região vizinha das conhecidas); não com rivais (SHAREMAP_RIVAL/SHAREMAP_ENEMY). Aceito: descobrimos as
+## províncias, perdemos SHAREMAP_PRESTIGE_TRANSFER_LOSE (−15) de prestígio e ele ganha
+## SHAREMAP_PRESTIGE_TRANSFER_GAIN (10). A IA aceita com opinião ≥ 0 sobre nós (APROXIMAÇÃO).
+func share_target(actor: String, target: String) -> Array:
+	return espionage.steal_target(actor, target, true) if espionage else []
+
+
+func why_not_share(actor: String, target: String) -> String:
+	if espionage == null or espionage.discovery == null:
+		return "?"
+	if rivals and rivals.is_rival(actor, target):
+		return Loc.t("SHAREMAP_RIVAL", "Não se pede mapas a um rival")
+	if rivals and rivals.is_rival(target, actor):
+		return Loc.t("SHAREMAP_ENEMY", "Eles nos têm como rival e não compartilham mapas")
+	if share_target(actor, target).is_empty():
+		return Loc.t("SHAREMAP_NO_REGIONS", "Eles não conhecem regiões que não conheçamos")
+	return ""
+
+
+func share_accepts(actor: String, target: String) -> bool:
+	return target == power.player or opinion(target, actor) >= 0
+
+
+func share_tooltip(actor: String, target: String) -> String:
+	var st := share_target(actor, target)
+	if st.is_empty():
+		return ""
+	var rname := Loc.t(str(st[0]), str(map.regions.get(st[0], {}).get("name", st[0])))
+	return Loc.clean(Loc.f("SHAREMAP_OFFDESC", {"REGION": rname, "NUM_PROVS": str(st[1].size()),
+			"LOSE": str(-roundi(_share_d("SHAREMAP_PRESTIGE_TRANSFER_LOSE", -15.0))),
+			"GAIN": str(roundi(_share_d("SHAREMAP_PRESTIGE_TRANSFER_GAIN", 10.0)))},
+			"Pediremos os mapas de $REGION$ ($NUM_PROVS$ províncias); perdemos $LOSE$ de prestígio e eles ganham $GAIN$."))
+
+
+func _share_d(k: String, def: float) -> float:
+	return float(Eu4Data.define("NDiplomacy", k, def))
+
+
+func share_maps(actor: String, target: String) -> String:
+	var name := map.country_name(target)
+	if not share_accepts(actor, target):
+		return Loc.s("%s recusou", "%s declined") % name
+	var st := share_target(actor, target)
+	for pid in st[1]:
+		espionage.discovery.discover(actor, int(pid))
+	if prestige:
+		prestige.add(actor, _share_d("SHAREMAP_PRESTIGE_TRANSFER_LOSE", -15.0))
+		prestige.add(target, _share_d("SHAREMAP_PRESTIGE_TRANSFER_GAIN", 10.0))
+	return Loc.t("SHAREMAP_TITLE", "Mapas compartilhados") + ": " + name

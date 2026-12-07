@@ -193,6 +193,7 @@ func _setup() -> void:
 	effects.diplomacy = diplomacy
 	effects.religion = religion
 	diplo.rivals = rivals
+	diplo.prestige = prestige
 	army.setup(map, clock, power, economy, manpower, diplomacy)
 	economy.army = army
 	combat.setup(map, clock, power, army, war, prestige)
