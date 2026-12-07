@@ -31,6 +31,8 @@ var prestige: Prestige
 var war_exhaustion: WarExhaustion
 var economy: Economy
 var legitimacy: Legitimacy
+var war: War                        # main.gd define (guerra de independência)
+var cbs: CasusBelli                 # main.gd define
 var temp := {}                      # súdito -> desejo temporário (agitação)
 var agitated := {}                  # súdito -> {by, until (ano × 12 + mês)}
 var _cache := {}                    # súdito -> [mês, partes]
@@ -211,3 +213,39 @@ func _on_month() -> void:
 				temp[sub] = v
 	for sub in agitated:
 		temp[sub] = minf(cap, float(temp.get(sub, 0.0)) + rate)
+	_ai_independence()
+
+
+## IA (alert_high_liberty_desire: desleal "pode declarar guerra de independência"): súdito da IA com desejo ≥
+## HIGH_LIBERTY_DESIRE, de tipo que pode lutar (can_fight_independence_war), declara com AI_INDEPENDENCE_CHANCE
+## por mês quando os regimentos do lado dele (com os aliados chamados) chegam aos do suserano e dos que o
+## defendem (APROXIMAÇÃO da decisão da IA do EU4).
+const AI_INDEPENDENCE_CHANCE := 0.1
+
+
+func _ai_independence() -> void:
+	if war == null or cbs == null or army == null:
+		return
+	for ov in map.countries:
+		for sv in diplomacy.subjects(ov).duplicate():
+			var sub := str(sv[0])
+			if sub == power.player or not war.is_independence(sub, ov) or not is_high(sub):
+				continue
+			if randf() >= AI_INDEPENDENCE_CHANCE or war.why_not_declare(sub, ov) != "":
+				continue
+			var cb := ""
+			for c in cbs.available(sub, ov):
+				if bool(cbs.cbs.get(c, {}).get("independence", false)):
+					cb = c
+					break
+			if cb == "":
+				continue
+			var sd: Array = war.sides(sub, ov)
+			var att := 0
+			var dfn := 0
+			for t in sd[0]:
+				att += army.regiments(t)
+			for t in sd[1]:
+				dfn += army.regiments(t)
+			if att >= dfn:
+				war.declare(sub, ov, cb, cbs.war_goal_of(cb))

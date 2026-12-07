@@ -46,6 +46,7 @@ const BANKRUPTCY_MODS := {"interest": 5.0, "advisor_cost": 0.5, "technology_cost
 		"global_institution_spread": -0.5}
 const AI_REPAY_MARGIN := 2.0           # a IA paga um empréstimo quando tem o dobro do valor
 
+var liberty: Liberty                 # main.gd define (súditos desleais não pagam)
 var map: MapView
 var clock: GameClock
 var power: MonarchPower
@@ -158,6 +159,8 @@ func _tax(tag: String) -> float:
 ## Taxa mensal que o vassalo `tag` paga ao suserano (0 se não for vassalo).
 func vassal_fee(tag: String) -> float:
 	if not _overlord.has(tag):
+		return 0.0
+	if liberty and liberty.is_high(tag):   # SUBJECT_DISLOYAL_INCOME_DESC: súdito desleal não paga
 		return 0.0
 	var pays := 1.0
 	if diplomacy:                        # pays_overlord do tipo de súdito (1 = vassalo)
