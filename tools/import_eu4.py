@@ -1213,8 +1213,9 @@ GUI_FILES = ["topbar", "speed_controls", "minimappanel", "provinceview", "countr
              "countrygovernmentview", "countrytechnologyview", "countryideasview",
              "countryeconomyview", "countryreligionview",
              "macrobuildinterface_override", "macrobuildinterface", "countrydiplomacyview", "countrystabilityview",
-             "unitpanel_card", "unitpanel_main", "unitpanel_sub", "peaceview", "frontend", "countrydecisionsview", "countrytradeview", "countryestatesview", "estate_privileges", "countrymilitaryview", "countrysubjectsview", "core", "siege", "load_screen"]   # o _override vem antes: as janelas dele valem
+             "unitpanel_card", "unitpanel_main", "unitpanel_sub", "peaceview", "frontend", "countrydecisionsview", "countrytradeview", "countryestatesview", "estate_privileges", "countrymilitaryview", "countrysubjectsview", "core", "siege", "load_screen", "eventwindow"]   # o _override vem antes: as janelas dele valem
 GUI_EXTRA_PREFIXES = ("privilege_", "GFX_text_")   # sprites usados pelo codigo do EU4, nao pelos .gui (privilegios)
+GUI_EXTRA_SUFFIXES = ("_eventPicture",)   # imagens dos eventos (picture = X_eventPicture nos events/)
 GUI_EXTRA_SPRITES = ["GFX_minimap_bg", "GFX_minimap", "GFX_policy_icon_frame_free", "ToolTip", "GFX_crownland", "GFX_sale_of_titles", "GFX_summon_the_diet", "GFX_seize_land", "GFX_estate_loyalty_L", "GFX_estate_influence_L", "GFX_estate_territory_L", "GFX_diplomacy_action_economy", "GFX_mapmode_political", "GFX_mapmode_terrain", "GFX_mapmode_culture", "GFX_mapmode_religion",
                      "GFX_mapmode_trade_goods", "GFX_mapmode_trade", "GFX_mapmode_areas", "GFX_mapmode_institutions",
                      "GFX_mapmode_diplomatic", "GFX_scroll_up", "GFX_scroll_down", "GFX_scroll_drager",
@@ -1334,7 +1335,7 @@ def make_gui(root):
 
     for rel in sorted(gfx_files):
         collect(parse_script(read_text(os.path.join(root, *rel.split("/")))))
-    used.update(n for n in defs if n.startswith(GUI_EXTRA_PREFIXES))   # icones dos privilegios dos estamentos
+    used.update(n for n in defs if n.startswith(GUI_EXTRA_PREFIXES) or n.endswith(GUI_EXTRA_SUFFIXES))   # privilegios, imagens dos eventos
     done = {}
 
     def texture(path):

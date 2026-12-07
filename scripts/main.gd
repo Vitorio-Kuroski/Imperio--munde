@@ -45,6 +45,8 @@ var build_ai := BuildAI.new()           # IA que constrói e desenvolve
 var diplo_ai := DiploAI.new()           # IA diplomática (alianças, casamentos, relações)
 var declare_ai := DeclareAI.new()       # IA que declara guerra
 var country_maker := CountryMaker.new()   # países criados em jogo (libertar na paz)
+var events := Events.new()            # eventos do EU4 (events/, on_actions)
+var event_window: Eu4EventWindow     # janela do evento do EU4 (eventwindow.gui)
 var effects := Eu4Effects.new()       # efeitos do EU4 (decisões), flags e modificadores de país
 var peace := Peace.new()
 var peace_view: Eu4PeaceView        # tela de paz do EU4
@@ -264,6 +266,8 @@ func _setup() -> void:
 	succession.setup(map, clock, power, stability, leaders, diplomacy)
 	power.succession = succession
 	effects.succession = succession
+	events.setup(map, clock, power, cbs, effects)
+	effects.events = events
 	cbs.succession = succession
 	succession.notice.connect(_toast)
 	succession.legitimacy = legitimacy
@@ -364,7 +368,8 @@ var gui_design_height := EU4_GUI_HEIGHT
 func _apply_gui_scale() -> void:
 	var vp := get_viewport().get_visible_rect().size
 	gui_scale = clampf(vp.y / gui_design_height, 0.5, 3.0)
-	for c in [eu4_hud, province_view, country_view, macro_builder, unit_panel, peace_view, siege_view, frontend, main_menu]:
+	for c in [eu4_hud, province_view, country_view, macro_builder, unit_panel, peace_view, siege_view, frontend, main_menu,
+			event_window]:
 		if c:
 			c.set_anchors_preset(Control.PRESET_TOP_LEFT)
 			c.position = Vector2.ZERO
@@ -561,6 +566,16 @@ func _setup_eu4_hud() -> void:
 	else:
 		macro_builder.queue_free()
 		macro_builder = null
+	event_window = Eu4EventWindow.new()
+	ui.add_child(event_window)
+	if event_window.setup(g, map, events, effects):
+		event_window.goto.connect(func(pid: int):
+			camera.position = map.province_center(pid)
+			_clamp_camera())
+		events.fired.connect(func(_ev): clock.paused = true)     # o EU4 pausa nos eventos do jogador
+	else:
+		event_window.queue_free()
+		event_window = null
 	peace_view = Eu4PeaceView.new()
 	ui.add_child(peace_view)
 	if peace_view.setup(g, map, peace, war):
@@ -1013,6 +1028,8 @@ func _start_game(tag: String) -> void:
 	if discovery.available():
 		discovery.start()
 	rivals.start()                      # a IA escolhe os rivais (o jogador na aba Diplomacia)
+	events.player = tag
+	events.load_events()
 	var cap: int = int(map.countries[tag]["capital"])
 	camera.focus(map.province_center(cap), float(Eu4Data.define("NGui", "PROVINCE_FOCUS_ZOOM_HEIGHT", 0.25)))
 	map.select(cap)
@@ -1046,6 +1063,7 @@ func _load_game(path: String) -> bool:
 		_start_game(tag)
 	SaveGame.apply(self, data)
 	player_tag = tag
+	events.player = tag
 	selected_army = -1
 	power.invalidate_all()
 	economy._recount()

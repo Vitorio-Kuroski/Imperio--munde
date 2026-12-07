@@ -20,7 +20,9 @@ const SYSTEMS := ["power", "economy", "advisors", "institutions", "trade", "reli
 		"tradition", "leaders", "succession", "cultures", "autonomy", "unrest", "rebels", "espionage",
 		"liberty", "cores", "siege", "war_ai", "cbs", "estates", "coalition", "discovery", "rivals",
 		"policies", "build_ai", "diplo_ai", "declare_ai", "country_maker", "effects", "peace", "diplomacy",
-		"diplo"]
+		"diplo", "events"]
+## Variáveis grandes que são só dados lidos dos arquivos do EU4 (refeitas ao carregar): fora do arquivo.
+const SKIP := {"events": ["_events", "_mtth_country", "_mtth_province", "_pulses"]}
 ## Variáveis do mapa salvas.
 const MAP_VARS := ["provinces", "countries", "country_index", "emperor", "celestial_emperor", "owner_version"]
 const CLOCK_VARS := ["year", "month", "day", "speed"]
@@ -80,7 +82,10 @@ static func save(main: Node, path: String) -> String:
 	for s in SYSTEMS:
 		var o = main.get(s)
 		if o is Object:
-			data["systems"][s] = _vars_of(o)
+			var vals := _vars_of(o)
+			for n in SKIP.get(s, []):
+				vals.erase(n)
+			data["systems"][s] = vals
 	var f := FileAccess.open_compressed(path, FileAccess.WRITE, FileAccess.COMPRESSION_ZSTD)
 	if f == null:
 		return error_string(FileAccess.get_open_error())

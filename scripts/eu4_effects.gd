@@ -45,6 +45,7 @@ var diplomacy: Diplomacy
 var religion: Religion
 var autonomy: Autonomy            # main.gd define (add_local_autonomy)
 var succession: Succession        # main.gd define (define_ruler, kill_heir, kill_consort)
+var events: Events                # main.gd define (country_event/province_event mandam eventos)
 var rebel_context := {}           # Rebels define ao rodar demands_enforced_effect: {government, leader}
 
 var day := 0                      # dias desde o início (para as durações)
@@ -210,6 +211,11 @@ func _limit(block: Array, scope: Dictionary, root: String, from: String) -> bool
 	return true
 
 
+## Opção de random_list sem o `modifier` (que só muda o peso; APROXIMAÇÃO: o peso não é mudado).
+func _without_modifier(block: Array) -> Array:
+	return block.filter(func(x): return x[0] != "modifier")
+
+
 func _without_limit(block: Array) -> Array:
 	return block.filter(func(kv): return kv[0] != "limit")
 
@@ -263,6 +269,35 @@ func _effect(k: String, v: Variant, scope: Dictionary, prev: Dictionary, root: S
 			var cap := int(map.countries.get(tag, {}).get("capital", -1)) if tag != "" else -1
 			if cap >= 0 and v is Array and _limit(v, {"pid": cap}, root, from):
 				_run(_without_limit(v), {"pid": cap}, scope, root, from)
+			return
+	match k:
+		"random_list":                    # random_list = { 50 = { efeitos } 50 = { ... } }: um pelos pesos
+			if v is Array:
+				var total := 0.0
+				for x in v:
+					total += maxf(0.0, str(x[0]).to_float())
+				var r := randf() * total
+				for x in v:
+					r -= maxf(0.0, str(x[0]).to_float())
+					if r <= 0.0 and x[1] is Array:
+						_run(_without_modifier(x[1]), scope, prev, root, from)
+						break
+			return
+		"country_event", "province_event":
+			if events and v is Array:
+				var id := ""
+				var days := 0
+				for x in v:
+					if x[0] == "id":
+						id = str(x[1])
+					elif x[0] == "days":
+						days = int(_num(x[1]))
+					elif x[0] == "random":
+						days += randi() % maxi(1, int(_num(x[1])) + 1)
+				var t := _owner(scope)
+				if id != "" and t != "":
+					events.send(id, t, int(scope.get("pid", -1)) if k == "province_event" else -1,
+							root if root != t else from, days)
 			return
 	if k in ITER:
 		if v is Array:
