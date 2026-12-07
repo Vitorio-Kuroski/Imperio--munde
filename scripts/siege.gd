@@ -13,7 +13,12 @@ extends RefCounted
 ##    SIEGE_MEMORY (11). Uma batalha na província não desfaz o cerco.
 ##  - Ocupada, `War.controller[pid]` passa ao país do exército (a província de um aliado volta ao
 ##    dono). Província própria ocupada pelo inimigo é retomada do mesmo jeito.
-##  - Ainda sem zona de controle, assalto, bloqueio naval e generais.
+##  - Brecha (HINT_BREACH_TEXT): um dado 14 abre uma brecha (+1, até MAX_BREACH 3), que soma ao dado
+##    das fases seguintes (APROXIMAÇÃO: o EU4 também dá brecha por artilharia/forte obsoleto, regra do motor).
+##    Barragem de artilharia (`barrage`, ORDER_ARTILLERY_BARRAGE_IRO): PS_ARTILLERY_BARRAGE (50) mil ×
+##    (1 + artillery_barrage_cost), cria a brecha; precisa de artilharia no cerco (APROXIMAÇÃO: o EU4
+##    pede artilharia ≥ nível do forte) e sem brecha (NOAB_ALREADY_BREACH).
+##  - Ainda sem zona de controle, assalto e bloqueio naval.
 
 signal captured(pid: int, by: String, from: String)
 
@@ -21,7 +26,7 @@ var map: MapView
 var clock: GameClock
 var army: Army
 var war: War
-var sieges := {}                  # pid -> {tag, days, status, level}
+var sieges := {}                  # pid -> {tag, days, status, level, last_roll, breach}
 var mothballed := {}              # pid -> true: forte desativado (sem manutenção)
 var power: MonarchPower           # main.gd define (desativar avisa a economia)
 var economy: Economy              # main.gd define (IA desativa fortes no vermelho)
@@ -213,7 +218,7 @@ func _on_day() -> void:
 			sieges.erase(pid)
 			continue
 		if not sieges.has(pid):
-			sieges[pid] = {"tag": tag, "days": 0, "status": 0, "level": lvl, "last_roll": 0}
+			sieges[pid] = {"tag": tag, "days": 0, "status": 0, "level": lvl, "last_roll": 0, "breach": 0}
 		var s: Dictionary = sieges[pid]
 		s["days"] = int(s["days"]) + 1
 		var phase := _rule("days_per_siege_phase", 30)
@@ -224,7 +229,7 @@ func _on_day() -> void:
 		if int(s["days"]) % int(phase) != 0:
 			continue
 		var roll := _rng.randi_range(1, 14)
-		var bonus := mini(5, art / maxi(1, lvl))
+		var bonus := mini(5, art / maxi(1, lvl)) + int(s.get("breach", 0))
 		if leaders:
 			var ids := []
 			for a in list:
@@ -234,6 +239,8 @@ func _on_day() -> void:
 				best = maxi(best, int(leaders.of_army(id).get("siege", 0)))
 			bonus += best
 		s["last_roll"] = roll
+		if roll == 14:
+			s["breach"] = mini(int(Eu4Data.define("NMilitary", "MAX_BREACH", 3)), int(s.get("breach", 0)) + 1)
 		if roll + int(s["status"]) + bonus >= int(_rule("siege_win", 20)):
 			_capture(pid, tag)
 		else:
@@ -247,6 +254,69 @@ func _on_day() -> void:
 			elif roll >= 6:
 				add = int(_rule("siege_bonus_supplies_shortage", 1))
 			s["status"] = mini(int(_rule("siege_memory", 11)), int(s["status"]) + add)
+
+
+# ------------------------------------------------------------------ brecha e barragem
+func artillery_at(pid: int, tag: String) -> int:
+	var n := 0
+	for a in army.armies_at(pid):
+		if a["tag"] == tag:
+			n += army.count(a, "artillery")
+	return n
+
+
+func barrage_cost(tag: String) -> int:
+	return int(round(float(Eu4Data.define("NCountry", "PS_ARTILLERY_BARRAGE", 50))
+			* maxf(0.0, 1.0 + (power.power_cost(tag, "artillery_barrage_cost") if power else 0.0))))
+
+
+func why_not_barrage(tag: String, pid: int) -> String:
+	var s: Dictionary = sieges.get(pid, {})
+	if s.is_empty() or s["tag"] != tag:
+		return Loc.s("Não estamos cercando aqui", "We are not besieging here")
+	if int(s["level"]) <= 0:
+		return Loc.s("A província não tem forte", "The province has no fort")
+	if int(s.get("breach", 0)) > 0:
+		return Loc.t("NOAB_ALREADY_BREACH", "O forte já tem uma brecha.")
+	if artillery_at(pid, tag) <= 0:
+		return Loc.s("Precisa de artilharia no cerco", "Needs artillery in the siege")
+	if power and power.points(tag, "mil") < barrage_cost(tag):
+		return Loc.s("Pontos militares insuficientes (%d)", "Not enough military power (%d)") % barrage_cost(tag)
+	return ""
+
+
+func barrage(tag: String, pid: int) -> bool:
+	if why_not_barrage(tag, pid) != "":
+		return false
+	power.state[tag]["points"]["mil"] -= barrage_cost(tag)
+	sieges[pid]["breach"] = 1
+	return true
+
+
+## Chance de a próxima fase tomar o forte: dados 1–14 com dado + situação + artilharia + general +
+## brecha ≥ SIEGE_WIN.
+func win_chance(pid: int) -> float:
+	var s: Dictionary = sieges.get(pid, {})
+	if s.is_empty():
+		return 0.0
+	if int(s["level"]) <= 0:
+		return 1.0
+	var need: int = int(_rule("siege_win", 20)) - int(s["status"]) - bonus_parts(pid).reduce(func(acc, x): return acc + int(x[1]), 0)
+	return clampf(float(15 - maxi(1, need)) / 14.0, 0.0, 1.0)
+
+
+## Parcelas do dado: [[chave, valor]] — artilharia, general, brecha.
+func bonus_parts(pid: int) -> Array:
+	var s: Dictionary = sieges.get(pid, {})
+	if s.is_empty():
+		return []
+	var lvl := maxi(1, int(s["level"]))
+	var best := 0
+	if leaders:
+		for a in army.armies_at(pid):
+			if a["tag"] == s["tag"]:
+				best = maxi(best, int(leaders.of_army(int(a["id"])).get("siege", 0)))
+	return [["artillery", mini(5, artillery_at(pid, s["tag"]) / lvl)], ["leader", best], ["breach", int(s.get("breach", 0))]]
 
 
 func _capture(pid: int, tag: String) -> void:

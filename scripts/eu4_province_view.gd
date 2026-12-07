@@ -14,6 +14,7 @@ extends Control
 
 signal closed
 signal owner_requested(tag: String)
+signal siege_requested(pid: int)           # open_siege_window: janela de cerco
 signal diplomacy_requested(tag: String)   # botão Diplomacia da província de outro país
 
 ## Elementos do .gui que aparecem (os outros e as janelas sem nenhum deles ficam escondidos).
@@ -24,7 +25,7 @@ const KEEP := ["provinceview_bg", "provinceview_foreign_bg", "trade_icon", "mili
 		"unrest_value", "local_autonomy_title", "local_autonomy_value", "inc_autonomy_button", "dec_autonomy_button",
 		"sailor", "sailor_value", "building_fort", "no_building_fort", "province_view_fort_nr_bg", "fort_number",
 		"maintenance_icon", "fort_maintenance_checkbox", "defensiveness_icon", "defensiveness_value",
-		"garrison_value", "select_allied_objective", "shield", "country_name", "opinion_box", "government_type_icon",
+		"garrison_value", "open_siege_window", "select_allied_objective", "shield", "country_name", "opinion_box", "government_type_icon",
 		"miltech_icon", "miltech_value", "button_diploaction",
 		"tax_base_icon", "tax_base_value", "prod_base_icon", "prod_base_value", "mp_base_icon", "mp_base_value",
 		"development_icon", "development_value", "tax", "tax_value", "production", "production_value", "total",
@@ -170,6 +171,11 @@ func setup(g: Eu4Gui, m: MapView, inst: Institutions) -> bool:
 			if siege and power and pid >= 0:
 				siege.set_mothballed(power.player, pid, not siege.mothballed.has(pid))
 				show_province(pid))
+	var sb := _n("open_siege_window") as BaseButton
+	if sb:
+		sb.pressed.connect(func():
+			if pid >= 0:
+				siege_requested.emit(pid))
 	_txt("select_allied_objective", Loc.t("NO_OBJECTIVE", "Sem objetivo"))
 	for kind in [["tax_base_increase_button", "tax"], ["prod_base_increase_button", "production"],
 			["mp_base_increase_button", "manpower"]]:
@@ -678,6 +684,8 @@ func show_province(id: int) -> void:
 		fcb.tooltip_text = Loc.t("FORT_MAINTENANCE_MODIFIER", "Manutenção do forte") + ": " + (
 				Loc.s("desativado", "mothballed") if siege.mothballed.has(id) else Loc.s("mantido", "maintained")) \
 				+ ("\n" + why if why != "" else "")
+	_show("open_siege_window", siege != null and not siege.siege_at(id).is_empty())
+	_tip("open_siege_window", Loc.t("OPEN_SIEGE_VIEW", "Abrir a janela de cerco"))
 	_show("province_view_fort_nr_bg", lvl > 0)
 	_show("fort_number", lvl > 0)
 	_txt("fort_number", str(lvl))

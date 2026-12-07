@@ -40,6 +40,7 @@ var policies := Policies.new()        # políticas (aba Decisões e Políticas)
 var effects := Eu4Effects.new()       # efeitos do EU4 (decisões), flags e modificadores de país
 var peace := Peace.new()
 var peace_view: Eu4PeaceView        # tela de paz do EU4
+var siege_view: Eu4SiegeView        # janela de cerco do EU4
 var frontend: Eu4Frontend
 var main_menu: Eu4MainMenu          # menu principal do EU4 (primeira tela)
 var map_names: MapNames            # nomes dos países e províncias no mapa
@@ -311,7 +312,7 @@ var gui_design_height := EU4_GUI_HEIGHT
 func _apply_gui_scale() -> void:
 	var vp := get_viewport().get_visible_rect().size
 	gui_scale = clampf(vp.y / gui_design_height, 0.5, 3.0)
-	for c in [eu4_hud, province_view, country_view, macro_builder, unit_panel, peace_view, frontend, main_menu]:
+	for c in [eu4_hud, province_view, country_view, macro_builder, unit_panel, peace_view, siege_view, frontend, main_menu]:
 		if c:
 			c.set_anchors_preset(Control.PRESET_TOP_LEFT)
 			c.position = Vector2.ZERO
@@ -470,6 +471,23 @@ func _setup_eu4_hud() -> void:
 	else:
 		peace_view.queue_free()
 		peace_view = null
+	siege_view = Eu4SiegeView.new()
+	ui.add_child(siege_view)
+	if siege_view.setup(g, map, siege, army, war):
+		siege_view.message.connect(_toast)
+		siege_view.province_requested.connect(_show_province)
+		siege_view.army_requested.connect(_select_army)
+		clock.day_passed.connect(func(): siege_view.refresh())
+		if province_view:
+			province_view.siege_requested.connect(func(pid: int):
+				siege_view.player = player_tag
+				for c in [country_view, province_view, macro_builder, peace_view]:
+					if c:
+						c.hide()
+				siege_view.open(pid))
+	else:
+		siege_view.queue_free()
+		siege_view = null
 	_setup_frontend(g)
 	unit_panel = Eu4UnitPanel.new()
 	ui.add_child(unit_panel)
