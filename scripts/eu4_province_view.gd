@@ -588,7 +588,7 @@ func show_province(id: int) -> void:
 			if sh:
 				sh.set_flag(_flag(t))
 				sh.tooltip_text = ("%s: %s" % [Loc.t("CLAIMS", "Reivindicação") if t in claims and not (t in cores) else Loc.t("CORE", "Núcleo"),
-						map.countries.get(t, {}).get("name", t)])
+						map.country_name(t)])
 			item.custom_minimum_size = Vector2(26, 30)
 			box2.add_child(item)
 	if unrest and not foreign:

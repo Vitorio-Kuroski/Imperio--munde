@@ -33,9 +33,12 @@ func setup(m: MapView, c: GameClock, pw: MonarchPower, a: Army, w: War) -> void:
 
 func _on_day() -> void:
 	_tick += 1
-	if _tick % EVERY_DAYS != 0 or war.wars.is_empty():
+	if _tick % EVERY_DAYS != 0 or (war.wars.is_empty() and war.rebel_wars.is_empty()):
 		return
 	var tags := {}
+	for t in war.rebel_wars:              # donos com rebeldes caçam os exércitos deles
+		if t != power.player:
+			tags[t] = true
 	for w in war.wars.values():
 		for t in w["attackers"] + w["defenders"]:
 			if t != power.player:
@@ -43,6 +46,29 @@ func _on_day() -> void:
 	for t in tags:
 		for a in army.armies_of(t):
 			_think(a)
+	for a in army.armies_of(War.REBELS):
+		_think_rebel(a)
+
+
+## Rebeldes: vão cercar a província do país deles mais perto que ainda não controlam (onde a força
+## basta para o cerco).
+func _think_rebel(a: Dictionary) -> void:
+	if not _idle(a):
+		return
+	var o: String = a.get("rebel_of", "")
+	if o == "":
+		return
+	var here := _center(int(a["loc"]))
+	var mine := army.strength(a)
+	var targets := []
+	for p in map.provinces_of(o):
+		var pid := int(p["id"])
+		if war.controller_of(pid) == War.REBELS:
+			continue
+		if army.siege and mine < 3.0 * army.siege.garrison(pid):
+			continue
+		targets.append(pid)
+	_go(a, targets, here)
 
 
 func _idle(a: Dictionary) -> bool:

@@ -20,6 +20,8 @@ var diplomacy: Diplomacy
 var wars := {}                    # id -> {id, name, attackers, defenders, start, battle_score}
 var controller := {}              # pid -> tag que ocupa
 var truces := {}                  # "A|B" (ordenado) -> data AAAAMMDD em que a trégua acaba
+var rebel_wars := {}              # dono -> true: há rebeldes (tag REBELS) levantados contra ele
+const REBELS := "REB"             # tag dos exércitos rebeldes (no EU4 "REB")
 var army: Army                    # main.gd define (paz: exércitos voltam para casa)
 var _next := 1
 var _start_unix := 0               # data de início do jogo (DAYS_TO_DECLARE_WAR conta a partir dela)
@@ -57,6 +59,9 @@ func at_war(tag: String) -> bool:
 ## Países em alguma guerra (tag -> true): só os exércitos deles podem lutar ou cercar.
 func tags_at_war() -> Dictionary:
 	var out := {}
+	for t in rebel_wars:              # rebeldes: inimigos sem ser guerra (cercos e batalhas valem)
+		out[t] = true
+		out[REBELS] = true
 	for w in wars.values():
 		for t in w["attackers"]:
 			out[t] = true
@@ -69,6 +74,10 @@ func tags_at_war() -> Dictionary:
 func hostile(a: String, b: String) -> bool:
 	if a == b or a == "" or b == "":
 		return false
+	if a == REBELS:
+		return rebel_wars.has(b)
+	if b == REBELS:
+		return rebel_wars.has(a)
 	for w in wars.values():
 		if (a in w["attackers"] and b in w["defenders"]) or (a in w["defenders"] and b in w["attackers"]):
 			return true
@@ -77,6 +86,10 @@ func hostile(a: String, b: String) -> bool:
 
 func enemies_of(tag: String) -> Array:
 	var out := []
+	if tag == REBELS:
+		return rebel_wars.keys()
+	if rebel_wars.has(tag):
+		out.append(REBELS)
 	for w in wars.values():
 		if tag in w["attackers"]:
 			out.append_array(w["defenders"])

@@ -25,6 +25,11 @@ var _st := {}                          # modificador estático -> {chave: númer
 var clock: GameClock
 var cultures: Cultures                 # main.gd define (agitação de cultura rebaixada)
 var nationalism := {}                  # pid -> ano (fracionário) em que o separatismo acaba
+var rebels: Rebels                     # main.gd define (progresso da revolta na dica)
+var _batch := {}                       # pid -> regimentos do dono ali (`begin_batch`, contas em lote)
+var _batching := false
+var _bg := {}                          # em lote: dono -> global_unrest
+var _btol := {}                        # em lote: "dono|religião" -> tolerância
 
 
 func setup(m: MapView, pw: MonarchPower, rel: Religion, a: Army, aut: Autonomy) -> void:
@@ -85,7 +90,13 @@ func parts(pid: int) -> Array:
 	if o == "" or p.get("sea", false):
 		return out
 	var c: Dictionary = map.countries.get(o, {})
-	var g := power.modifier(o, "global_unrest")
+	var g := 0.0
+	if _batching:                     # em lote: o que é do país vale para todas as províncias dele
+		if not _bg.has(o):
+			_bg[o] = power.modifier(o, "global_unrest")
+		g = _bg[o]
+	else:
+		g = power.modifier(o, "global_unrest")
 	if g != 0.0:
 		out.append([Loc.modifier("global_unrest"), g])
 	var l := map.building_mod(p, "local_unrest")
@@ -93,7 +104,14 @@ func parts(pid: int) -> Array:
 		out.append([Loc.modifier("local_unrest"), l])
 	var rid: String = p.get("religion", "")
 	if rid != "":
-		var tol := tolerance(o, rid)
+		var tol := 0.0
+		if _batching:
+			var k := o + "|" + rid
+			if not _btol.has(k):
+				_btol[k] = tolerance(o, rid)
+			tol = _btol[k]
+		else:
+			tol = tolerance(o, rid)
 		var r := tol * (_s("tolerance", "local_unrest", -1.0) if tol > 0.0 else _s("intolerance", "local_unrest", -1.25))
 		if r != 0.0:
 			out.append([Loc.t("RELIGIOUS_TOLERANCE", Loc.s("Tolerância religiosa", "Religious tolerance")), r])
@@ -109,9 +127,12 @@ func parts(pid: int) -> Array:
 				_s("active_missionary", "local_unrest", 6.0)])
 	if army:
 		var n := 0
-		for a in army.armies_at(pid):
-			if a["tag"] == o:
-				n += a["regs"].size()
+		if _batching:
+			n = int(_batch.get(pid, 0))
+		else:
+			for a in army.armies_at(pid):
+				if a["tag"] == o:
+					n += a["regs"].size()
 		if n > 0:
 			out.append([Loc.t("friendly_regiments", Loc.s("Regimentos amigos", "Friendly regiments")),
 					n * _s("friendly_regiments", "local_unrest", -1.0)])
@@ -126,6 +147,66 @@ func parts(pid: int) -> Array:
 	return out
 
 
+## Agitação só em número, para contas em lote (`begin_batch`; mesmas parcelas de `parts`, sem textos).
+func fast(pid: int) -> float:
+	var p: Dictionary = map.provinces[pid]
+	var o: String = p.get("owner", "")
+	if o == "" or p.get("sea", false):
+		return 0.0
+	if not _bg.has(o):
+		_bg[o] = power.modifier(o, "global_unrest")
+	var v: float = _bg[o]
+	if not p.get("buildings", []).is_empty() or not p.get("modifiers", []).is_empty():
+		v += map.building_mod(p, "local_unrest")
+	var rid: String = p.get("religion", "")
+	if rid != "":
+		var k := o + "|" + rid
+		if not _btol.has(k):
+			var tol := tolerance(o, rid)
+			_btol[k] = tol * (_s("tolerance", "local_unrest", -1.0) if tol > 0.0 else _s("intolerance", "local_unrest", -1.25))
+		v += float(_btol[k])
+	var cul: String = p.get("culture", "")
+	if cul != "":
+		var ck := o + "#" + cul
+		if not _btol.has(ck):
+			var c: Dictionary = map.countries.get(o, {})
+			var x := 0.0
+			if cul != c.get("primary_culture", "") and not (cul in c.get("accepted_cultures", [])):
+				x += _s("non_accepted_culture", "local_unrest", 2.0)
+			if cultures and cultures.recently_demoted(o, cul):
+				x += _s("accepted_culture_demoted", "local_unrest", 5.0)
+			_btol[ck] = x
+		v += float(_btol[ck])
+	if religion and religion.missions.has(o) and religion.missions[o].has(pid):
+		v += _s("active_missionary", "local_unrest", 6.0)
+	v += int(_batch.get(pid, 0)) * _s("friendly_regiments", "local_unrest", -1.0)
+	if nationalism.has(pid):
+		v += _s("nationalism", "local_unrest", 0.5) * years_left(pid)
+	if autonomy and autonomy._locked.has(pid):
+		var ch: Variant = autonomy.recent_change(pid)
+		if ch != null:
+			v += _s("autonomy_increased" if ch else "autonomy_decreased", "local_unrest", -10.0 if ch else 10.0)
+	return v
+
+
+## Contas de muitas províncias seguidas (`Rebels`): conta os regimentos do dono por província uma vez.
+func begin_batch() -> void:
+	_batch.clear()
+	if army:
+		for a in army.armies.values():
+			var pid := int(a["loc"])
+			if map.provinces[pid].get("owner", "") == a["tag"]:
+				_batch[pid] = int(_batch.get(pid, 0)) + a["regs"].size()
+	_batching = true
+
+
+func end_batch() -> void:
+	_batching = false
+	_batch.clear()
+	_bg.clear()
+	_btol.clear()
+
+
 ## Agitação da província (pode ser negativa, como no EU4).
 func of(pid: int) -> float:
 	var s := 0.0
@@ -138,4 +219,6 @@ func tooltip(pid: int) -> String:
 	var t := Loc.t("UNREST", Loc.s("Agitação", "Unrest")) + ": " + AdvisorsWindow._n(of(pid))
 	for x in parts(pid):
 		t += "\n%s: %s" % [x[0], AdvisorsWindow._n(float(x[1]), true)]
+	if rebels and rebels.progress_text(pid) != "":
+		t += "\n" + rebels.progress_text(pid)
 	return t

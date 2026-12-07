@@ -55,6 +55,7 @@ var countries: Dictionary = {}     # tag -> dict
 var country_index: Dictionary = {} # tag -> 1..N (0 = sem dono)
 var cultures: Dictionary = {}      # id -> dict (name, group, color)
 var culture_index: Dictionary = {} # id -> 1..N (0 = nenhuma)
+var extra_flags: Dictionary = {}  # tag sem país (REB, PIR) -> posição no atlas de bandeiras
 var religions: Dictionary = {}     # id -> dict (name, group, color); vazio se o mapa não tiver religiões
 var religion_index: Dictionary = {} # id -> 1..N (0 = nenhuma)
 var trade_goods: Dictionary = {}   # id -> dict (name, color, price); vazio se o mapa não tiver produtos
@@ -216,6 +217,7 @@ func load_map(map_scale: float) -> void:
 	celestial_emperor = data.get("celestial_emperor", "")
 	wars = data.get("wars", [])
 	icons = data.get("icons", {})
+	extra_flags = data.get("extra_flags", {})
 	centers_of_trade = data.get("centers_of_trade", [])
 	trade_rules = data.get("trade_rules", {})
 	advisors = data.get("advisors", [])
@@ -363,11 +365,21 @@ func terrain_name(label: String) -> String:
 
 
 ## Bandeira do país (null se não houver bandeiras importadas).
+## Nome do país; para quem não é país (REB, PIR) o nome da localização ("Rebels").
+func country_name(tag: String) -> String:
+	if countries.has(tag):
+		return str(countries[tag].get("name", tag))
+	return Loc.t(tag, Loc.s("Rebeldes", "Rebels") if tag == "REB" else tag)
+
+
 func flag_texture(tag: String) -> Texture2D:
-	if _flags_tex == null or not countries.has(tag) or not countries[tag].has("flag"):
+	if _flags_tex == null:
+		return null
+	var has: bool = countries.has(tag) and countries[tag].has("flag")
+	if not has and not extra_flags.has(tag):        # REB/PIR: bandeiras sem país (map.json extra_flags)
 		return null
 	if not _flag_cache.has(tag):
-		var i := int(countries[tag]["flag"])
+		var i := int(countries[tag]["flag"]) if has else int(extra_flags[tag])
 		var at := AtlasTexture.new()
 		at.atlas = _flags_tex
 		at.region = Rect2((i % Eu4Importer.FLAGS_PER_ROW) * Eu4Importer.FLAG_SIZE,

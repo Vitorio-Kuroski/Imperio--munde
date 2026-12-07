@@ -28,6 +28,7 @@ var succession := Succession.new()
 var cultures := Cultures.new()
 var autonomy := Autonomy.new()
 var unrest := Unrest.new()
+var rebels := Rebels.new()
 var cores := Cores.new()
 var siege := Siege.new()
 var war_ai := WarAI.new()
@@ -361,6 +362,9 @@ func _setup_eu4_hud() -> void:
 	province_view.autonomy = autonomy
 	unrest.clock = clock
 	unrest.setup(map, power, religion, army, autonomy)
+	rebels.setup(map, clock, power, army, war, unrest)
+	unrest.rebels = rebels
+	rebels.notice.connect(_toast)
 	unrest.cultures = cultures
 	province_view.cultures = cultures
 	province_view.unrest = unrest
@@ -1288,7 +1292,7 @@ func _on_peace_offered(deal: Dictionary) -> void:
 func _on_captured(pid: int, by: String, from: String) -> void:
 	if player_tag == "" or not (by == player_tag or from == player_tag or map.provinces[pid]["owner"] == player_tag):
 		return
-	_toast(Loc.s("%s caiu para %s", "%s fell to %s") % [map.provinces[pid]["name"], map.countries.get(by, {}).get("name", by)])
+	_toast(Loc.s("%s caiu para %s", "%s fell to %s") % [map.provinces[pid]["name"], map.country_name(by)])
 	_refresh_unit_panel()
 
 

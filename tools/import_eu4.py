@@ -1090,6 +1090,9 @@ def ids_in_block(text, name):
 FLAG_SIZE, FLAGS_PER_ROW = 64, 32
 
 
+EXTRA_FLAGS = ["REB", "PIR"]      # bandeiras de gfx/flags que não são de países (rebeldes, piratas)
+
+
 def make_flags(root, countries):
     """Atlas assets/eu4/flags.png com as bandeiras (na ordem dos paises); o pais ganha "flag" = posicao."""
     out = "assets/eu4/flags.png"
@@ -1102,9 +1105,11 @@ def make_flags(root, countries):
                 if re.fullmatch(r"[A-Za-z0-9]{3}\.tga", f):
                     found.setdefault(f[:3].upper(), os.path.join(d, f))
     with_flag = [c for c in countries if c["tag"] in found]
+    extra_tags = [t for t in EXTRA_FLAGS if t in found]
+    extra = {}
     if not with_flag:
-        return
-    rows = (len(with_flag) + FLAGS_PER_ROW - 1) // FLAGS_PER_ROW
+        return extra
+    rows = (len(with_flag) + len(extra_tags) + FLAGS_PER_ROW - 1) // FLAGS_PER_ROW
     atlas = Image.new("RGBA", (FLAGS_PER_ROW * FLAG_SIZE, rows * FLAG_SIZE))
     n = 0
     for c in with_flag:
@@ -1116,7 +1121,16 @@ def make_flags(root, countries):
         atlas.paste(img, ((n % FLAGS_PER_ROW) * FLAG_SIZE, (n // FLAGS_PER_ROW) * FLAG_SIZE))
         c["flag"] = n
         n += 1
+    for t in extra_tags:            # bandeiras de quem não é país (rebeldes, piratas)
+        try:
+            img = Image.open(found[t]).convert("RGB").convert("RGBA").resize((FLAG_SIZE, FLAG_SIZE), Image.LANCZOS)
+        except OSError:
+            continue
+        atlas.paste(img, ((n % FLAGS_PER_ROW) * FLAG_SIZE, (n // FLAGS_PER_ROW) * FLAG_SIZE))
+        extra[t] = n
+        n += 1
     atlas.save(out, optimize=True)
+    return extra
 
 
 ICON_SIZE, ICONS_PER_ROW = 48, 32
@@ -2169,7 +2183,7 @@ def main():
     country_of = {c["tag"]: c for c in countries}
 
     # ---------------------------------------------------------- bandeiras (gfx/flags/TAG.tga)
-    make_flags(root, countries)
+    extra_flags = make_flags(root, countries) or {}
     make_ui(root)
     make_gui(root)
     make_extra_gfx(root)
@@ -2247,7 +2261,8 @@ def main():
                    "opinion_modifiers": opinion_modifiers, "casus_belli": casus_belli, "war_goals": war_goals,
                    "diplomacy_data": diplomacy_data, "map_textures": map_tex, "rivers": river_vec,
                    "institutions": institutions, "diplomacy": diplomacy, "emperor": emperor,
-                   "celestial_emperor": celestial, "wars": wars, "icons": icons, "provinces": provinces},
+                   "celestial_emperor": celestial, "wars": wars, "icons": icons, "extra_flags": extra_flags,
+                   "provinces": provinces},
                   f, ensure_ascii=False, separators=(",", ":"))
 
     print("Gravando todos os scripts do EU4 (data/eu4/eu4data)...", flush=True)

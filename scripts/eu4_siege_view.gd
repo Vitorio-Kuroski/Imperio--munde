@@ -132,7 +132,7 @@ func _shield(n: String, tag: String) -> void:
 		var ft := map.flag_texture(tag)
 		var img := ft.get_image() if ft else null
 		b.set_flag(ImageTexture.create_from_image(img) if img else null)
-	b.tooltip_text = str(map.countries.get(tag, {}).get("name", tag))
+	b.tooltip_text = map.country_name(tag)
 
 
 ## Há cerco nesta província (para o botão da tela da província).

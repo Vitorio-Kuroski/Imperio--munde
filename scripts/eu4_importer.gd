@@ -847,7 +847,7 @@ func _import() -> String:
 
 	# ---- map.json
 	_set_status("Gravando os dados...")
-	_make_flags(countries)
+	var extra_flags := _make_flags(countries)
 	_make_ui()
 	_make_gui()
 	_extra_gfx()
@@ -947,7 +947,8 @@ func _import() -> String:
 			"centers_of_trade": trade[0], "trade_rules": trade[1], "opinion_modifiers": _opinions(),
 			"casus_belli": cbw[0], "war_goals": cbw[1], "diplomacy_data": _diplomacy_data(), "map_textures": map_tex, "rivers": river_vec,
 			"institutions": institutions, "diplomacy": diplomacy, "emperor": emperor,
-			"celestial_emperor": celestial, "wars": wars, "icons": icons, "provinces": provinces}))
+			"celestial_emperor": celestial, "wars": wars, "icons": icons, "extra_flags": extra_flags,
+			"provinces": provinces}))
 	f.close()
 	var err := _all_data()
 	if err != "":
@@ -1844,17 +1845,25 @@ const FLAGS_PER_ROW := 32
 
 ## Bandeiras (gfx/flags/TAG.tga) num único atlas user://eu4/flags.png (FLAG_SIZE px cada, na ordem dos
 ## países); cada país com bandeira ganha "flag" = posição no atlas.
-func _make_flags(countries: Array) -> void:
+const EXTRA_FLAGS := ["REB", "PIR"]   # bandeiras de gfx/flags que não são de países (rebeldes, piratas)
+
+
+func _make_flags(countries: Array) -> Dictionary:
 	if FileAccess.file_exists(OUT_DIR + "/flags.png"):
 		DirAccess.remove_absolute(OUT_DIR + "/flags.png")
 	var with_flag := []
 	for c in countries:
 		if _index.has("gfx/flags/%s.tga" % c["tag"]):
 			with_flag.append(c)
+	var extra_tags := []
+	for t in EXTRA_FLAGS:
+		if _index.has("gfx/flags/%s.tga" % t):
+			extra_tags.append(t)
+	var extra := {}
 	if with_flag.is_empty():
-		return
+		return extra
 	_set_status("Lendo as bandeiras...")
-	var rows := (with_flag.size() + FLAGS_PER_ROW - 1) / FLAGS_PER_ROW
+	var rows := (with_flag.size() + extra_tags.size() + FLAGS_PER_ROW - 1) / FLAGS_PER_ROW
 	var atlas := Image.create(FLAGS_PER_ROW * FLAG_SIZE, rows * FLAG_SIZE, false, Image.FORMAT_RGBA8)
 	var n := 0
 	for c in with_flag:
@@ -1868,7 +1877,19 @@ func _make_flags(countries: Array) -> void:
 				Vector2i((n % FLAGS_PER_ROW) * FLAG_SIZE, (n / FLAGS_PER_ROW) * FLAG_SIZE))
 		c["flag"] = n
 		n += 1
+	for t in extra_tags:               # bandeiras de quem não é país (rebeldes, piratas)
+		var img := Image.new()
+		if img.load_tga_from_buffer(_bytes("gfx/flags/%s.tga" % t)) != OK:
+			continue
+		img.convert(Image.FORMAT_RGB8)
+		img.convert(Image.FORMAT_RGBA8)
+		img.resize(FLAG_SIZE, FLAG_SIZE, Image.INTERPOLATE_LANCZOS)
+		atlas.blit_rect(img, Rect2i(0, 0, FLAG_SIZE, FLAG_SIZE),
+				Vector2i((n % FLAGS_PER_ROW) * FLAG_SIZE, (n / FLAGS_PER_ROW) * FLAG_SIZE))
+		extra[t] = n
+		n += 1
 	atlas.save_png(OUT_DIR + "/flags.png")
+	return extra
 
 
 const ICON_SIZE := 48
