@@ -7,10 +7,12 @@ extends RefCounted
 ##  3. senão, se o seu lado não for muito mais fraco (≥ 0,8× os homens do inimigo), vai cercar a
 ##     província inimiga mais perto que ainda não ocupou, evitando exércitos muito mais fortes;
 ##  4. senão fica onde está.
+## Usa marcha forçada quando pode e sobram pontos mil (`_force_march`).
 ## Não junta exércitos, não usa frota e não pede paz.
 
 const EVERY_DAYS := 5
 const CANDIDATES := 12            # quantas províncias mais perto testam o caminho
+const AI_FORCE_MARCH_RESERVE := 100   # pontos mil guardados antes de usar marcha forçada
 
 var map: MapView
 var clock: GameClock
@@ -120,5 +122,15 @@ func _go(a: Dictionary, targets: Array, here: Vector2) -> bool:
 		if pid == int(a["loc"]):
 			return true                       # já está lá (vai cercar/lutar)
 		if army.move(int(a["id"]), pid):
+			_force_march(a)
 			return true
 	return false
+
+
+## Marcha forçada da IA (APROXIMAÇÃO da decisão do motor): liga quando pode e os pontos mil cobrem
+## o caminho todo guardando AI_FORCE_MARCH_RESERVE; desliga quando não cobrem.
+func _force_march(a: Dictionary) -> void:
+	var tag: String = a["tag"]
+	var want: bool = army.may_force_march(tag) and power.points(tag, "mil") 			>= AI_FORCE_MARCH_RESERVE + army.force_march_cost(tag) * a["path"].size()
+	if want != bool(a.get("force_march", false)):
+		army.toggle_force_march(int(a["id"]))
