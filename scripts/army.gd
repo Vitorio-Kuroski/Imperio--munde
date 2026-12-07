@@ -491,6 +491,31 @@ func _known_or_enemy(tag: String, pid: int) -> bool:
 	return o != "" and war != null and war.hostile(tag, o)
 
 
+## Província de terra desconhecida mais perto (em passos) que o país alcança de `from` andando por terra
+## onde pode entrar; -1 se não houver (busca em largura; IA dos conquistadores).
+func nearest_unknown(tag: String, from: int, max_steps := 60) -> int:
+	if discovery == null or not _astar.has_point(from):
+		return -1
+	var known := discovery.known_of(tag)
+	var ok := allowed_owners(tag)
+	var seen := {from: 0}
+	var q := [from]
+	var i := 0
+	while i < q.size():
+		var x: int = q[i]
+		i += 1
+		if int(seen[x]) >= max_steps:
+			continue
+		for n in _astar.get_point_connections(x):
+			if seen.has(n) or not ok.has(map.provinces[n]["owner"]):
+				continue
+			if known[n] == 0:
+				return n
+			seen[n] = int(seen[x]) + 1
+			q.append(n)
+	return -1
+
+
 ## Zona de controle (PROVINCE_IN_HOSTILE_FORT_ZONE_OF_CONTROL): províncias de terra vizinhas de um forte
 ## ativo (fort_level das construções, sem o +1 da capital nem os desativados) cujo controlador é hostil ao
 ## país. Entre duas províncias da zona não se anda (só para fora dela, para o forte ou de volta à província

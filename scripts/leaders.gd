@@ -509,6 +509,7 @@ func _on_month() -> void:
 func _ai() -> void:
 	if war == null:
 		return
+	_ai_explore()
 	var per := int(_d("NAI", "REGIMENTS_PER_GENERAL", 15))
 	for t in war.tags_at_war():
 		if t == power.player:
@@ -528,3 +529,44 @@ func _ai() -> void:
 			if f.is_empty():
 				break
 			assign(int(f["id"]), int(a["id"]))
+
+
+## IA dos conquistadores (APROXIMAÇÃO das prioridades do EU4): o exército com conquistador parado anda até a
+## Terra Incógnita alcançável mais perto; uma vez por ano (cada país no seu mês), quem pode explorar, está em
+## paz, não tem conquistador e alcança Terra Incógnita por terra recruta um (com 100 mil de sobra) e o põe no
+## menor exército sem general, separado (`Army.split`) até ter no máximo REGIMENTS_FOR_CONQUISTADOR (5) regimentos.
+func _ai_explore() -> void:
+	for l in leaders.values():
+		if l["type"] != "conquistador" or l["tag"] == power.player or int(l["army"]) < 0:
+			continue
+		var a: Dictionary = army.armies.get(int(l["army"]), {})
+		if a.is_empty() or not a["path"].is_empty() or war.at_war(l["tag"]):
+			continue
+		var t := army.nearest_unknown(l["tag"], int(a["loc"]))
+		if t >= 0:
+			army.move(int(a["id"]), t)
+	var m := clock.month - 1
+	var maxr := int(_d("NAI", "REGIMENTS_FOR_CONQUISTADOR", 5))
+	for t in power.state:
+		if t == power.player or absi(hash(t + "conq")) % 12 != m or war.at_war(t) or not may_explore(t):
+			continue
+		var has := false
+		for l in of(t):
+			if l["type"] == "conquistador":
+				has = true
+		if has or power.points(t, "mil") < conquistador_cost(t) + 100:
+			continue
+		var small := {}
+		for a in army.armies.values():
+			if a["tag"] == t and of_army(int(a["id"])).is_empty() and (small.is_empty() or a["regs"].size() < small["regs"].size()):
+				small = a
+		if small.is_empty() or army.nearest_unknown(t, int(small["loc"])) < 0:
+			continue
+		while small["regs"].size() > maxr:          # separa até REGIMENTS_FOR_CONQUISTADOR
+			var b := army.split(int(small["id"]))
+			if b.is_empty():
+				break
+			small = b
+		var id := recruit_conquistador(t)
+		if id >= 0:
+			assign(id, int(small["id"]))
