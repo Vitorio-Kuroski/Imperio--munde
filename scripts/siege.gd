@@ -24,6 +24,8 @@ var war: War
 var sieges := {}                  # pid -> {tag, days, status, level}
 var mothballed := {}              # pid -> true: forte desativado (sem manutenção)
 var power: MonarchPower           # main.gd define (desativar avisa a economia)
+var economy: Economy              # main.gd define (IA desativa fortes no vermelho)
+var diplomacy: Diplomacy          # main.gd define (fronteiras amigas da IA)
 var leaders: Leaders              # main.gd define (pontos de cerco do general somam ao dado)
 var _rules := {}
 var _rng := RandomNumberGenerator.new()
@@ -38,6 +40,7 @@ func setup(m: MapView, c: GameClock, a: Army, w: War) -> void:
 	_rng.randomize()
 	army.siege = self
 	clock.day_passed.connect(_on_day)
+	clock.month_passed.connect(_ai_forts)
 
 
 func _rule(k: String, d: float) -> float:
@@ -104,6 +107,58 @@ func fort_counts(tag: String) -> Array:
 			if not mothballed.has(pid):
 				act += 1
 	return [act, tot]
+
+
+## IA (APROXIMAÇÃO das regras do motor): cada país uma vez por ano (pelo mês); em guerra reativa
+## todos os fortes; em paz e com saldo negativo desativa os que estão a mais de
+## FORT_MOTHBALL_SAFETY_DISTANCE (5, NAI) províncias de terra de outro país que não seja aliado,
+## súdito ou suserano.
+func _ai_forts() -> void:
+	if economy == null:
+		return
+	var dist := int(Eu4Data.define("NAI", "FORT_MOTHBALL_SAFETY_DISTANCE", 5))
+	var at_war: Dictionary = war.tags_at_war() if war else {}
+	for tag in map.countries:
+		if tag == (power.player if power else "") or (absi(hash(tag)) % 12 + 1) != clock.month:
+			continue
+		if at_war.has(tag):
+			set_all_mothballed(tag, false)
+			continue
+		if economy.balance(tag) >= 0.0:
+			continue
+		var friends := {tag: true}
+		if diplomacy:
+			for t in diplomacy.allies(tag):
+				friends[t] = true
+			for s in diplomacy.subjects(tag):
+				friends[s[0] if s is Array else s] = true
+			var ov: Array = diplomacy.overlord(tag)
+			if not ov.is_empty():
+				friends[ov[0]] = true
+		for p in map.provinces_of(tag):
+			var pid := int(p["id"])
+			if has_fort_building(pid) and not mothballed.has(pid) and not _near_foreign(pid, friends, dist):
+				set_mothballed(tag, pid, true)
+
+
+## Há província de terra de um país fora de `friends` a até `dist` passos?
+func _near_foreign(pid: int, friends: Dictionary, dist: int) -> bool:
+	var seen := {pid: true}
+	var front := [pid]
+	for step in dist:
+		var nxt := []
+		for q in front:
+			for nb in map.provinces[q].get("neighbors", []):
+				var n := int(nb)
+				if seen.has(n) or map.provinces[n].get("sea", false):
+					continue
+				seen[n] = true
+				var o: String = map.provinces[n].get("owner", "")
+				if o != "" and not friends.has(o):
+					return true
+				nxt.append(n)
+		front = nxt
+	return false
 
 
 func garrison(pid: int) -> float:     # em milhares

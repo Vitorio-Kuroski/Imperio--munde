@@ -182,6 +182,8 @@ func _setup() -> void:
 	combat.setup(map, clock, power, army, war, prestige)
 	siege.setup(map, clock, army, war)
 	siege.power = power
+	siege.economy = economy
+	siege.diplomacy = diplomacy
 	war_exhaustion.setup(map, clock, power, war)
 	army.war_exhaustion = war_exhaustion
 	combat.war_exhaustion = war_exhaustion
