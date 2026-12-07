@@ -8,6 +8,8 @@ extends RefCounted
 ##     província inimiga mais perto que ainda não ocupou, evitando exércitos muito mais fortes;
 ##  4. senão fica onde está.
 ## Usa marcha forçada quando pode e sobram pontos mil (`_force_march`).
+## Súdito desleal (`Liberty.is_high`, attitude_disloyal do EU4: "not likely to offer much help in
+## wars") só defende as próprias terras: não ataca nem socorre o suserano e os aliados (APROXIMAÇÃO).
 ## Não junta exércitos, não usa frota e não pede paz.
 
 const EVERY_DAYS := 5
@@ -19,6 +21,7 @@ var clock: GameClock
 var power: MonarchPower
 var army: Army
 var war: War
+var liberty: Liberty
 var _tick := 0
 
 
@@ -116,8 +119,10 @@ func _think(a: Dictionary) -> void:
 	var here := _center(int(a["loc"]))
 	var enemies := war.enemies_of(tag)
 	var friends := {tag: true}
-	for t in army.diplomacy.allies(tag):
-		friends[t] = true
+	var disloyal := liberty != null and liberty.is_high(tag)
+	if not disloyal:
+		for t in army.diplomacy.allies(tag):
+			friends[t] = true
 	# 1. exército inimigo em terra do nosso lado
 	var targets := []
 	for b in army.armies.values():
@@ -133,7 +138,7 @@ func _think(a: Dictionary) -> void:
 	for pid in war.controller:
 		if friends.has(map.provinces[pid]["owner"]) and war.hostile(tag, war.controller[pid]):
 			targets.append(int(pid))
-	if _go(a, targets, here):
+	if _go(a, targets, here) or disloyal:
 		return
 	# 3. ofensiva
 	var my_side := 0.0

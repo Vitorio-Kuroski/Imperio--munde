@@ -389,6 +389,7 @@ func _setup_eu4_hud() -> void:
 	discovery.espionage = espionage
 	espionage.discovery = discovery
 	liberty.setup(map, clock, power, diplomacy)
+	war_ai.liberty = liberty
 	liberty.diplo = diplo
 	liberty.army = army
 	liberty.prestige = prestige
