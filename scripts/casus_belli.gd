@@ -40,6 +40,7 @@ var unrest: Unrest                # main.gd define (condição de província unr
 var cores: Cores                  # main.gd define (overextension_percentage)
 var institutions: Institutions    # main.gd define (has_institution)
 var succession: Succession        # main.gd define (has_consort)
+var liberty: Liberty              # main.gd define (liberty_desire)
 var trade_share_override := -1.0   # ≥ 0: trade_income_percentage fixo (partilha das terras na partida)
 var effects: Eu4Effects           # Eu4Effects.setup define (flags, modificadores de país, change_tag)
 var cbs := {}                     # id -> casus belli (map.casus_belli)
@@ -553,8 +554,8 @@ func _country_cond(k: String, v: Variant, tag: String, root: String, from: Strin
 			return (estates.influence(tag, est) if k == "estate_influence" else estates.land_of(tag, est)) >= want
 		"absolutism":                   # absolutismo ainda não existe: 0
 			return s.is_valid_float() and float(s) <= 0.0
-		"liberty_desire":               # desejo de liberdade ainda não existe: 0
-			return s.is_valid_float() and float(s) <= 0.0
+		"liberty_desire":
+			return s.is_valid_float() and (liberty.of(tag) if liberty else 0.0) >= float(s)
 		"has_parliament":
 			return not _yes(v)
 		"has_ruler":

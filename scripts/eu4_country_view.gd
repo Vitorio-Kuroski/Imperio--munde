@@ -73,6 +73,7 @@ var subjects_tab: Eu4SubjectsTab
 var estates: Estates                # main.gd define (aba Estamentos)
 var policies: Policies              # main.gd define (aba Decisões e Políticas)
 var effects: Eu4Effects             # main.gd define (tomar decisões)
+var liberty: Liberty                 # main.gd define (desejo de liberdade na aba Súditos)
 var rebels: Rebels                  # main.gd define (lista de revoltas da aba Estabilidade)
 var diplomacy: Diplomacy            # main.gd define (relações)
 var diplo: DiploActions             # main.gd define (opiniões e ações diplomáticas)

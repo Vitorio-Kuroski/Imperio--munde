@@ -34,6 +34,7 @@ var effects: Eu4Effects             # main.gd define (modificadores das ações 
 var discovery: Discovery            # main.gd define (roubar mapas)
 var trade: Trade                    # main.gd define (justificar conflito comercial)
 var cbs: CasusBelli                 # main.gd define (casus belli concedido)
+var liberty: Liberty                # main.gd define (agitar pela liberdade)
 var infiltrated := {}               # "espião>alvo" -> dia (Eu4Effects.day) em que a infiltração acaba
 var claim_until := {}               # "pid|tag" -> mês (ano × 12 + mês) em que a reivindicação fabricada acaba
 
@@ -760,6 +761,52 @@ func justify(a: String, b: String) -> bool:
 		if str(c.get("id", "")) == "cb_trade_conflict":
 			months = int(c.get("months", 24))
 	cbs.grant(a, b, "cb_trade_conflict", roundi(months * 365.0 / 12.0))
+	if a == power.player:
+		changed.emit()
+	return true
+
+
+# ------------------------------------------------------------------ agitar pela liberdade
+## Agitar pela liberdade (AGITATEFORLIBERTYTITLE, may_agitate_for_liberty — dip 27): num súdito de outro país,
+## gasta AGITATE_FOR_LIBERTY_COST (90) da rede no suserano dele (não se constrói rede em súditos) e por
+## AGITATE_FOR_LIBERTY_DURATION (60 meses) o desejo de liberdade dele sobe até +AGITATE_FOR_LIBERTY_DESIRE (25)
+## (`Liberty`); um agitador por vez (AGITATEFORLIBERTYALREADYPRESENTDESC).
+func _overlord_of(b: String) -> String:
+	var ov: Array = diplomacy.overlord(b) if diplomacy else []
+	return "" if ov.is_empty() else str(ov[0])
+
+
+func why_not_agitate(a: String, b: String) -> String:
+	if a == b or not map.countries.has(b) or liberty == null:
+		return "?"
+	if not unlocked(a, "may_agitate_for_liberty"):
+		var lv := _unlock_level("may_agitate_for_liberty")
+		return Loc.s("Liberado na tecnologia %s %d", "Unlocked at %s technology %d") % [str(lv[0]).to_upper(), int(lv[1])] if not lv.is_empty() else "?"
+	var ov := _overlord_of(b)
+	if ov == "" or ov == a:
+		return Loc.t("AGITATEFORLIBERTYDESC", "Só em súditos de outros países.")
+	if liberty.is_agitated(b):
+		return Loc.t("AGITATEFORLIBERTYALREADYPRESENTDESC", "Alguém já agita pela liberdade deles.")
+	var cost := _d("AGITATE_FOR_LIBERTY_COST", 90.0)
+	if size(a, ov) < cost:
+		return Loc.clean(Loc.f("SPYNETWORKTOOSMALL", {"ADJ": Loc.t(ov + "_ADJ", map.country_name(ov)), "AMOUNT": str(roundi(cost))},
+				"A rede de espiões precisa ter pelo menos $AMOUNT$."))
+	return ""
+
+
+func agitate_tooltip(a: String, b: String) -> String:
+	var months := int(_d("AGITATE_FOR_LIBERTY_DURATION", 60.0))
+	return Loc.t("AGITATEFORLIBERTYDESC", "Convença o alvo a buscar a independência.") + "\n" + Loc.clean(Loc.f("AGITATEFORLIBERTYDESCDERIVED",
+			{"LD": str(roundi(_d("AGITATE_FOR_LIBERTY_DESIRE", 25.0))), "DATE": _end_date(roundi(months * 365.0 / 12.0))},
+			"O desejo de liberdade do alvo sobe $LD$ até $DATE$."))
+
+
+func agitate(a: String, b: String) -> bool:
+	if why_not_agitate(a, b) != "":
+		return false
+	var ov := _overlord_of(b)
+	network[a + ">" + ov] = size(a, ov) - _d("AGITATE_FOR_LIBERTY_COST", 90.0)
+	liberty.agitate(a, b, int(_d("AGITATE_FOR_LIBERTY_DURATION", 60.0)))
 	if a == power.player:
 		changed.emit()
 	return true

@@ -30,6 +30,7 @@ var autonomy := Autonomy.new()
 var unrest := Unrest.new()
 var rebels := Rebels.new()
 var espionage := Espionage.new()
+var liberty := Liberty.new()           # desejo de liberdade dos súditos
 var cores := Cores.new()
 var siege := Siege.new()
 var war_ai := WarAI.new()
@@ -387,6 +388,15 @@ func _setup_eu4_hud() -> void:
 	espionage.effects = effects
 	discovery.espionage = espionage
 	espionage.discovery = discovery
+	liberty.setup(map, clock, power, diplomacy)
+	liberty.diplo = diplo
+	liberty.army = army
+	liberty.prestige = prestige
+	liberty.war_exhaustion = war_exhaustion
+	liberty.economy = economy
+	liberty.legitimacy = legitimacy
+	espionage.liberty = liberty
+	cbs.liberty = liberty
 	espionage.trade = trade
 	espionage.cbs = cbs
 	power.espionage = espionage
@@ -496,6 +506,7 @@ func _setup_eu4_hud() -> void:
 		if country_view:
 			country_view.message.connect(_toast)
 			country_view.fabricate_requested.connect(_start_claim_pick)
+			country_view.liberty = liberty
 			country_view.peace_requested.connect(func(t: String):
 				peace_view.player = player_tag
 				for c in [country_view, province_view, macro_builder]:

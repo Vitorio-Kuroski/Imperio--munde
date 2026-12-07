@@ -103,7 +103,7 @@ func fill(tag: String) -> void:
 				n += a["regs"].size()
 		rows.append({"tag": t, "kind": kind, "name": str(map.countries.get(t, {}).get("name", t)),
 				"relation": view.diplo.opinion(t, tag) if view.diplo else 0,
-				"income": eco.vassal_fee(t) if eco else 0.0, "liberty": 0.0, "army": n, "type": kind})
+				"income": eco.vassal_fee(t) if eco else 0.0, "liberty": view.liberty.of(t) if view.liberty else 0.0, "army": n, "type": kind})
 	var key := _sort
 	rows.sort_custom(func(a, b):
 		if a[key] == b[key]:
@@ -130,8 +130,8 @@ func fill(tag: String) -> void:
 		view._txt(row, "relation", "%+d" % int(r["relation"]),
 				Loc.s("Opinião de %s sobre nós", "%s's opinion of us") % r["name"])
 		view._txt(row, "income", _dec(r["income"]), Loc.s("Paga por mês", "Pays per month"))
-		view._txt(row, "liberty_value", "—", Loc.t("liberty_desire", "Desejo de liberdade") + "\n"
-				+ Loc.s("Ainda não existe neste jogo", "Not in this game yet"))
+		if view.liberty:
+			view._txt(row, "liberty_value", "%d%%" % roundi(r["liberty"]), view.liberty.tooltip(r["tag"]))
 		view._txt(row, "armysize", str(int(r["army"])), Loc.s("Regimentos", "Regiments"))
 		var bg := row.find_child("interactions_dropdown_button", true, false) as BaseButton
 		if bg:
