@@ -3,6 +3,7 @@ extends Node2D
 
 const MAP_SCALE := 1.0
 const CAM_SPEED := 900.0
+const PAN_GESTURE_SPEED := 8.0     # px da tela por unidade do delta do InputEventPanGesture
 
 var map: MapView
 var clock := GameClock.new()
@@ -42,6 +43,8 @@ var unit_panel: Eu4UnitPanel       # painel do exército selecionado (telas do E
 var selected_army := -1
 var _press_pos := Vector2.ZERO     # onde o botão/dedo desceu (ordem de marcha só num toque, não ao arrastar)
 var _press_army := false           # o toque começou num marcador de exército
+var _dragged := false              # o botão/dedo andou mais que DRAG_THRESHOLD desde que desceu
+const DRAG_THRESHOLD := 12.0       # px da tela: abaixo disso é clique, acima é arrastar o mapa
 var diplomacy := Diplomacy.new()
 var diplo := DiploActions.new()
 var camera: MapCamera
@@ -303,6 +306,11 @@ func _setup_eu4_hud() -> void:
 	eu4_hud.shield_pressed.connect(func():
 		if player_tag != "":
 			_show_country(player_tag))
+	eu4_hud.reforms_pressed.connect(func():
+		if player_tag != "":
+			if country_view:
+				country_view.tab = "gov"
+			_show_country(player_tag))
 	province_view = Eu4ProvinceView.new()
 	ui.add_child(province_view)
 	ui.move_child(province_view, 1)
@@ -335,6 +343,9 @@ func _setup_eu4_hud() -> void:
 		country_view.prestige = prestige
 		country_view.stability = stability
 		country_view.army = army
+		if country_view.military_tab:
+			country_view.military_tab.combat = combat
+			country_view.military_tab.siege = siege
 		country_view.estates = estates
 		diplo.changed.connect(func(_t): country_view.refresh())
 		country_view.fmt_mods = ideas_window.fmt_mods
@@ -1100,6 +1111,27 @@ func _clamp_camera() -> void:
 	camera.clamp_to_map()
 
 
+## Clique (sem arrastar) no mapa: na escolha de país escolhe o dono; no jogo seleciona a província.
+func _click_province() -> void:
+	if player_tag == "" and frontend and frontend.visible:
+		var fp := map.province_at_mouse()
+		if fp >= 0 and map.provinces[fp]["owner"] != "":
+			frontend.select(map.provinces[fp]["owner"], false)
+	if player_tag == "":
+		return
+	var pid := map.province_at_mouse()
+	if map.hidden(pid):
+		pid = -1                   # Terra Incógnita não se seleciona
+	map.select(pid)
+	_show_province(pid)
+	var owner: String = map.provinces[pid]["owner"] if pid >= 0 else ""
+	if country_view:
+		country_view.hide()        # a tela do país e a da província ficam no mesmo lugar
+		country_panel.hide()
+	else:
+		country_panel.show_country(map, owner if owner != "" else player_tag)
+
+
 ## Seleciona o exército `id` (−1 tira a seleção): marcador em destaque e o painel do EU4 no lugar
 ## das telas da província/país.
 func _select_army(id: int) -> void:
@@ -1211,55 +1243,41 @@ func _toast(text: String) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if not _loaded:
 		return
-	# exércitos: tocar no marcador seleciona; com um exército seu selecionado, um toque (sem
-	# arrastar) numa província manda marchar (botão direito também)
 	# tela "construir" com uma construção escolhida: um toque numa província constrói ali
 	if event is InputEventMouseButton and player_tag != "" and event.button_index == MOUSE_BUTTON_LEFT \
 			and macro_builder and macro_builder.building_mode():
 		if event.pressed:
 			_press_pos = event.position
-		elif event.position.distance_to(_press_pos) < 12.0:
+			_press_army = false
+			_dragged = false
+		elif not _dragged:
 			var bp := map.province_at_mouse()
 			if bp >= 0 and not map.hidden(bp):
 				var why := macro_builder.build_at(bp)
 				if why != "":
 					_toast(why)
 		return
-	if event is InputEventMouseButton and player_tag != "" and event.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
+	# botão esquerdo/direito (e o toque, que o Godot emula como botão esquerdo): arrastar move o
+	# mapa; soltar sem ter arrastado é um clique. Tocar no marcador seleciona o exército; com um
+	# exército seu selecionado, um clique numa província manda marchar (botão direito também).
+	if event is InputEventMouseButton and event.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
 		if event.pressed:
 			_press_pos = event.position
 			_press_army = false
-			if event.button_index == MOUSE_BUTTON_LEFT:
+			_dragged = false
+			if event.button_index == MOUSE_BUTTON_LEFT and player_tag != "":
 				var hit := army_layer.army_at(army_layer.get_local_mouse_position())
 				if hit >= 0:
 					_press_army = true
 					_select_army(-1 if hit == selected_army else hit)
-					return
-				if _my_army_selected():
-					return
-		else:
-			if _my_army_selected() and not _press_army and event.position.distance_to(_press_pos) < 12.0:
+		elif not _dragged and not _press_army:
+			if player_tag != "" and _my_army_selected():
 				_order_move()
-			return
+			elif event.button_index == MOUSE_BUTTON_LEFT:
+				_click_province()
+		return
 	if event is InputEventMouseButton and event.pressed:
 		match event.button_index:
-			MOUSE_BUTTON_LEFT:
-				if player_tag == "" and frontend and frontend.visible:
-					var fp := map.province_at_mouse()          # escolha de país: clicar no mapa
-					if fp >= 0 and map.provinces[fp]["owner"] != "":
-						frontend.select(map.provinces[fp]["owner"], false)
-				if player_tag != "":
-					var pid := map.province_at_mouse()
-					if map.hidden(pid):
-						pid = -1                   # Terra Incógnita não se seleciona
-					map.select(pid)
-					_show_province(pid)
-					var owner: String = map.provinces[pid]["owner"] if pid >= 0 else ""
-					if country_view:
-						country_view.hide()        # a tela do país e a da província ficam no mesmo lugar
-						country_panel.hide()
-					else:
-						country_panel.show_country(map, owner if owner != "" else player_tag)
 			MOUSE_BUTTON_WHEEL_UP:
 				camera.zoom_by(MapCamera.wheel_factor(event.factor), event.position)
 			MOUSE_BUTTON_WHEEL_DOWN:
@@ -1271,10 +1289,25 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event is InputEventMagnifyGesture:
 		# celular: pinçar com dois dedos dá zoom
 		camera.zoom_by(event.factor, event.position, false)
+	elif event is InputEventPanGesture and not OS.has_feature("mobile"):
+		# touchpad (macOS/Linux): dois dedos movem o mapa
+		camera.position += event.delta * PAN_GESTURE_SPEED / camera.zoom
+		_clamp_camera()
 	elif event is InputEventMouseMotion:
-		if event.button_mask & (MOUSE_BUTTON_MASK_RIGHT | MOUSE_BUTTON_MASK_MIDDLE):
+		if event.button_mask & MOUSE_BUTTON_MASK_MIDDLE:
 			camera.position -= event.relative / camera.zoom
 			_clamp_camera()
+		elif event.button_mask & (MOUSE_BUTTON_MASK_LEFT | MOUSE_BUTTON_MASK_RIGHT) and not _press_army:
+			var rel: Vector2 = event.relative
+			if not _dragged:
+				if event.position.distance_to(_press_pos) < DRAG_THRESHOLD:
+					return
+				_dragged = true
+				rel = event.position - _press_pos       # o ponto agarrado fica sob o ponteiro
+			# o toque já move o mapa pelo InputEventScreenDrag; o mouse emulado dele só conta o arrasto
+			if event.device != InputEvent.DEVICE_ID_EMULATION:
+				camera.position -= rel / camera.zoom
+				_clamp_camera()
 	elif event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
 			KEY_T:

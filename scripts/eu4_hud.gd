@@ -7,6 +7,7 @@ extends Control
 
 signal shield_pressed
 signal build_pressed                 # botão "construir" (martelo e espada) sob o escudo
+signal reforms_pressed               # botão das reformas de governo (coroa) ao lado do escudo
 signal zoom_requested(factor: float)
 
 ## Botões custom_mapmode_N do minimappanel.gui -> modo de mapa e sprite do EU4.
@@ -16,8 +17,7 @@ const MAPMODES := [[MapView.MapMode.POLITICO, "GFX_mapmode_political"], [MapView
 		[MapView.MapMode.REGIOES, "GFX_mapmode_areas"], [MapView.MapMode.INSTITUICOES, "GFX_mapmode_institutions"],
 		[MapView.MapMode.DIPLOMACIA, "GFX_mapmode_diplomatic"]]
 ## Elementos dos .gui sem equivalente no jogo (ainda): ficam escondidos.
-const HIDDEN := ["player_shield_glow", "great_power_button_base", "great_power_button", "government_reforms_button_base",
-		"government_reforms_progress", "government_reforms_button", "powerprojection_topbar",
+const HIDDEN := ["player_shield_glow", "great_power_button_base", "great_power_button", "powerprojection_topbar",
 		"liberty_desire_topbar", "alerts_parent", "hotkey_assign_parent", "timeline_controls", "mapmode_list_window",
 		"mapmode_item", "add_mapmode_item", "icon_dev", "text_dev", "icon_meritocracy", "text_meritocracy", "icon_leg",
 		"text_leg", "icon_rep", "text_rep", "icon_unity", "text_unity", "current_age_button", "age_icon", "age_title",
@@ -69,6 +69,17 @@ func setup(g: Eu4Gui, m: MapView, c: GameClock, pw: MonarchPower, eco: Economy) 
 	if bb:
 		bb.pressed.connect(func(): build_pressed.emit())
 		bb.tooltip_text = Loc.t("MACRO_OPEN_INTERFACE_TOOLTIP", "Construir: construções, desenvolvimento e missionários")
+	# reformas de governo: base + anel (verde = progresso, vermelho = fundo; o progresso das reformas
+	# ainda não existe, fica vazio) + o botão, cuja textura é só um disco branco (máscara do clique)
+	var rb := _node("government_reforms_button") as BaseButton
+	if rb:
+		rb.self_modulate = Color(1, 1, 1, 0)
+		rb.pressed.connect(func(): reforms_pressed.emit())
+		rb.tooltip_text = Loc.s("Reformas de governo (abre a aba Governo)", "Government reforms (opens the Government tab)")
+	var rp := _node("government_reforms_progress") as Eu4Gui.Progress
+	if rp:
+		rp.set_value(0.0)
+		rp.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_button("button_pause", clock.toggle_pause, Loc.s("Pausar / continuar (espaço)", "Pause / resume (space)"))
 	_button("speed_indicator", clock.toggle_pause, Loc.t("PW_SPEED", "Velocidade"))
 	_button("button_speedup", func(): clock.set_speed(clock.speed + 1), Loc.s("Mais rápido (+)", "Faster (+)"))

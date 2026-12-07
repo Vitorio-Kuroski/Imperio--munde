@@ -1,0 +1,176 @@
+class_name Eu4MilitaryTab
+extends RefCounted
+## Aba "Militar" da tela do país (countrymilitaryview.gui, aba tab_military), como no EU4:
+##  - unidades de terra (infantaria/cavalaria/artilharia): unidade atual (a melhor liberada,
+##    `Army.units`), custo (INFANTRY/CAVALRY/ARTILLERY_COST × (1 + <tipo>_cost)), habilidade de
+##    combate (<tipo>_power), modificadores de fogo e choque das tecnologias (<tipo>_fire/_shock,
+##    `Combat.tech_value`) e quantos regimentos o país tem;
+##  - navios (pesados/leves/galés/transportes): unidade atual, custo (HEAVY_SHIP/LIGHT_SHIP/
+##    GALLEY/TRANSPORT_COST), canhões e casco da unidade; a frota ainda não existe (0 navios);
+##  - à esquerda: táticas militares ((0,5 + Σ military_tactics) × disciplina), disciplina,
+##    defesa dos fortes (defensiveness), proporção de cavalaria (cav_to_inf_ratio dos base_values
+##    + efeitos), largura de combate (`Combat.width`), capacidade de cerco (siege_ability),
+##    moral terrestre (`Army.max_morale`), limite de força (regimentos / limite);
+##  - fortes ativos (N/N: o jogo ainda não desativa fortes).
+## O que o jogo ainda não tem (generais, almirantes, exploradores, tradição militar e naval,
+## frota, desativar fortes, manutenção automática, escolher a unidade preferida, doutrina naval,
+## profissionalismo) fica apagado ou "—".
+
+## Táticas militares sem tecnologia: 0,5 (regra do motor do EU4, não está nos arquivos — APROXIMAÇÃO
+## pelo valor que o EU4 mostra no nível 0; as tecnologias mil 4+ e as ideias somam a isso).
+const BASE_TACTICS := 0.5
+const LAND :=["infantry", "cavalry", "artillery"]
+const SHIPS := ["heavy_ship", "light_ship", "galley", "transport"]
+const SHIP_COST_KEYS := {"heavy_ship": ["HEAVY_SHIP_COST", 50.0], "light_ship": ["LIGHT_SHIP_COST", 20.0],
+		"galley": ["GALLEY_COST", 10.0], "transport": ["TRANSPORT_COST", 12.0]}
+## Dicas do EU4 pelo hint_tag de cada elemento (HINT_<X>_TITLE + HINT_<X>_TEXT).
+const HINTS := {"icon_cost": "UNITBASECOST", "icon_power": "COMBATPOWER", "icon_fire_mod": "FIREMOD",
+		"icon_shock_mod": "SHOCKMOD", "icon_cost_naval": "UNITBASECOST", "icon_power_naval": "COMBATPOWER",
+		"icon_cannons": "CANNONS", "icon_hullsize": "HULLSIZE", "unit_type_infantry": "INFANTRY",
+		"unit_type_cavalry": "CAVALRY", "unit_type_artillery": "ARTILLERY", "unit_type_bigship": "HEAVYSHIPS",
+		"unit_type_smallship": "LIGHTSHIPS", "unit_type_galley": "GALLEYS", "unit_type_transport": "TRANSPORTS",
+		"icon_military_tactics": "MILTAC", "discipline_icon": "DISCIPLINE", "defensiveness_icon": "FORTDEFENSE",
+		"siegeability_icon": "LEADERSIEGE", "combat_width_icon": "COMBATWIDTH"}
+## Quadro do GFX_unit_types_strip_mil_view de cada ícone de tipo (ordem da tira do EU4).
+const TYPE_FRAMES := {"unit_type_infantry": 0, "unit_type_cavalry": 1, "unit_type_artillery": 2,
+		"unit_type_bigship": 3, "unit_type_smallship": 4, "unit_type_galley": 5, "unit_type_transport": 6}
+## Botões de coisas que o jogo ainda não tem: apagados (cinza), com a dica.
+const TODO_BUTTONS := ["button_recruit_general", "button_recruit_conquistador", "button_recruit_admiral",
+		"button_recruit_explorer", "button_makerulergeneral", "button_makeconsortgeneral", "button_makeheirgeneral",
+		"mothball_all", "activate_all", "slacken_button", "automatic_full_maintenance_checkbox"]
+const HIDE := ["CoCbackground", "naval_doctrine_button", "army_professionalism", "button_makeconsortgeneral"]
+
+var view: Eu4CountryView
+var root: Control
+var combat: Combat                  # main.gd define (tecnologia militar, largura de combate)
+var siege: Siege                    # main.gd define (fortes)
+
+
+func setup(v: Eu4CountryView) -> bool:
+	view = v
+	root = v._open("countrymilitaryview")
+	if root == null:
+		return false
+	for n in HIDE:
+		Eu4CountryView._hide(root, n)
+	for n in HINTS:
+		var c := root.find_child(n, true, false) as Control
+		if c:
+			c.tooltip_text = _hint(HINTS[n])
+			c.mouse_filter = Control.MOUSE_FILTER_PASS
+	for n in TYPE_FRAMES:
+		var ic := root.find_child(n, true, false) as Eu4Gui.Icon
+		if ic:
+			ic.set_frame(TYPE_FRAMES[n])
+	var todo := Loc.s("Ainda não existe neste jogo", "Not in this game yet")
+	for n in TODO_BUTTONS:
+		var b := root.find_child(n, true, false) as BaseButton
+		if b:
+			Eu4Gui.set_enabled(b, false)
+			var h := _hint("EXPCONQ" if n in ["button_recruit_conquistador", "button_recruit_explorer"] else "LEADERS")
+			b.tooltip_text = (h + "\n" if n.begins_with("button_") and h != "" else "") + todo
+	view._txt(root, "automatic_full_maintenance_label", Loc.t("AUTOMATIC_MAINTENANCE",
+			"Aumentar a manutenção sozinho durante a guerra"))
+	if not Loc.active():
+		view._txt(root, "window_title", "Militar")
+		view._txt(root, "naval_unit_types_label", "Unidades navais")
+	return true
+
+
+## HINT_<X>_TITLE + texto, sem os códigos de cor (vazio sem a localização do EU4).
+static func _hint(x: String) -> String:
+	var t := Loc.t("HINT_%s_TITLE" % x)
+	var d := Loc.t("HINT_%s_TEXT" % x)
+	return (t + ("\n" + d if d != "" else "")).strip_edges()
+
+
+static func _dec(x: float, n := 2) -> String:
+	return (("%." + str(n) + "f") % x).replace(".", Loc.dec)
+
+
+static func _pct(x: float, signed := false) -> String:
+	return ("%s%.1f%%" % ["+" if signed and x > 0.0 else "", x * 100.0]).replace(".", Loc.dec)
+
+
+func _mod(tag: String, k: String) -> float:
+	return view.power.modifier(tag, k) if view.power else 0.0
+
+
+func _tech(tag: String, k: String) -> float:
+	return combat.tech_value(tag, k) if combat else 0.0
+
+
+func fill(tag: String) -> void:
+	var map := view.map
+	var ar := view.army
+	var units: Dictionary = ar.units(tag) if ar else TechWindow.current_units(map, tag, view.power)
+	var counts := {}
+	if ar:
+		for a in ar.armies_of(tag):
+			for r in a["regs"]:
+				counts[r["type"]] = int(counts.get(r["type"], 0)) + 1
+	var tg := str(map.countries[tag].get("tech_group", ""))
+	view._txt(root, "unit_types_label", Loc.t(tg, Eu4Importer.pretty_key(tg)) if tg != "" else "")
+	# terra
+	for t in LAND:
+		var u: Dictionary = units.get(t, {})
+		var b := root.find_child(t + "_type_button", true, false) as BaseButton
+		if b:
+			view._set_button_text(b, str(u.get("name", "—")))
+			b.disabled = true               # escolher a unidade preferida ainda não existe (sem acinzentar)
+			b.tooltip_text = _hint("PREFERREDUNIT") + "\n" + Loc.s("Usa sempre a melhor unidade liberada (escolher ainda não existe neste jogo)",
+					"Always uses the best unlocked unit (choosing is not in this game yet)")
+		var cost := ar.reg_cost(tag, t) if ar else 0.0
+		view._txt(root, t + "_cost", _dec(cost, 1))
+		view._txt(root, t + "_power", _pct(_mod(tag, t + "_power"), true))
+		view._txt(root, t + "_fire", _dec(_tech(tag, t + "_fire")))
+		view._txt(root, t + "_shock", _dec(_tech(tag, t + "_shock")))
+		view._txt(root, t + "_count", str(int(counts.get(t, 0))))
+	# navios (a frota ainda não existe)
+	for i in SHIPS.size():
+		var t: String = SHIPS[i]
+		var n := "ship%d" % (i + 1)
+		var u: Dictionary = units.get(t, {})
+		view._txt(root, n + "_type_label", str(u.get("name", "—")))
+		var ck: Array = SHIP_COST_KEYS[t]
+		var cost := float(Eu4Data.define("NMilitary", ck[0], ck[1])) * maxf(0.0, 1.0 + _mod(tag, t + "_cost"))
+		view._txt(root, n + "_cost", _dec(cost, 1))
+		view._txt(root, n + "_power", _pct(_mod(tag, t + "_power"), true))
+		view._txt(root, n + "_fire", str(int(u.get("base_cannons", 0))) if not u.is_empty() else "—")
+		view._txt(root, n + "_shock", str(int(u.get("hull_size", 0))) if not u.is_empty() else "—")
+		view._txt(root, n + "_count", "0", Loc.s("A frota ainda não existe neste jogo", "Fleets are not in this game yet"))
+	# atributos à esquerda
+	var disc := 1.0 + _mod(tag, "discipline")
+	var tac := (BASE_TACTICS + _tech(tag, "military_tactics") + _mod(tag, "military_tactics")) * disc
+	view._txt(root, "military_tactics_value", _dec(tac), Loc.t("MILITARY_TACTICS", "Táticas militares"))
+	view._txt(root, "discipline_value", _pct(disc), Loc.t("DISCIPLINE", "Disciplina"))
+	view._txt(root, "defensiveness_value", _pct(_mod(tag, "defensiveness")), Loc.t("MIL_DEFENSIVENESS", "Defesa"))
+	var bv: Dictionary = map.trade_rules.get("base_values", {})
+	var cav := float(bv.get("cav_to_inf_ratio", 0.5)) + _mod(tag, "cav_to_inf_ratio")
+	view._txt(root, "cavalry_ratio_label", _pct(cav), Loc.t("MODIFIER_CAV_TO_INF_RATIO", "Proporção de cavalaria"))
+	view._txt(root, "combat_width_value", str(combat.width(tag)) if combat else "—", Loc.t("HINT_COMBATWIDTH_TITLE", "Largura de combate"))
+	view._txt(root, "siegeability_value", _pct(_mod(tag, "siege_ability")), Loc.t("MIL_SIEGEABILITY", "Capacidade de cerco"))
+	var nyet := Loc.s("Ainda não existe neste jogo", "Not in this game yet")
+	view._txt(root, "army_tradition_value", "—", Loc.t("ARMY_TRADITION", "Tradição militar") + "\n" + nyet)
+	if ar:
+		view._txt(root, "land_morale_value", _dec(ar.max_morale(tag)), Loc.t("LEDGER_LAND_MORALE", "Moral terrestre"))
+		view._txt(root, "land_support_limit_value", "%d/%d" % [ar.regiments(tag), roundi(ar.force_limit(tag))],
+				Loc.t("MVIEW_MAXIMUM", "Limite de força"))
+	for n in ["navy_tradition_value", "naval_morale_value", "naval_support_limit_value", "ship_durability_value",
+			"naval_engagement_value"]:
+		view._txt(root, n, "—", nyet)
+	# fortes: todos ativos (desativar ainda não existe)
+	var forts := 0
+	var cap := int(map.countries[tag].get("capital", -1))
+	if siege:
+		for p in map.provinces_of(tag):
+			var pid := int(p["id"])
+			if siege.fort_level(pid) > (1 if pid == cap else 0):
+				forts += 1
+	view._txt(root, "mothball_label", "%d/%d" % [forts, forts])
+	# generais e almirantes: ainda não existem
+	view._txt(root, "army_label", "0")
+	view._txt(root, "navy_label", "0")
+	var ll := root.find_child("leaderlist", true, false) as Control
+	if ll:
+		view.gui.fill_list(ll, "", 0)
