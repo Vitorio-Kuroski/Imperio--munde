@@ -486,6 +486,7 @@ func _ai() -> void:
 ## IA: com a rede num rival, usa uma ação secreta liberada (a primeira de `AI_COVERT` que pode) guardando o
 ## custo de fabricar enquanto ainda quer reivindicações; sabotar recrutamento só em guerra com ele
 ## (APROXIMAÇÃO das prioridades da IA do EU4).
+const AI_STEAL_MIN := 5      # províncias que a região roubada tem de render para a IA roubar mapas (APROXIMAÇÃO)
 const AI_COVERT := ["sow_discontent", "sabotage_recruitment", "sabotage_reputation", "slander_merchants", "corrupt_officials"]
 
 
@@ -494,6 +495,17 @@ func _ai_covert(tag: String, b: String) -> void:
 		return
 	var keep := 0.0 if claims_on(tag, b) >= AI_MAX_CLAIMS else fabricate_cost(tag, b)
 	var at_war := war != null and not war.war_between(tag, b).is_empty()
+	# conflito comercial: o casus belli contra o rival que nos tira poder comercial
+	if size(tag, b) - _d("JUSTIFY_TRADE_CONFLICT_COST", 10.0) >= keep and why_not_justify(tag, b) == "":
+		justify(tag, b)
+		return
+	# mapas: só quando a região rende pelo menos AI_STEAL_MIN províncias; rival do mesmo grupo
+	# tecnológico conhece quase o mesmo mapa (a descoberta se espalha pelo grupo) e não é visto (desempenho)
+	if size(tag, b) - _d("STEAL_MAPS_COST", 50.0) >= keep and unlocked(tag, "may_steal_maps") 			and str(map.countries[tag].get("tech_group", "")) != str(map.countries[b].get("tech_group", "")):
+		var st := steal_target(tag, b)
+		if not st.is_empty() and st[1].size() >= AI_STEAL_MIN:
+			steal_maps(tag, b)
+			return
 	for act in AI_COVERT:
 		if act == "sabotage_recruitment" and not at_war:
 			continue
