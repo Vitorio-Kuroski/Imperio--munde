@@ -135,6 +135,7 @@ func _on_month() -> void:
 				_heir_dies(tag)
 		elif _is_monarchy(c) and _rng.randf() < 1.0 - pow(1.0 - 1.0 / maxf(1.0, _d("BASE_HEIR_BIRTH", 120.0)), 12.0):
 			c["heir"] = _new_person(tag, int(_d("NEW_HEIR_AGE_MIN_FACTOR", 1.0)) + _rng.randi_range(0, int(_d("NEW_HEIR_AGE_RANDOM_FACTOR", 10.0))))
+			maybe_new_consort(tag, _d("NEW_HEIR_QUEEN_CHANCE", 100.0), "")
 			_sync(tag)
 			if tag == power.player:
 				notice.emit(Loc.s("Nasceu um herdeiro: %s", "An heir was born: %s") % c["heir"]["name"])
@@ -309,6 +310,32 @@ func _history_consort(tag: String, accession: int) -> Dictionary:
 					"dip": int(q.get("dip", 0)), "mil": int(q.get("mil", 0)),
 					"country_of_origin": str(q.get("country_of_origin", ""))}
 	return out
+
+
+## Consorte novo (NEW_HEIR_QUEEN_CHANCE ao nascer um herdeiro, ROYAL_MARRIAGE_QUEEN_CHANCE no casamento
+## real, em %): só monarquias sem consorte; idade AGE_OF_ADULTHOOD–MAX_QUEEN_AGE, habilidades
+## MONARCH_MIN/MAX_SKILL, nome feminino de monarch_names do país de origem (peso negativo; APROXIMAÇÃO: o EU4 sorteia pela cultura do país de
+## origem); `origin` = país do casamento ("" = sem país).
+func maybe_new_consort(tag: String, chance: float, origin: String) -> bool:
+	var c: Dictionary = map.countries.get(tag, {})
+	if c.is_empty() or consort.has(tag) or not _is_monarchy(c) or _is_junior(tag):
+		return false
+	if _rng.randf() * 100.0 >= chance:
+		return false
+	var src := origin if origin != "" and map.countries.has(origin) else tag
+	var age := _rng.randi_range(int(_d("AGE_OF_ADULTHOOD", 15.0)), int(_d("MAX_QUEEN_AGE", 35.0)))
+	var p := _new_person(src, age)
+	var fem := leaders.female_name(src) if leaders else ""
+	if fem != "":
+		p["name"] = fem
+	p["female"] = true
+	p["country_of_origin"] = origin
+	consort[tag] = p
+	_copy_consort(tag)
+	if tag == power.player:
+		changed.emit(tag)
+		notice.emit(Loc.s("Novo consorte: %s", "New consort: %s") % (str(p["name"]) + " " + str(p["dynasty"])).strip_edges())
+	return true
 
 
 ## Data AAAAMMDD como texto do EU4 ("11 November 1448").

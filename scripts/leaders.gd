@@ -383,6 +383,7 @@ func _gen_name(tag: String) -> String:
 			if file != "":
 				break
 		var first := []
+		var female := []
 		var last := []
 		for kv in Eu4Data.folder("common/countries").get(file, []):
 			if kv[0] == "monarch_names" and kv[1] is Array:
@@ -393,15 +394,24 @@ func _gen_name(tag: String) -> String:
 						n = n.substr(0, cut)
 					if float(str(it[1])) >= 0.0 and not (n in first):    # pesos negativos = nomes de mulher
 						first.append(n)
+					elif float(str(it[1])) < 0.0 and not (n in female):
+						female.append(n)
 			elif kv[0] == "leader_names" and kv[1] is Array:
 				for it in kv[1]:
 					last.append(str(it[1]).replace("\"", ""))
-		_names[tag] = [first, last]
+		_names[tag] = [first, last, female]
 	var nm: Array = _names[tag]
 	var a: String = nm[0][_rng.randi() % nm[0].size()] if not nm[0].is_empty() else ""
 	var b: String = nm[1][_rng.randi() % nm[1].size()] if not nm[1].is_empty() else ""
 	var full := ("%s %s" % [a, b]).strip_edges()
 	return full if full != "" else Loc.t("GENERAL", "General")
+
+
+## Nome feminino de monarch_names (peso negativo no EU4); "" se o país não tem.
+func female_name(tag: String) -> String:
+	_gen_name(tag)
+	var f: Array = _names[tag][2]
+	return f[_rng.randi() % f.size()] if not f.is_empty() else ""
 
 
 func _changed(tag: String) -> void:

@@ -32,6 +32,7 @@ var power: MonarchPower
 var diplomacy: Diplomacy
 var economy: Economy
 var stability: Stability           # main.gd define (romper casamento custa estabilidade)
+var succession: Succession         # main.gd define (consorte novo no casamento real)
 var legitimacy: Legitimacy         # main.gd define (casar com quem tem menos prestígio/legitimidade custa)
 var war: War                       # main.gd define (declarar guerra, paz branca)
 var cbs: CasusBelli                # main.gd define (casus belli; sem motivo custa estabilidade)
@@ -352,6 +353,10 @@ func act(action: String, actor: String, target: String) -> String:
 				diplomacy.add_relation(action, actor, target)
 				if action == "royal_marriage" and legitimacy:
 					legitimacy.on_marriage(actor, target)
+				if action == "royal_marriage" and succession:
+					var ch := float(Eu4Data.define("NCountry", "ROYAL_MARRIAGE_QUEEN_CHANCE", 50))
+					succession.maybe_new_consort(actor, ch, target)
+					succession.maybe_new_consort(target, ch, actor)
 				msg = Loc.s("%s aceitou", "%s accepted") % name
 			else:
 				msg = Loc.s("%s recusou", "%s declined") % name
