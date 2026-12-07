@@ -13,7 +13,14 @@ extends RefCounted
 ##  - Herdeiro: monarquias (e tribos) sem herdeiro ganham um com chance 1 ÷ BASE_HEIR_BIRTH (120) por
 ##    mês (sorteado por ano: 1 − (1 − 1/120)¹²), idade NEW_HEIR_AGE_MIN_FACTOR + 0…NEW_HEIR_AGE_RANDOM_FACTOR anos (APROXIMAÇÃO).
 ##  - União pessoal: os sócios menores recebem o novo governante e herdeiro do maior.
-## Eleições das repúblicas, consortes e pretendentes ainda não existem.
+##  - Eleições: repúblicas com mandato (`term_years`: `duration` da última reforma do país — ou da básica
+##    — que o define, senão NORMAL_ELECTION_CYCLE (4); 0 = vitalício) elegem um governante novo quando o
+##    mandato acaba (`next_election`) e quando o governante morre (on_death_election; sem perda de
+##    estabilidade). O primeiro mandato conta da posse no history/countries (`_accession`), avançando de
+##    mandato em mandato até depois do início (APROXIMAÇÃO). O evento de eleição do EU4 (700, com a escolha
+##    do candidato e a reeleição) fica em events/, que a instalação de teste não tem: o eleito tem
+##    habilidades sorteadas (APROXIMAÇÃO).
+## Consortes e pretendentes ainda não existem.
 
 signal changed(tag: String)
 signal notice(text: String)
@@ -25,6 +32,7 @@ var stability: Stability
 var leaders: Leaders
 var diplomacy: Diplomacy
 var _rng := RandomNumberGenerator.new()
+var next_election := {}            # tag -> AAAAMMDD do fim do mandato (só repúblicas com mandato)
 
 
 func setup(m: MapView, c: GameClock, pw: MonarchPower, st: Stability, ld: Leaders, d: Diplomacy) -> void:
@@ -36,6 +44,8 @@ func setup(m: MapView, c: GameClock, pw: MonarchPower, st: Stability, ld: Leader
 	diplomacy = d
 	_rng.seed = 14441111
 	clock.month_passed.connect(_on_month)
+	for tag in map.countries:
+		_schedule(tag, true)
 
 
 var _defs := {}
@@ -71,6 +81,10 @@ func _is_junior(tag: String) -> bool:
 
 ## Cada país é visto uma vez por ano, no seu mês (`_slot`), com as chances anuais (desempenho).
 func _on_month() -> void:
+	var today := _today()
+	for tag in next_election.keys():          # eleições: todo mês
+		if today >= int(next_election[tag]) and map.owns_any(tag):
+			elect(tag)
 	for tag in map.countries:
 		if _slot(tag) != clock.month - 1:
 			continue
@@ -125,6 +139,9 @@ func ruler_dies(tag: String) -> void:
 	var was_general := leaders != null and not leaders.ruler_general(tag, "ruler").is_empty()
 	if was_general:
 		leaders.dismiss(int(leaders.ruler_general(tag, "ruler")["id"]))
+	if term_years(tag) > 0 or str(c.get("government", "")) == "republic":
+		elect(tag, str(old.get("name", "?")))           # on_death_election
+		return
 	var h: Variant = c.get("heir")
 	if h is Dictionary and str(h.get("name", "")) != "":
 		c["monarch"] = h
@@ -144,6 +161,91 @@ func ruler_dies(tag: String) -> void:
 	if tag == power.player:
 		notice.emit(Loc.s("%s morreu. Novo governante: %s", "%s has died. New ruler: %s") % [
 				str(old.get("name", "?")), str(c["monarch"]["name"])])
+
+
+## Eleição: governante novo e mandato novo. `dead` = nome do que morreu (eleição por morte).
+func elect(tag: String, dead := "") -> void:
+	var c: Dictionary = map.countries[tag]
+	if leaders:
+		var rg := leaders.ruler_general(tag, "ruler")
+		if not rg.is_empty():
+			leaders.dismiss(int(rg["id"]))
+	c["monarch"] = _new_person(tag, 30 + _rng.randi_range(0, 30))
+	c["heir"] = {}
+	Eu4DiplomacyTab._regency[tag] = false
+	_schedule(tag, false)
+	_sync(tag)
+	if tag == power.player:
+		if dead != "":
+			notice.emit(Loc.s("%s morreu. Eleito: %s", "%s has died. Elected: %s") % [dead, str(c["monarch"]["name"])])
+		else:
+			notice.emit(Loc.s("Eleições: %s foi eleito", "Elections: %s was elected") % str(c["monarch"]["name"]))
+
+
+## Anos do mandato (0 = sem eleições).
+func term_years(tag: String) -> int:
+	var c: Dictionary = map.countries.get(tag, {})
+	var reforms: Array = (c.get("reforms", []) as Array).duplicate()
+	var basic = Estates.tget(Eu4Data.merged("common/governments").get(str(c.get("government", "")), []), "basic_reform")
+	if basic != null:
+		reforms.push_front(str(basic))
+	var all := Eu4Data.merged("common/government_reforms")
+	var years := -1
+	for r in reforms:
+		var d = Estates.tget(all.get(str(r), []), "duration")
+		if d != null:
+			years = int(float(str(d)))
+	if years < 0:
+		years = int(_d("NORMAL_ELECTION_CYCLE", 4.0)) if str(c.get("government", "")) == "republic" else 0
+	return years
+
+
+func _today() -> int:
+	return clock.year * 10000 + clock.month * 100 + clock.day
+
+
+## Marca o fim do mandato; `start` = no começo do jogo (a partir da posse histórica).
+func _schedule(tag: String, start: bool) -> void:
+	var years := term_years(tag)
+	if years <= 0:
+		next_election.erase(tag)
+		return
+	var t := _today()
+	var base := _accession(tag) if start else t
+	if base <= 0:
+		base = t
+	var d := base + years * 10000
+	while d <= t:
+		d += years * 10000
+	next_election[tag] = d
+
+
+## Data de posse do governante de 1444 (o `monarch` datado mais recente até o início no history/countries).
+func _accession(tag: String) -> int:
+	var hist := Eu4Data.folder("history/countries")
+	var tree: Array = []
+	for k in hist:
+		if str(k).begins_with(tag + " ") or str(k).begins_with(tag + "-") or str(k) == tag:
+			tree = hist[k]
+			break
+	var best := -1
+	for kv in tree:
+		if kv[1] is Array and not (kv[0] == "monarch"):
+			var d := Discovery._date_num(str(kv[0]))
+			if d < 0 or d > 14441111:
+				continue
+			for x in kv[1]:
+				if x[0] == "monarch" and d > best:
+					best = d
+	return best
+
+
+## Data AAAAMMDD como texto do EU4 ("11 November 1448").
+func election_text(tag: String) -> String:
+	if not next_election.has(tag):
+		return ""
+	var d := int(next_election[tag])
+	return Loc.date(d / 10000, (d / 100) % 100, d % 100)
 
 
 func _heir_dies(tag: String) -> void:
