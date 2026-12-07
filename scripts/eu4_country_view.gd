@@ -15,6 +15,7 @@ signal ideas_requested(tag: String)
 signal advisors_requested(tag: String)
 signal summary_requested(tag: String)
 signal peace_requested(tag: String)     # "Negociar paz" na aba Diplomacia (main abre a tela de paz)
+signal fabricate_requested(tag: String)  # "Fabricar reivindicação": main escolhe a província no mapa
 signal closed
 signal message(text: String)        # aviso para o jogador (main mostra)
 

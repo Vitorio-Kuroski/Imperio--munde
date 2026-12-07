@@ -52,6 +52,7 @@ var cursors := Eu4Cursors.new()    # cursores do mouse do EU4
 var fog_layer: FogLayer            # Terra Incógnita e névoa de guerra
 var unit_panel: Eu4UnitPanel       # painel do exército selecionado (telas do EU4)
 var selected_army := -1
+var claim_pick := ""                  # "Fabricar reivindicação": país-alvo enquanto o jogador escolhe a província
 var _press_pos := Vector2.ZERO     # onde o botão/dedo desceu (ordem de marcha só num toque, não ao arrastar)
 var _press_army := false           # o toque começou num marcador de exército
 var _dragged := false              # o botão/dedo andou mais que DRAG_THRESHOLD desde que desceu
@@ -381,6 +382,7 @@ func _setup_eu4_hud() -> void:
 	rebels.espionage = espionage
 	diplo.espionage = espionage
 	espionage.changed.connect(func(): diplo.changed.emit(power.player))
+	espionage.war = war
 	rebels.notice.connect(_toast)
 	unrest.cultures = cultures
 	province_view.cultures = cultures
@@ -484,6 +486,7 @@ func _setup_eu4_hud() -> void:
 		peace_view.message.connect(_toast)
 		if country_view:
 			country_view.message.connect(_toast)
+			country_view.fabricate_requested.connect(_start_claim_pick)
 			country_view.peace_requested.connect(func(t: String):
 				peace_view.player = player_tag
 				for c in [country_view, province_view, macro_builder]:
@@ -1178,6 +1181,11 @@ func _update_cursor() -> void:
 	if import_thread != null:
 		cursors.use("busy")
 		return
+	if claim_pick != "":
+		var cp := -1 if _over_ui else map.province_at_mouse()
+		cursors.use("select_hint" if cp >= 0 and not map.hidden(cp)
+				and espionage.why_not_fabricate_at(player_tag, cp) == "" else "normal")
+		return
 	if macro_builder and macro_builder.building_mode():
 		var bp := -1 if _over_ui else map.province_at_mouse()
 		if bp < 0 or map.provinces[bp]["sea"] or map.hidden(bp):
@@ -1284,6 +1292,41 @@ func _on_battle_ended(info: Dictionary) -> void:
 	_refresh_unit_panel()
 
 
+## "Fabricar reivindicação" da aba Diplomacia: como no EU4, o jogador escolhe a província no mapa
+## (cursor select_hint onde dá) e confirma. APROXIMAÇÃO: o EU4 também destaca as províncias possíveis.
+func _start_claim_pick(tag: String) -> void:
+	claim_pick = tag
+	for c in [country_view, province_view, macro_builder]:
+		if c:
+			c.hide()
+	_select_army(-1)
+	_toast(Loc.t("FABRICATECLAIMDESC", "Fabrique uma reivindicação numa província vizinha."))
+
+
+func _pick_claim(pid: int) -> void:
+	if pid < 0 or map.hidden(pid):
+		return
+	var why := espionage.why_not_fabricate_at(player_tag, pid)
+	if why != "":
+		_toast(why)
+		return
+	var dlg := ConfirmationDialog.new()
+	dlg.title = Loc.t("CONFIRMFABRICATECLAIM", "Fabricar reivindicação")
+	dlg.dialog_text = espionage.fabricate_text(player_tag, pid)
+	dlg.confirmed.connect(func():
+		if espionage.fabricate(player_tag, pid):
+			claim_pick = ""
+			_toast(Loc.clean(Loc.f("FABRICATECLAIMSME_LOG", {"TARGET": str(map.provinces[pid]["name"])},
+					"Fabricamos uma reivindicação em $TARGET$.")))
+		dlg.queue_free())
+	dlg.canceled.connect(dlg.queue_free)
+	ui.add_child(dlg)
+	var th := Eu4Theme.build(map.ui_dir) if map.ui_dir != "" else null
+	if th:
+		dlg.theme = th
+	dlg.popup_centered()
+
+
 ## Proposta de paz da IA (ela está ganhando): pergunta ao jogador.
 func _on_peace_offered(deal: Dictionary) -> void:
 	var dlg := ConfirmationDialog.new()
@@ -1345,6 +1388,18 @@ func _toast(text: String) -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if not _loaded:
+		return
+	# "Fabricar reivindicação": um toque numa província a escolhe; o botão direito cancela
+	if event is InputEventMouseButton and claim_pick != "" and event.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
+		if event.pressed:
+			_press_pos = event.position
+			_press_army = false
+			_dragged = false
+		elif not _dragged:
+			if event.button_index == MOUSE_BUTTON_RIGHT:
+				claim_pick = ""
+			else:
+				_pick_claim(map.province_at_mouse())
 		return
 	# tela "construir" com uma construção escolhida: um toque numa província constrói ali
 	if event is InputEventMouseButton and player_tag != "" and event.button_index == MOUSE_BUTTON_LEFT \
@@ -1416,6 +1471,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_T:
 				_toggle_map_mode()
 			KEY_ESCAPE:
+				claim_pick = ""
 				_select_army(-1)
 			KEY_SPACE:
 				if player_tag != "":

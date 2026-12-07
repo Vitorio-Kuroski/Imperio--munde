@@ -11,6 +11,11 @@ extends RefCounted
 ##    SUPPORT_REBELS_DURATION (5) anos, a facção de maior progresso do alvo avança SUPPORT_REBELS_EFFECT
 ##    (10%) mais rápido (`Rebels`, APROXIMAÇÃO: no EU4 é a chance de progresso do motor). Um apoiador por
 ##    facção (SUPPORTREBELSDESCALREADYPRESENTDESC); não nos próprios súditos (SUPPORT_REBELS_OVERLORD).
+##  - Fabricar reivindicação (FABRICATECLAIMTITLE, FABRICATE_CLAIM_SELECT_DESC): numa província do alvo vizinha
+##    das nossas ou de um súdito nosso, gasta da rede FABRICATE_CLAIM_COST (20) × (1 + FABRICATE_CLAIM_COST_
+##    MODIFIER_PER_CLAIM (0,25) por reivindicação que já temos no alvo + fabricate_claims_cost) e a reivindicação
+##    dura CLAIM_LOSE (25, NCountry) anos. Fora de guerra com o alvo (FABRICATECLAIMDESC_AT_WAR).
+##    APROXIMAÇÃO: sem o acréscimo dentro do Sacro Império e sem o teto do custo (valores do motor).
 
 signal changed
 
@@ -23,6 +28,8 @@ var rebels: Rebels                  # main.gd define (apoiar rebeldes)
 var network := {}                   # "espião>alvo" -> 0–100
 var building := {}                  # espião -> [alvos com diplomata construindo]
 var supported := {}                 # alvo -> {by, type, tag, until (ano × 12 + mês)}
+var war: War                        # main.gd define (não fabricar em guerra)
+var claim_until := {}               # "pid|tag" -> mês (ano × 12 + mês) em que a reivindicação fabricada acaba
 
 
 func setup(m: MapView, c: GameClock, pw: MonarchPower, d: Diplomacy) -> void:
@@ -168,5 +175,144 @@ func _on_month() -> void:
 	for b in supported.keys():
 		if int(supported[b]["until"]) <= _now():
 			supported.erase(b)
+	for k in claim_until.keys():
+		if int(claim_until[k]) <= _now():
+			var kp := (k as String).split("|")
+			var pid := int(kp[0])
+			claim_until.erase(k)
+			if pid >= 0 and pid < map.provinces.size():
+				map.provinces[pid].get("claims", []).erase(kp[1])
 	if building.has(power.player):
 		changed.emit()
+
+
+# ------------------------------------------------------------------ fabricar reivindicação
+## Reivindicações (e núcleos) que `a` já tem em províncias de `b`.
+func claims_on(a: String, b: String) -> int:
+	var n := 0
+	for p in map.provinces_of(b):
+		if a in p.get("claims", []):
+			n += 1
+	return n
+
+
+func fabricate_cost(a: String, b: String) -> float:
+	return _d("FABRICATE_CLAIM_COST", 20.0) * maxf(0.0, 1.0 + _d("FABRICATE_CLAIM_COST_MODIFIER_PER_CLAIM", 0.25)
+			* claims_on(a, b) + power.modifier(a, "fabricate_claims_cost"))
+
+
+## Dica do custo (FABRICATE_CLAIM_ENTRY_TT com FABRICATE_CLAIM_BASE e FABRICATE_ALREADY_CLAIMS).
+func fabricate_cost_tooltip(a: String, b: String) -> String:
+	var base := _d("FABRICATE_CLAIM_COST", 20.0)
+	var why := Loc.clean(Loc.f("FABRICATE_CLAIM_BASE", {"VAL": str(roundi(base))}, "O custo de fabricar se baseia em:\nCusto básico: $VAL$\n"))
+	var n := claims_on(a, b)
+	if n > 0:
+		why += "\n" + Loc.clean(Loc.f("FABRICATE_ALREADY_CLAIMS", {"CLAIM": str(n),
+				"VAL": "+%s%%" % ("%.1f" % (n * _d("FABRICATE_CLAIM_COST_MODIFIER_PER_CLAIM", 0.25) * 100.0)).replace(".", Loc.dec)},
+				"Já temos $CLAIM$ reivindicações: $VAL$\n"))
+	var m := power.modifier(a, "fabricate_claims_cost")
+	if m != 0.0:
+		why += "\n%s: %+d%%" % [Loc.modifier("fabricate_claims_cost", "Custo de fabricar reivindicações"), roundi(m * 100.0)]
+	return Loc.clean(Loc.f("FABRICATE_CLAIM_ENTRY_TT", {"VAL": str(roundi(fabricate_cost(a, b))), "WHY": why.strip_edges()},
+			"Reduz a rede de espiões em $VAL$ por:\n$WHY$"))
+
+
+## Países cujas províncias contam como nossas para a vizinhança: nós e os nossos súditos.
+func _ours(a: String) -> Array:
+	var r := [a]
+	if diplomacy:
+		for t in diplomacy.subjects(a):
+			r.append(t)
+	return r
+
+
+## Províncias de `b` onde `a` pode fabricar (vizinhas das nossas ou dos súditos, sem núcleo/reivindicação nossos).
+func candidates(a: String, b: String) -> Array:
+	var ours := _ours(a)
+	var r := []
+	for p in map.provinces_of(b):
+		if why_not_at(a, int(p["id"]), ours) == "":
+			r.append(int(p["id"]))
+	return r
+
+
+func _is_core(a: String, p: Dictionary) -> bool:
+	return a in p.get("cores", [p["owner"]])
+
+
+## Motivo de não poder fabricar em `pid` ("" = pode; não olha a rede).
+func why_not_at(a: String, pid: int, ours := []) -> String:
+	if pid < 0 or pid >= map.provinces.size():
+		return Loc.t("FABRICATE_NO_PROVINCE", "Nenhuma província escolhida")
+	var p: Dictionary = map.provinces[pid]
+	var o := str(p.get("owner", ""))
+	if p.get("sea", false) or o == "" or o == a:
+		return Loc.t("FABRICATE_NO_PROVINCE", "Nenhuma província escolhida")
+	if _is_core(a, p):
+		return Loc.t("FABRICATE_HAVE_CORE", "Já é um núcleo nosso.")
+	if a in p.get("claims", []):
+		return Loc.t("FABRICATE_HAVE_CLAIM", "Já é uma reivindicação nossa.")
+	if ours.is_empty():
+		ours = _ours(a)
+	for n in p.get("neighbors", []):
+		var q: Dictionary = map.provinces[int(n)]
+		if not q.get("sea", false) and str(q.get("owner", "")) in ours:
+			return ""
+	for adj in map.adjacencies:
+		var other := -1
+		if int(adj.get("from", -1)) == pid:
+			other = int(adj.get("to", -1))
+		elif int(adj.get("to", -1)) == pid:
+			other = int(adj.get("from", -1))
+		if other >= 0 and other < map.provinces.size() and str(map.provinces[other].get("owner", "")) in ours:
+			return ""
+	return Loc.t("FABRICATECLAIMDESC", "Fabrique uma reivindicação numa província vizinha.")
+
+
+## Motivo de não poder começar a fabricar contra `b` (a ação da aba Diplomacia).
+func why_not_fabricate(a: String, b: String) -> String:
+	if a == b or not map.countries.has(b):
+		return "?"
+	if war and not war.war_between(a, b).is_empty():
+		return Loc.t("FABRICATECLAIMDESC_AT_WAR", "Não se fabrica reivindicação contra quem está em guerra conosco.")
+	var cost := fabricate_cost(a, b)
+	if size(a, b) < cost:
+		return Loc.clean(Loc.f("SPYNETWORKTOOSMALL", {"ADJ": Loc.t(b + "_ADJ", map.country_name(b)), "AMOUNT": str(roundi(cost))},
+				"A rede de espiões precisa ter pelo menos $AMOUNT$."))
+	if candidates(a, b).is_empty():
+		return Loc.t("FABRICATECLAIMDESC_NOPROV", "Não há província vizinha onde fabricar uma reivindicação.")
+	return ""
+
+
+func why_not_fabricate_at(a: String, pid: int) -> String:
+	var why := why_not_at(a, pid)
+	if why != "":
+		return why
+	return why_not_fabricate(a, str(map.provinces[pid]["owner"]))
+
+
+## Texto da confirmação (CONFIRMFABRICATECLAIMDESC + FABRICATE_CLAIM_SELECT_DESC).
+func fabricate_text(a: String, pid: int) -> String:
+	var b := str(map.provinces[pid]["owner"])
+	var prov := str(map.provinces[pid]["name"])
+	return Loc.clean(Loc.f("CONFIRMFABRICATECLAIMDESC", {"PROV": prov}, "Fabricar uma reivindicação em $PROV$?")) + "\n\n" \
+			+ Loc.clean(Loc.f("FABRICATE_CLAIM_SELECT_DESC", {"ADJ": Loc.t(b + "_ADJ", map.country_name(b)),
+			"COST": str(roundi(fabricate_cost(a, b))), "PROV": prov, "YEARS": str(roundi(_claim_years()))},
+			"A rede de espiões diminui $COST$ e ganhamos uma reivindicação em $PROV$ por $YEARS$ anos."))
+
+
+func _claim_years() -> float:
+	return float(Eu4Data.define("NCountry", "CLAIM_LOSE", 25.0))
+
+
+func fabricate(a: String, pid: int) -> bool:
+	if why_not_fabricate_at(a, pid) != "":
+		return false
+	var b := str(map.provinces[pid]["owner"])
+	network[a + ">" + b] = size(a, b) - fabricate_cost(a, b)
+	var cl: Array = map.provinces[pid].get("claims", [])
+	cl.append(a)
+	map.provinces[pid]["claims"] = cl
+	claim_until["%d|%s" % [pid, a]] = _now() + int(_claim_years() * 12.0)
+	changed.emit()
+	return true

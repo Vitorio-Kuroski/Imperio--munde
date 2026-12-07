@@ -44,7 +44,8 @@ const ACTIONS := {"improve": ["IMPROVERELATIONTITLE", "Melhorar relações", "GF
 		"join_coalition": ["", "Entrar na coalizão", "GFX_diplomacy_coalitions"],
 		"leave_coalition": ["", "Sair da coalizão", "GFX_diplomacy_coalitions_against"],
 		"build_spy_network": ["BUILDSPYNETWORKTITLE", "Construir rede de espiões", "GFX_diplomacy_action_covert"],
-		"support_rebels": ["SUPPORTREBELSTITLE", "Apoiar rebeldes", "GFX_diplomacy_action_covert"]}
+		"support_rebels": ["SUPPORTREBELSTITLE", "Apoiar rebeldes", "GFX_diplomacy_action_covert"],
+		"fabricate_claim": ["FABRICATECLAIMTITLE", "Fabricar reivindicação", "GFX_diplomacy_action_covert"]}
 ## Categorias da lista de ações do EU4, na ordem (chave DIPLOMACYACTION_CATEGORY_<id>, ícone) e as
 ## ações de cada uma (as nossas de DiploActions e, apagadas, as do EU4 que ainda não existem aqui).
 const CATEGORIES := [["alliance", "GFX_diplomacy_action_alliance"], ["influence", "GFX_diplomacy_action_influence"],
@@ -54,7 +55,8 @@ const CATEGORY_NAMES := {"alliance": "Ações de aliança", "influence": "Açõe
 		"dynasty": "Ações dinásticas", "covert": "Ações secretas", "economy": "Ações econômicas"}
 const CATEGORY_OF := {"alliance": "alliance", "break_alliance": "alliance", "join_coalition": "alliance",
 		"leave_coalition": "alliance", "guarantee": "influence", "improve": "relation", "insult": "relation",
-		"royal_marriage": "dynasty", "break_marriage": "dynasty", "build_spy_network": "covert", "support_rebels": "covert"}
+		"royal_marriage": "dynasty", "break_marriage": "dynasty", "build_spy_network": "covert", "support_rebels": "covert",
+		"fabricate_claim": "covert"}
 ## Ações do EU4 que o jogo ainda não tem: categoria -> [[chave do título, nome em português]].
 const TODO_ACTIONS := {"alliance": [["ASKSUPPORTINDEPENDENCETITLE", "Pedir apoio à independência"],
 			["OFFERCONDOTTIERITITLE", "Oferecer condottieri"]],
@@ -63,7 +65,7 @@ const TODO_ACTIONS := {"alliance": [["ASKSUPPORTINDEPENDENCETITLE", "Pedir apoio
 			["INFLUENCENATIONTITLE", "Influenciar nação"]],
 		"relation": [],
 		"dynasty": [["CLAIMTITLE", "Reivindicar o trono"]],
-		"covert": [["FABRICATECLAIMTITLE", "Fabricar reivindicação"]],
+		"covert": [],
 		"economy": [["embargo", "Embargo"]]}
 const GOOD := Color(0.55, 0.9, 0.45)
 const BAD := Color(1.0, 0.42, 0.35)
@@ -837,6 +839,8 @@ func _action_row(row: Control, a: String, tag: String, player: String) -> void:
 		var tip := name
 		if dip.espionage and a == "build_spy_network":
 			tip += String.chr(10) + dip.espionage.tooltip(player, tag)
+		elif dip.espionage and a == "fabricate_claim":
+			tip += String.chr(10) + Loc.t("FABRICATECLAIMDESC", "") + String.chr(10) + dip.espionage.fabricate_cost_tooltip(player, tag) 					+ String.chr(10) + dip.espionage.tooltip(player, tag)
 		elif dip.espionage and a == "support_rebels":
 			tip += String.chr(10) + dip.espionage.support_tooltip(player, tag) + String.chr(10) + dip.espionage.tooltip(player, tag)
 		var acc := row.find_child("ai_accept", true, false) as Eu4Gui.Icon
@@ -881,6 +885,9 @@ func _action_row(row: Control, a: String, tag: String, player: String) -> void:
 			btn.pressed.connect(func():
 				if a == "declare_war" and _dlg:
 					open_declare(tag)               # janela Declare War do EU4
+					return
+				if a == "fabricate_claim":
+					view.fabricate_requested.emit(tag)  # escolher a província no mapa (main)
 					return
 				if a == "white_peace" and not view.peace_requested.get_connections().is_empty():
 					view.peace_requested.emit(tag)      # abre a tela de paz do EU4

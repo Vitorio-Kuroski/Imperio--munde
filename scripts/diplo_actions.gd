@@ -23,7 +23,7 @@ extends RefCounted
 signal changed(tag: String)
 
 const ACTIONS := ["improve", "alliance", "royal_marriage", "guarantee", "break_alliance", "break_marriage", "insult",
-		"declare_war", "white_peace", "join_coalition", "leave_coalition", "build_spy_network", "support_rebels"]
+		"declare_war", "white_peace", "join_coalition", "leave_coalition", "build_spy_network", "support_rebels", "fabricate_claim"]
 const IMPROVE_BASE := 3.0
 
 var map: MapView
@@ -315,6 +315,8 @@ func _why_not(action: String, actor: String, target: String) -> String:
 			return espionage.why_not_build(actor, target, free_diplomats(actor)) if espionage else "?"
 		"support_rebels":
 			return espionage.why_not_support(actor, target) if espionage else "?"
+		"fabricate_claim":
+			return espionage.why_not_fabricate(actor, target) if espionage else "?"
 	return ""
 
 
