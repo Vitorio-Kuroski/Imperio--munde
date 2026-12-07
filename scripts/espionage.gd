@@ -469,6 +469,8 @@ func _ai() -> void:
 					best = pid
 			if best >= 0:
 				fabricate(tag, best, true)
+		for tb in by_spy.get(tag, []):
+			_ai_covert(tag, tb)
 		for b in building.get(tag, []).duplicate():
 			if size(tag, b) >= 100.0 or rivals == null or not rivals.is_rival(tag, b):
 				building[tag].erase(b)
@@ -478,6 +480,27 @@ func _ai() -> void:
 			if map.countries.has(b) and why_not_build(tag, b, diplo.free_diplomats(tag)) == "" and has_candidate(tag, b):
 				toggle_build(tag, b)
 				break
+
+
+## IA: com a rede num rival, usa uma ação secreta liberada (a primeira de `AI_COVERT` que pode) guardando o
+## custo de fabricar enquanto ainda quer reivindicações; sabotar recrutamento só em guerra com ele
+## (APROXIMAÇÃO das prioridades da IA do EU4).
+const AI_COVERT := ["sow_discontent", "sabotage_recruitment", "sabotage_reputation", "slander_merchants", "corrupt_officials"]
+
+
+func _ai_covert(tag: String, b: String) -> void:
+	if rivals == null or not rivals.is_rival(tag, b) or not map.countries.has(b) or effects == null:
+		return
+	var keep := 0.0 if claims_on(tag, b) >= AI_MAX_CLAIMS else fabricate_cost(tag, b)
+	var at_war := war != null and not war.war_between(tag, b).is_empty()
+	for act in AI_COVERT:
+		if act == "sabotage_recruitment" and not at_war:
+			continue
+		if size(tag, b) - covert_cost(act) < keep:
+			continue
+		if why_not_covert(act, tag, b) == "":
+			covert(act, tag, b)
+			return
 
 
 # ------------------------------------------------------------------ ações secretas com prazo
