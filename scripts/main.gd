@@ -341,6 +341,7 @@ func _setup_eu4_hud() -> void:
 			_show_country(player_tag))
 	province_view = Eu4ProvinceView.new()
 	province_view.autonomy = autonomy
+	unrest.clock = clock
 	unrest.setup(map, power, religion, army, autonomy)
 	province_view.unrest = unrest
 	ui.add_child(province_view)

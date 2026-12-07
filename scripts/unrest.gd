@@ -11,7 +11,10 @@ extends RefCounted
 ##  - regimentos do dono na província: `friendly_regiments` (−1 cada);
 ##  - autonomia mudada há menos de AUTONOMY_CHANGE_DURATION: `autonomy_increased` (−10) /
 ##    `autonomy_decreased` (+10).
-## Ainda não: nacionalismo depois da conquista, sobre-extensão, unidade religiosa.
+##  - nacionalismo (separatismo): província que muda de dono sem núcleo dele ganha YEARS_OF_NATIONALISM
+##    (30, NCountry) + years_of_nationalism do país anos; agitação = `nationalism` (+0,5) × anos que
+##    faltam (até MAX_NATIONALISM).
+## Ainda não: sobre-extensão, unidade religiosa.
 
 var map: MapView
 var power: MonarchPower
@@ -19,6 +22,8 @@ var religion: Religion
 var army: Army
 var autonomy: Autonomy
 var _st := {}                          # modificador estático -> {chave: número}
+var clock: GameClock
+var nationalism := {}                  # pid -> ano (fracionário) em que o separatismo acaba
 
 
 func setup(m: MapView, pw: MonarchPower, rel: Religion, a: Army, aut: Autonomy) -> void:
@@ -27,14 +32,36 @@ func setup(m: MapView, pw: MonarchPower, rel: Religion, a: Army, aut: Autonomy) 
 	religion = rel
 	army = a
 	autonomy = aut
+	map.owner_changed.connect(_on_owner_changed)
 	var sm := Eu4Data.merged("common/static_modifiers")
-	for k in ["tolerance", "intolerance", "non_accepted_culture", "active_missionary", "friendly_regiments",
+	for k in ["nationalism", "tolerance", "intolerance", "non_accepted_culture", "active_missionary", "friendly_regiments",
 			"autonomy_increased", "autonomy_decreased", "base_values"]:
 		_st[k] = WarExhaustion._nums(sm.get(k, []))
 
 
 func _s(block: String, key: String, def: float) -> float:
 	return float(_st.get(block, {}).get(key, def))
+
+
+func _now() -> float:
+	return float(clock.year) + float(clock.month - 1) / 12.0 + float(clock.day - 1) / 365.0 if clock else 1444.0
+
+
+func _on_owner_changed(pid: int, _old: String, tag: String) -> void:
+	if tag == "" or tag in map.provinces[pid].get("cores", []):
+		nationalism.erase(pid)
+		return
+	var yrs := float(Eu4Data.define("NCountry", "YEARS_OF_NATIONALISM", 30)) + power.modifier(tag, "years_of_nationalism")
+	yrs = clampf(yrs, float(Eu4Data.define("NCountry", "MIN_NATIONALISM", -30)), float(Eu4Data.define("NCountry", "MAX_NATIONALISM", 30)))
+	if yrs > 0.0:
+		nationalism[pid] = _now() + yrs
+	else:
+		nationalism.erase(pid)
+
+
+## Anos de separatismo que faltam (0 se nenhum).
+func years_left(pid: int) -> float:
+	return maxf(0.0, float(nationalism.get(pid, 0.0)) - _now())
 
 
 ## Tolerância do país `tag` pela religião `rid`.
@@ -84,6 +111,9 @@ func parts(pid: int) -> Array:
 		if n > 0:
 			out.append([Loc.t("friendly_regiments", Loc.s("Regimentos amigos", "Friendly regiments")),
 					n * _s("friendly_regiments", "local_unrest", -1.0)])
+	var yl := years_left(pid)
+	if yl > 0.0:
+		out.append([Loc.t("nationalism", Loc.s("Separatismo", "Separatism")), _s("nationalism", "local_unrest", 0.5) * yl])
 	if autonomy:
 		var ch: Variant = autonomy.recent_change(pid)
 		if ch != null:
