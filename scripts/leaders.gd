@@ -349,6 +349,15 @@ func dismiss(id: int) -> void:
 	_changed(l["tag"])
 
 
+## Líder rebelde (tipos com general = yes): pontos sorteados como os do país com tradição zero +
+## REBEL_LEADER_POWER ÷ 20 (APROXIMAÇÃO: o sorteio é do motor), nome do país `origin`; some com o exército.
+func add_rebel_leader(army_id: int, origin: String) -> int:
+	var p := _roll(War.REBELS, roundi(_d("NMilitary", "REBEL_LEADER_POWER", 20.0) / 20.0 * _d("NMilitary", "REGULAR_LEADER_POWER", 1.0)))
+	var id := _add(War.REBELS, _gen_name(origin), int(p["fire"]), int(p["shock"]), int(p["maneuver"]), int(p["siege"]))
+	leaders[id]["army"] = army_id
+	return id
+
+
 ## Põe o general no exército (tira o que estava lá); `army_id` −1 só tira.
 func assign(id: int, army_id: int) -> void:
 	var l: Dictionary = leaders.get(id, {})
@@ -436,6 +445,9 @@ func _on_month() -> void:
 	for l in leaders.values():
 		if int(l["army"]) >= 0 and not army.armies.has(int(l["army"])):
 			l["army"] = -1
+			if l["tag"] == War.REBELS:       # líder rebelde some com o exército
+				dead.append(l)
+				continue
 		var yearly := (float(age(l)) / af + float(clock.year - int(l["since"])) / wf) / 100.0
 		if _rng.randf() < yearly / 12.0:
 			dead.append(l)

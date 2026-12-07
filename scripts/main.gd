@@ -365,6 +365,7 @@ func _setup_eu4_hud() -> void:
 	rebels.setup(map, clock, power, army, war, unrest)
 	unrest.rebels = rebels
 	rebels.effects = effects
+	rebels.leaders = leaders
 	rebels.stability = stability
 	rebels.war_exhaustion = war_exhaustion
 	rebels.cbs = cbs

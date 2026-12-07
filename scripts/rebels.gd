@@ -25,6 +25,7 @@ var army: Army
 var war: War
 var unrest: Unrest
 var progress := {}                 # pid -> 0–100
+var leaders: Leaders               # main.gd define (líderes dos tipos com general = yes)
 var effects: Eu4Effects            # main.gd define (siege_won_effect, demands_enforced_effect)
 var stability: Stability           # main.gd define (REBEL_BREAK_STABILITY_SET)
 var war_exhaustion: WarExhaustion  # main.gd define (REBEL_BREAK_EXHAUSTION_SET)
@@ -176,6 +177,8 @@ func rise(pid: int) -> Dictionary:
 	for pair in [["infantry", n_inf], ["cavalry", n_cav], ["artillery", n_art]]:
 		for i in int(pair[1]):
 			a["regs"].append({"type": pair[0], "unit": str(units.get(pair[0], {}).get("id", "")), "str": 1.0, "morale": mor})
+	if leaders and str(_val(tree, "general", "no")) == "yes":
+		leaders.add_rebel_leader(int(a["id"]), o)
 	war.rebel_wars[o] = true
 	progress.erase(pid)
 	army.moved.emit()
