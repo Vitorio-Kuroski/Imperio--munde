@@ -29,6 +29,7 @@ var cultures := Cultures.new()
 var autonomy := Autonomy.new()
 var unrest := Unrest.new()
 var rebels := Rebels.new()
+var espionage := Espionage.new()
 var cores := Cores.new()
 var siege := Siege.new()
 var war_ai := WarAI.new()
@@ -374,6 +375,12 @@ func _setup_eu4_hud() -> void:
 	rebels.war_exhaustion = war_exhaustion
 	rebels.cbs = cbs
 	rebels.siege = siege
+	espionage.setup(map, clock, power, diplomacy)
+	espionage.rivals = rivals
+	espionage.rebels = rebels
+	rebels.espionage = espionage
+	diplo.espionage = espionage
+	espionage.changed.connect(func(): diplo.changed.emit(power.player))
 	rebels.notice.connect(_toast)
 	unrest.cultures = cultures
 	province_view.cultures = cultures

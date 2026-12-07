@@ -84,7 +84,7 @@ func _on_month() -> void:
 			var u := unrest.fast(pid)
 			var v := float(progress.get(pid, 0.0))
 			if u > 0.0:
-				v += u * f
+				v += u * f * (espionage.progress_factor(tag, type_of(pid)) if espionage and espionage.supported.has(tag) else 1.0)
 			elif v > 0.0:
 				v -= 1.0 * EVERY
 			if v <= 0.0:
@@ -548,6 +548,7 @@ func why_not_provoke(o: String, f: Dictionary) -> String:
 
 
 var siege: Siege                   # main.gd define (PROVOKE_REVOLT_SIEGED_OR_OCCUPIED)
+var espionage: Espionage           # main.gd define (rebeldes apoiados avançam mais rápido)
 
 
 func siege_at(pid: int) -> bool:

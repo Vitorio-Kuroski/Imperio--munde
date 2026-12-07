@@ -42,7 +42,9 @@ const ACTIONS := {"improve": ["IMPROVERELATIONTITLE", "Melhorar relações", "GF
 		"declare_war": ["", "Declarar guerra", "GFX_diplomacy_action_declarewar"],
 		"white_peace": ["", "Negociar paz", "GFX_diplomacy_action_requestpeace"],
 		"join_coalition": ["", "Entrar na coalizão", "GFX_diplomacy_coalitions"],
-		"leave_coalition": ["", "Sair da coalizão", "GFX_diplomacy_coalitions_against"]}
+		"leave_coalition": ["", "Sair da coalizão", "GFX_diplomacy_coalitions_against"],
+		"build_spy_network": ["BUILDSPYNETWORKTITLE", "Construir rede de espiões", "GFX_diplomacy_action_covert"],
+		"support_rebels": ["SUPPORTREBELSTITLE", "Apoiar rebeldes", "GFX_diplomacy_action_covert"]}
 ## Categorias da lista de ações do EU4, na ordem (chave DIPLOMACYACTION_CATEGORY_<id>, ícone) e as
 ## ações de cada uma (as nossas de DiploActions e, apagadas, as do EU4 que ainda não existem aqui).
 const CATEGORIES := [["alliance", "GFX_diplomacy_action_alliance"], ["influence", "GFX_diplomacy_action_influence"],
@@ -52,7 +54,7 @@ const CATEGORY_NAMES := {"alliance": "Ações de aliança", "influence": "Açõe
 		"dynasty": "Ações dinásticas", "covert": "Ações secretas", "economy": "Ações econômicas"}
 const CATEGORY_OF := {"alliance": "alliance", "break_alliance": "alliance", "join_coalition": "alliance",
 		"leave_coalition": "alliance", "guarantee": "influence", "improve": "relation", "insult": "relation",
-		"royal_marriage": "dynasty", "break_marriage": "dynasty"}
+		"royal_marriage": "dynasty", "break_marriage": "dynasty", "build_spy_network": "covert", "support_rebels": "covert"}
 ## Ações do EU4 que o jogo ainda não tem: categoria -> [[chave do título, nome em português]].
 const TODO_ACTIONS := {"alliance": [["ASKSUPPORTINDEPENDENCETITLE", "Pedir apoio à independência"],
 			["OFFERCONDOTTIERITITLE", "Oferecer condottieri"]],
@@ -61,7 +63,7 @@ const TODO_ACTIONS := {"alliance": [["ASKSUPPORTINDEPENDENCETITLE", "Pedir apoio
 			["INFLUENCENATIONTITLE", "Influenciar nação"]],
 		"relation": [],
 		"dynasty": [["CLAIMTITLE", "Reivindicar o trono"]],
-		"covert": [["FABRICATECLAIMTITLE", "Fabricar reivindicação"], ["SUPPORTREBELSTITLE", "Apoiar rebeldes"]],
+		"covert": [["FABRICATECLAIMTITLE", "Fabricar reivindicação"]],
 		"economy": [["embargo", "Embargo"]]}
 const GOOD := Color(0.55, 0.9, 0.45)
 const BAD := Color(1.0, 0.42, 0.35)
@@ -808,6 +810,8 @@ func _action_row(row: Control, a: String, tag: String, player: String) -> void:
 				"declare_war": "Declare War", "join_coalition": "Join Coalition", "leave_coalition": "Leave Coalition"}.get(a, info[1]))
 		if a == "improve" and dip.is_improving(player, tag):
 			name = Loc.t("RECALL", "Chamar de volta") + " — " + Loc.t("MACRO_IMPROVE_RELATIONS", "Melhorar relações")
+		if a == "build_spy_network" and dip.espionage and dip.espionage.is_building(player, tag):
+			name = Loc.t("RECALL", "Chamar de volta") + " — " + name
 		var btn := row.find_child("button_diploaction", true, false) as BaseButton
 		var top := a in ["declare_war", "white_peace"]      # linha de categoria: o texto já está
 		if btn and not top:
@@ -828,9 +832,13 @@ func _action_row(row: Control, a: String, tag: String, player: String) -> void:
 ".join(cb_list.map(func(c): return CasusBelli.name_of(c)))
 		var dico := row.find_child("diplomat", true, false) as Control
 		if dico:
-			dico.visible = a == "improve"
+			dico.visible = a == "improve" or a == "build_spy_network"
 		var why := dip.why_not(a, player, tag)
 		var tip := name
+		if dip.espionage and a == "build_spy_network":
+			tip += String.chr(10) + dip.espionage.tooltip(player, tag)
+		elif dip.espionage and a == "support_rebels":
+			tip += String.chr(10) + dip.espionage.support_tooltip(player, tag) + String.chr(10) + dip.espionage.tooltip(player, tag)
 		var acc := row.find_child("ai_accept", true, false) as Eu4Gui.Icon
 		if a in ["alliance", "royal_marriage", "white_peace"]:
 			var score := dip.acceptance_score(a, player, tag)

@@ -23,7 +23,7 @@ extends RefCounted
 signal changed(tag: String)
 
 const ACTIONS := ["improve", "alliance", "royal_marriage", "guarantee", "break_alliance", "break_marriage", "insult",
-		"declare_war", "white_peace", "join_coalition", "leave_coalition"]
+		"declare_war", "white_peace", "join_coalition", "leave_coalition", "build_spy_network", "support_rebels"]
 const IMPROVE_BASE := 3.0
 
 var map: MapView
@@ -38,6 +38,7 @@ var war: War                       # main.gd define (declarar guerra, paz branca
 var cbs: CasusBelli                # main.gd define (casus belli; sem motivo custa estabilidade)
 var coalition: Coalition           # main.gd define (entrar/sair de coalizões, guerra de coalizão)
 var rivals: Rivals                 # main.gd define (opinião rival/enemy, sem aliança entre rivais)
+var espionage: Espionage           # main.gd define (rede de espiões e apoiar rebeldes; os diplomatas são os mesmos)
 var mods := {}                     # opinion_modifiers do EU4
 var timed := {}                    # "A>B" -> {modificador: [valor, meses restantes ou -1]} (opinião de A sobre B)
 var improving := {}                # país -> [alvos com diplomata melhorando relações]
@@ -132,7 +133,7 @@ func diplomats(tag: String) -> int:
 
 
 func free_diplomats(tag: String) -> int:
-	return maxi(0, diplomats(tag) - improving.get(tag, []).size())
+	return maxi(0, diplomats(tag) - improving.get(tag, []).size() - (espionage.used_diplomats(tag) if espionage else 0))
 
 
 func is_improving(tag: String, target: String) -> bool:
@@ -310,6 +311,10 @@ func _why_not(action: String, actor: String, target: String) -> String:
 		"leave_coalition":
 			if coalition == null or coalition.target_of(actor) != target:
 				return Loc.s("Não está na coalizão", "Not in the coalition")
+		"build_spy_network":
+			return espionage.why_not_build(actor, target, free_diplomats(actor)) if espionage else "?"
+		"support_rebels":
+			return espionage.why_not_support(actor, target) if espionage else "?"
 	return ""
 
 
@@ -404,6 +409,14 @@ func act(action: String, actor: String, target: String) -> String:
 		"leave_coalition":
 			coalition.leave(actor, target)
 			msg = Loc.s("Você saiu da coalizão contra %s", "You left the coalition against %s") % name
+		"build_spy_network":
+			var was := espionage.is_building(actor, target)
+			espionage.toggle_build(actor, target)
+			msg = Loc.s("Diplomata chamado de volta", "Diplomat recalled") if was \
+					else Loc.s("Construindo rede de espiões em %s", "Building a spy network in %s") % name
+		"support_rebels":
+			espionage.support(actor, target)
+			msg = Loc.s("Apoiamos os rebeldes em %s", "We supported the rebels in %s") % name
 	_changed(actor)
 	return msg
 
