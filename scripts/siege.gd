@@ -221,6 +221,12 @@ func _on_day() -> void:
 			sieges[pid] = {"tag": tag, "days": 0, "status": 0, "level": lvl, "last_roll": 0, "breach": 0}
 		var s: Dictionary = sieges[pid]
 		s["days"] = int(s["days"]) + 1
+		# IA: assalta assim que há brecha e pode (APROXIMAÇÃO da decisão da IA do EU4)
+		if power and tag != power.player and int(s.get("breach", 0)) > 0 and not s.get("assault", false) 				and why_not_assault(tag, pid) == "":
+			assault(tag, pid)
+		if s.get("assault", false) and lvl > 0:
+			if _assault_day(pid, s, list):
+				continue
 		var phase := _rule("days_per_siege_phase", 30)
 		if lvl == 0:
 			if s["days"] >= phase * 0.5:
@@ -291,6 +297,110 @@ func barrage(tag: String, pid: int) -> bool:
 	power.state[tag]["points"]["mil"] -= barrage_cost(tag)
 	sieges[pid]["breach"] = 1
 	return true
+
+
+# ------------------------------------------------------------------ assalto
+## Assalto (EU4: só com brecha, PS_ASSAULT pontos mil, "costoso em vidas"). Todo dia de assalto a
+## infantaria que cabe (ASSAULT_WIDTH_LIMIT × a guarnição) luta com a guarnição: dado 0–9 de cada lado
+## (o defensor + ASSAULT_DICE_MODIFIER); a guarnição perde homens × ASSAULT_DEFENDER_LOSS × dado ÷ 10
+## e o atacante guarnição × ASSAULT_ATTACKER_LOSS × dado ÷ 10, tirados da infantaria (APROXIMAÇÃO:
+## a fórmula diária é do motor). Abaixo de SIEGE_GARRISON_SURRENDER (100) homens o forte cai; o
+## assalto para quando a moral média do atacante cai abaixo da metade (NOAS_LOW_MORALE).
+func garrison_men(pid: int) -> float:
+	var s: Dictionary = sieges.get(pid, {})
+	if s.has("garrison"):
+		return float(s["garrison"])
+	return garrison(pid) * 1000.0
+
+
+func assault_cost(tag: String) -> int:
+	return int(round(float(Eu4Data.define("NCountry", "PS_ASSAULT", 5))
+			* maxf(0.0, 1.0 + (power.power_cost(tag, "assault_fort_cost_modifier") if power else 0.0))))
+
+
+func _infantry(pid: int, tag: String) -> Array:
+	var out := []
+	for a in army.armies_at(pid):
+		if a["tag"] == tag:
+			for r in a["regs"]:
+				if r["type"] == "infantry" and float(r["str"]) > 0.0:
+					out.append(r)
+	return out
+
+
+func _morale_ok(pid: int, tag: String) -> bool:
+	var regs := _infantry(pid, tag)
+	if regs.is_empty():
+		return false
+	var m := 0.0
+	for r in regs:
+		m += float(r.get("morale", 0.0))
+	return m / regs.size() >= army.max_morale(tag) * 0.5
+
+
+func why_not_assault(tag: String, pid: int) -> String:
+	var s: Dictionary = sieges.get(pid, {})
+	if s.is_empty():
+		return Loc.t("NOAS_NO_FORT", "Sem forte, não há o que assaltar.")
+	if s["tag"] != tag:
+		if war.hostile(tag, s["tag"]):
+			return Loc.t("NOAS_YOU_ARE_DEFENDING", "Você não pode mandar o inimigo assaltar.")
+		return Loc.t("NOAS_NOT_LEADING", "Você não lidera o cerco.")
+	if int(s["level"]) <= 0:
+		return Loc.t("NOAS_NO_FORT", "Sem forte, não há o que assaltar.")
+	if s.get("assault", false):
+		return Loc.t("NOAS_ALREADY_ASSAULTING", "Já há um assalto em andamento.")
+	if int(s.get("breach", 0)) <= 0:
+		return Loc.t("NOAS_NO_BREACH", "Não dá para assaltar sem brecha.")
+	if _infantry(pid, tag).is_empty():
+		return Loc.t("NOAS_NO_INFANTRY", "Não há infantaria para o assalto.")
+	if not _morale_ok(pid, tag):
+		return Loc.t("NOAS_LOW_MORALE", "Precisa de mais moral para o assalto.")
+	if power and power.points(tag, "mil") < assault_cost(tag):
+		return Loc.f("NOAS_NO_POINTS", {"COST": str(assault_cost(tag)), "VAL": str(power.points(tag, "mil"))},
+				"Precisa de %d mil" % assault_cost(tag))
+	return ""
+
+
+func assault(tag: String, pid: int) -> bool:
+	if why_not_assault(tag, pid) != "":
+		return false
+	power.state[tag]["points"]["mil"] -= assault_cost(tag)
+	var s: Dictionary = sieges[pid]
+	s["garrison"] = garrison_men(pid)
+	s["assault"] = true
+	return true
+
+
+## Um dia de assalto; true se o forte caiu.
+func _assault_day(pid: int, s: Dictionary, list: Array) -> bool:
+	var tag: String = s["tag"]
+	var regs := _infantry(pid, tag)
+	if regs.is_empty() or not _morale_ok(pid, tag):
+		s["assault"] = false
+		return false
+	var gar := garrison_men(pid)
+	var men := 0.0
+	for r in regs:
+		men += float(r["str"]) * 1000.0
+	var eff := minf(men, float(Eu4Data.define("NMilitary", "ASSAULT_WIDTH_LIMIT", 5)) * gar)
+	var ra := _rng.randi_range(0, 9)
+	var rd := _rng.randi_range(0, 9) + int(Eu4Data.define("NMilitary", "ASSAULT_DICE_MODIFIER", 5))
+	var def_loss := eff * float(Eu4Data.define("NMilitary", "ASSAULT_DEFENDER_LOSS", 0.05)) * ra / 10.0
+	var att_loss := minf(men, gar * float(Eu4Data.define("NMilitary", "ASSAULT_ATTACKER_LOSS", 1.0)) * rd / 10.0)
+	s["garrison"] = maxf(0.0, gar - def_loss)
+	# perdas da infantaria, proporcionais à força; a moral cai na mesma proporção (APROXIMAÇÃO)
+	var frac := att_loss / maxf(1.0, men)
+	var mx := army.max_morale(tag)
+	for r in regs:
+		r["str"] = float(r["str"]) * (1.0 - frac)
+		r["morale"] = maxf(0.0, float(r.get("morale", 0.0)) - mx * frac)
+	if army.war_exhaustion:
+		army.war_exhaustion.add_losses(tag, att_loss / 1000.0)
+	if float(s["garrison"]) < float(Eu4Data.define("NMilitary", "SIEGE_GARRISON_SURRENDER", 100)):
+		_capture(pid, tag)
+		return true
+	return false
 
 
 ## Chance de a próxima fase tomar o forte: dados 1–14 com dado + situação + artilharia + general +

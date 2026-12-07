@@ -10,13 +10,14 @@ extends Control
 ##    Bloqueio e forte ficam 0: o cerco daqui não subtrai o nível do forte nem conta portos (APROXIMAÇÃO).
 ##  - Atacante: infantaria/cavalaria/artilharia, moral e atrito da província.
 ##  - Barragem de artilharia (artillery_barrage_button, `Siege.barrage`), "Província" e "Exército".
-##  - Assalto, bombardeio naval, surtidas e juntar ainda não existem: apagados.
+##  - Assalto (assault_button, `Siege.assault`; has_assault durante o assalto).
+##  - Bombardeio naval, surtidas e juntar ainda não existem: apagados.
 
 signal province_requested(pid: int)
 signal army_requested(id: int)
 signal message(text: String)
 
-const TODO := ["assault_button", "naval_barrage_button", "sorties_button", "merge_button"]
+const TODO := ["naval_barrage_button", "sorties_button", "merge_button"]
 const STYLES := ["siege_native", "siege_asian", "siege_muslim", "siege_indian", "siege_polynesian"]
 
 var gui: Eu4Gui
@@ -70,6 +71,10 @@ func setup(g: Eu4Gui, m: MapView, s: Siege, a: Army, w: War) -> bool:
 	_btn("artillery_barrage_button", func():
 		if siege.barrage(player, pid):
 			message.emit(Loc.s("Barragem de artilharia: as muralhas têm uma brecha", "Artillery barrage: the walls are breached"))
+		refresh())
+	_btn("assault_button", func():
+		if siege.assault(player, pid):
+			message.emit(Loc.s("Assalto ordenado", "Assault ordered"))
 		refresh())
 	var frames := {"modifier_progress_icon": 0, "modifier_leader_icon": 1, "modifier_art_icon": 2,
 			"modifier_breach_icon": 3, "modifier_noblockade_icon": 4, "modifier_fort_icon": 5, "modifier_roll_icon": 6}
@@ -173,11 +178,11 @@ func refresh() -> void:
 	var town := _n("siege_town")
 	if town and town.has_method("set_frame"):
 		town.set_frame(clampi(lvl - 1, 0, 3))
-	_show("has_assault", false)
+	_show("has_assault", s.get("assault", false))
 	var breach := int(s.get("breach", 0))
 	_show("has_breach", breach > 0)
 	_tip("has_breach", Loc.t("BREACH", "Muralhas com brecha"))
-	_txt("garrison_value", Loc.num(siege.garrison(pid) * 1000.0), Loc.s("Guarnição", "Garrison"))
+	_txt("garrison_value", Loc.num(siege.garrison_men(pid)), Loc.s("Guarnição", "Garrison"))
 	_txt("wall_size", str(lvl), Loc.t("HINT_FORTLEVEL_TITLE", Loc.s("Nível do forte", "Fort Level")))
 	var g := _n("garrison_icon")
 	if g and g.has_method("set_frame"):
@@ -268,6 +273,14 @@ func refresh() -> void:
 		b.tooltip_text = Loc.f("ORDER_ARTILLERY_BARRAGE_IRO", {"COST": str(siege.barrage_cost(player)), "VAL": str(siege.barrage_cost(player))},
 				Loc.s("Barragem de artilharia (%d mil)", "Artillery barrage (%d mil)") % siege.barrage_cost(player)) \
 				+ ("" if why == "" else "\n§R" + why + "§!")
+	var ab := _n("assault_button") as BaseButton
+	if ab:
+		var why2 := siege.why_not_assault(player, pid)
+		Eu4Gui.set_enabled(ab, why2 == "")
+		ab.tooltip_text = Loc.f("ORDER_ASSAULT_IRO", {"COST": str(siege.assault_cost(player))},
+				Loc.s("Assalto (%d mil)", "Assault (%d mil)") % siege.assault_cost(player)) 				+ "
+" + Loc.f("ASSAULT_WIDTH", {"VAL": Loc.num(float(Eu4Data.define("NMilitary", "ASSAULT_WIDTH_LIMIT", 5)) * siege.garrison_men(pid))}, "") 				+ ("" if why2 == "" else "
+§R" + why2 + "§!")
 	Eu4Gui.set_enabled(_n("open_unit_view") as BaseButton, _player_army() >= 0)
 
 
