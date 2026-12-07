@@ -151,14 +151,14 @@ func army_name(t: String, pid: int) -> String:
 
 
 ## A revolta estoura na província: exército REB nela e o dono passa a ter rebeldes.
-func rise(pid: int) -> Dictionary:
+func rise(pid: int, factor := 1.0) -> Dictionary:
 	var p: Dictionary = map.provinces[pid]
 	var o: String = p.get("owner", "")
 	if o == "":
 		return {}
 	var t := type_of(pid)
 	var tree: Variant = _types.get(t, [])
-	var n := size_of(pid)
+	var n := maxi(1, int(round(size_of(pid) * factor)))
 	var inf := float(str(_val(tree, "infantry", "0.9")))
 	var cav := float(str(_val(tree, "cavalry", "0.1")))
 	var art := float(str(_val(tree, "artillery", "0.0")))
@@ -484,3 +484,48 @@ func harsh(o: String, f: Dictionary) -> bool:
 	power.changed.emit(o)
 	changed.emit()
 	return true
+
+
+## Provocar a revolta (PROVOKE_REVOLT_*): a facção estoura já na província de maior progresso, com
+## PROVOKE_REVOLT_SIZE_FACTOR (0,5) a mais de regimentos. Só fora de guerra, sem revolta ativa dela, com
+## progresso ≥ PROVOKE_REVOLT_MIN_PROGRESS (50) e sem província dela ocupada ou cercada.
+func provoke_size(f: Dictionary) -> int:
+	var best := _best_province(f)
+	return 0 if best < 0 else maxi(1, int(round(size_of(best) * (1.0 + _d("PROVOKE_REVOLT_SIZE_FACTOR", 0.5)))))
+
+
+func _best_province(f: Dictionary) -> int:
+	var best := -1
+	for pid in f["provinces"]:
+		if best < 0 or float(progress.get(pid, 0.0)) > float(progress.get(best, 0.0)):
+			best = int(pid)
+	return best
+
+
+func why_not_provoke(o: String, f: Dictionary) -> String:
+	if f["active"]:
+		return Loc.t("PROVOKE_REVOLT_ALREADY_IN_REVOLT", "Já há uma revolta em andamento.")
+	if war.at_war(o):
+		return Loc.t("PROVOKE_REVOLT_AT_WAR", "Não podemos provocar revoltas em guerra.")
+	var mn := _d("PROVOKE_REVOLT_MIN_PROGRESS", 50.0)
+	if float(f["progress"]) < mn:
+		return Loc.clean(Loc.f("PROVOKE_REVOLT_BELOW_MIN_PROGRESS", {"MIN": "%d%%" % int(mn),
+				"PROGRESS": "%d%%" % int(f["progress"])}, "Só revoltas com pelo menos $MIN$ de progresso ($PROGRESS$)."))
+	for pid in f["provinces"]:
+		if war.controller_of(int(pid)) != o or siege_at(int(pid)):
+			return Loc.t("PROVOKE_REVOLT_SIEGED_OR_OCCUPIED", "Há província rebelde ocupada ou cercada.")
+	return ""
+
+
+var siege: Siege                   # main.gd define (PROVOKE_REVOLT_SIEGED_OR_OCCUPIED)
+
+
+func siege_at(pid: int) -> bool:
+	return siege != null and siege.sieges.has(pid)
+
+
+func provoke(o: String, f: Dictionary) -> bool:
+	if why_not_provoke(o, f) != "":
+		return false
+	var a := rise(_best_province(f), 1.0 + _d("PROVOKE_REVOLT_SIZE_FACTOR", 0.5))
+	return not a.is_empty()

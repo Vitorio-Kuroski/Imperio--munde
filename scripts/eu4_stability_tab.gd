@@ -331,6 +331,7 @@ func _fill_row(row: Control, tag: String, f: Dictionary, subject := false) -> vo
 const HANDLE_ACTIONS := [["negotiate", "cv_governmentrebels_handlerebels_acceptdemands"],
 		["stability", "cv_governmentrebels_handlerebels_stability"],
 		["harsh", "cv_governmentrebels_handlerebels_harshtreatments"],
+		["provoke", "cv_governmentrebels_handlerebels_provokerevolt"],
 		["build_core", "cv_governmentrebels_handlerebels_buildcore"],
 		["send_missionary", "cv_governmentrebels_handlerebels_sendmissionary"],
 		["change_culture", "cv_governmentrebels_handlerebels_changeculture"]]
@@ -391,7 +392,7 @@ func _fill_handle(tag: String) -> void:
 		return
 	view.gui.fill_list(hl, "", 0)
 	for h in HANDLE_ACTIONS:
-		if h[0] != "harsh" and str(Rebels._val(tree, "handle_action_" + h[0], "no")) != "yes":
+		if not (h[0] in ["harsh", "provoke"]) and str(Rebels._val(tree, "handle_action_" + h[0], "no")) != "yes":
 			continue
 		if h[0] in ["build_core", "send_missionary", "change_culture"]:
 			for pid in f["provinces"]:
@@ -421,6 +422,16 @@ func _fill_handle(tag: String) -> void:
 				b.tooltip_text = (Loc.s("Aumentar a estabilidade: %d pontos administrativos",
 						"Increase stability: %d administrative power") % st.cost(tag) if st else "") + ("\n" + why if why != "" else "")
 				b.pressed.connect(_on_boost)
+			"provoke":
+				var why := r.why_not_provoke(tag, f)
+				Eu4Gui.set_enabled(b, why == "")
+				b.tooltip_text = Loc.clean(Loc.f("PROVOKE_REVOLT_INSTANT", {"EXTRA": "%d%%" % roundi(r._d("PROVOKE_REVOLT_SIZE_FACTOR", 0.5) * 100.0),
+						"SIZE": str(r.provoke_size(f))}, "Provocar a revolta já: $SIZE$ regimentos.")) \
+						+ ("\n\n" + why if why != "" else "")
+				b.pressed.connect(func():
+					if r.provoke(tag, f):
+						_faction = {}
+						_show_handle(false))
 			"harsh":
 				var why := r.why_not_harsh(tag, f)
 				Eu4Gui.set_enabled(b, why == "")

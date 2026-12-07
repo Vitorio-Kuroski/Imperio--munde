@@ -369,6 +369,7 @@ func _setup_eu4_hud() -> void:
 	rebels.stability = stability
 	rebels.war_exhaustion = war_exhaustion
 	rebels.cbs = cbs
+	rebels.siege = siege
 	rebels.notice.connect(_toast)
 	unrest.cultures = cultures
 	province_view.cultures = cultures
