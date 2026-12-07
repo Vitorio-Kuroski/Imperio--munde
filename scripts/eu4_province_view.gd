@@ -32,7 +32,7 @@ const KEEP := ["provinceview_bg", "provinceview_foreign_bg", "trade_icon", "mili
 		"demographics_header", "military_header", "trade_header", "manpower", "manpower_value", "supply",
 		"supply_value", "goodsproduced", "goodsproduced_value", "resource_icon", "resource_price_value",
 		"resource_price_gold", "tradenode_button", "modifiers", "tradepower", "tradepower_value", "tradevalue",
-		"tradevalue_value", "add_core_button"]
+		"tradevalue_value", "add_core_button", "move_capital"]
 ## Subjanelas que o jogo ainda não usa (têm elementos com os mesmos nomes dos de KEEP).
 const HIDE_WINDOWS := ["state_window", "buildings_window", "change_culture_view", "build_army_view", "build_navy_view",
 		"client_state_selection", "transfer_occupation_window", "tradegoods_province_window",
@@ -136,6 +136,11 @@ func setup(g: Eu4Gui, m: MapView, inst: Institutions) -> bool:
 		if b:
 			Eu4UnitPanel._set_enabled(b, false)
 			b.tooltip_text = _off
+	var mcb := _n("move_capital") as BaseButton
+	if mcb:
+		mcb.pressed.connect(func():
+			if core_maker and power and pid >= 0 and core_maker.move_capital(power.player, pid):
+				show_province(pid))
 	var acb := _n("add_core_button") as BaseButton
 	if acb:
 		acb.pressed.connect(func():
@@ -575,6 +580,13 @@ func show_province(id: int) -> void:
 	else:
 		_txt("unrest_value", "---" if foreign else "0.00")
 		_tip("unrest_value", _off)
+	var mcb := _n("move_capital") as BaseButton
+	if mcb:
+		var me2: String = power.player if power else ""
+		mcb.visible = core_maker != null and me2 != "" and str(p.get("owner", "")) == me2 				and int(map.countries.get(me2, {}).get("capital", -1)) != id
+		if mcb.visible:
+			Eu4UnitPanel._set_enabled(mcb, core_maker.why_not_move_capital(me2, id) == "")
+			mcb.tooltip_text = core_maker.move_capital_tooltip(me2, id)
 	var acb := _n("add_core_button") as BaseButton
 	if acb:
 		var me: String = power.player if power else ""

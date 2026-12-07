@@ -206,3 +206,75 @@ func tooltip(tag: String, pid: int) -> String:
 	if why != "":
 		t += "\n" + why
 	return t
+
+
+# ------------------------------------------------------------------ mudar a capital
+## Custo (NCountry PS_MOVE_CAPITAL*): PS_MOVE_CAPITAL (200) + PS_MOVE_CAPITAL_EXTRA (20) a cada
+## PS_MOVE_CAPITAL_DISTANCE (10) px de distância até a capital atual, com a distância limitada a
+## PS_MOVE_CAPITAL_DISTANCE_CAP (300) (APROXIMAÇÃO: a fórmula é do motor), × (1 + all_power_cost).
+func capital_cost(tag: String, pid: int) -> int:
+	var cap := int(map.countries.get(tag, {}).get("capital", -1))
+	var dist := 0.0
+	if cap >= 0 and cap < map.provinces.size():
+		var a: Array = map.provinces[cap]["center"]
+		var b: Array = map.provinces[pid]["center"]
+		dist = Vector2(a[0], a[1]).distance_to(Vector2(b[0], b[1]))
+	dist = minf(dist, _d("PS_MOVE_CAPITAL_DISTANCE_CAP", 300.0))
+	var base := _d("PS_MOVE_CAPITAL", 200.0) + _d("PS_MOVE_CAPITAL_EXTRA", 20.0) * floorf(dist / maxf(1.0, _d("PS_MOVE_CAPITAL_DISTANCE", 10.0)))
+	return int(round(base * maxf(0.0, 1.0 + power.power_cost(tag, "move_capital_cost_modifier"))))
+
+
+## Motivo de não poder mudar a capital para `pid` (textos MOVE_CAPITAL_* do EU4); "" = pode.
+func why_not_move_capital(tag: String, pid: int) -> String:
+	var c: Dictionary = map.countries.get(tag, {})
+	var p: Dictionary = map.provinces[pid]
+	if str(p.get("owner", "")) != tag:
+		return Loc.s("A província não é nossa", "Not our province")
+	var cap := int(c.get("capital", -1))
+	if cap == pid:
+		return Loc.t("MOVE_CAPITAL_ALREADY_CAPITAL", "Já é a nossa capital.")
+	if not is_core(tag, pid):
+		return Loc.t("MOVE_CAPITAL_SHORT_CORE", "A província precisa ser um núcleo.")
+	if war and war.at_war(tag):
+		return Loc.t("MOVE_CAPITAL_AT_WAR", "Não se muda a capital em guerra.")
+	if war and war.controller_of(pid) != tag:
+		return Loc.t("MOVE_CAPITAL_AT_WAR", "Não se muda a capital em guerra.")
+	if cap >= 0 and cap < map.provinces.size():
+		var old: Dictionary = map.provinces[cap]
+		if bool(old.get("hre", false)) != bool(p.get("hre", false)):
+			return Loc.t("MOVE_CAPITAL_HRE_RULE", "Não se muda a capital para dentro ou para fora do Sacro Império.")
+		var cont := str(p.get("continent", ""))
+		if cont != "" and cont != str(old.get("continent", "")):
+			var have := 0
+			var total := 0
+			for q in map.provinces_of(tag):
+				total += int(q["development"])
+				if str(q.get("continent", "")) == cont:
+					have += int(q["development"])
+			if have * 2 < total:
+				return Loc.f("MOVE_CAPITAL_MORE_DEVELOPMENT_ON_CONTINENT", {"CONTINENT": Loc.t(cont, cont),
+						"HAVE": str(have), "TOTAL": str(total)}, "É preciso 50% do desenvolvimento no continente.")
+	if power.points(tag, "adm") < capital_cost(tag, pid):
+		return Loc.f("MOVE_CAPITAL_COST", {"POWER": str(capital_cost(tag, pid))}, "Custo: %d adm" % capital_cost(tag, pid))
+	return ""
+
+
+func move_capital(tag: String, pid: int) -> bool:
+	if why_not_move_capital(tag, pid) != "":
+		return false
+	power.state[tag]["points"]["adm"] -= capital_cost(tag, pid)
+	map.countries[tag]["capital"] = pid
+	map.owner_version += 1
+	power.invalidate(tag)
+	return true
+
+
+func move_capital_tooltip(tag: String, pid: int) -> String:
+	var why := why_not_move_capital(tag, pid)
+	var t := Loc.t("MOVE_CAPITAL_SHORT", "Clique para mudar a capital para esta província.") + "\n" \
+			+ Loc.f("MOVE_CAPITAL_COST", {"POWER": str(capital_cost(tag, pid))}, "Custo: %d adm" % capital_cost(tag, pid))
+	if why != "" and not why.begins_with(Loc.f("MOVE_CAPITAL_COST", {"POWER": str(capital_cost(tag, pid))}, "Custo: %d adm" % capital_cost(tag, pid))):
+		t += "\n§R" + why + "§!"
+	elif why != "":
+		t += "\n§R" + Loc.s("Pontos administrativos insuficientes", "Not enough administrative power") + "§!"
+	return t
