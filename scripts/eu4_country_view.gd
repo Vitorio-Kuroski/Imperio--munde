@@ -20,12 +20,13 @@ signal message(text: String)        # aviso para o jogador (main mostra)
 
 const TABS := {"tab_court": "court", "tab_gov": "gov", "tab_economy": "economy", "tab_technology": "tech",
 		"tab_ideas": "ideas", "tab_religion": "religion", "tab_stability": "stability",
-		"tab_diplomacy": "summary", "tab_decisions": "decisions", "tab_trade": "trade", "tab_estates": "estates", "tab_military": "military"}
+		"tab_diplomacy": "summary", "tab_decisions": "decisions", "tab_trade": "trade", "tab_estates": "estates", "tab_military": "military",
+		"tab_subjects": "subjects"}
 const TAB_TIPS := {"tab_court": "Corte", "tab_gov": "Governo", "tab_economy": "Economia", "tab_religion": "Religião", "tab_technology": "Tecnologia", "tab_ideas": "Ideias",
-		"tab_stability": "Estabilidade e Expansão", "tab_diplomacy": "Diplomacia", "tab_decisions": "Decisões e Políticas", "tab_trade": "Comércio", "tab_estates": "Estamentos", "tab_military": "Militar"}
+		"tab_stability": "Estabilidade e Expansão", "tab_diplomacy": "Diplomacia", "tab_decisions": "Decisões e Políticas", "tab_trade": "Comércio", "tab_estates": "Estamentos", "tab_military": "Militar", "tab_subjects": "Súditos"}
 const TAB_KEYS := {"tab_court": "HEADER_COURT", "tab_gov": "HEADER_GOVERNMENT", "tab_economy": "HEADER_ECONOMY",
 		"tab_religion": "HEADER_RELIGION", "tab_technology": "HEADER_TECHNOLOGY", "tab_ideas": "HEADER_IDEAS",
-		"tab_stability": "HEADER_STABILITY_EXPANSION", "tab_diplomacy": "HEADER_DIPLOMACY", "tab_decisions": "HEADER_DECISIONS", "tab_trade": "HEADER_TRADE", "tab_estates": "ESTATES_TITLE", "tab_military": "HEADER_MILITARY"}
+		"tab_stability": "HEADER_STABILITY_EXPANSION", "tab_diplomacy": "HEADER_DIPLOMACY", "tab_decisions": "HEADER_DECISIONS", "tab_trade": "HEADER_TRADE", "tab_estates": "ESTATES_TITLE", "tab_military": "HEADER_MILITARY", "tab_subjects": "HEADER_SUBJECTS"}
 const POWER_ICONS := {"adm": "GFX_icon_powers_administrative", "dip": "GFX_icon_powers_diplomatic",
 		"mil": "GFX_icon_powers_military"}
 const COURT_HIDE := ["abdicate_ruler_button", "extend_regency_button", "election_info", "monarch_heir_claim",
@@ -67,6 +68,7 @@ var decisions_tab: Eu4DecisionsTab
 var trade_tab: Eu4TradeTab
 var estates_tab: Eu4EstatesTab
 var military_tab: Eu4MilitaryTab
+var subjects_tab: Eu4SubjectsTab
 var estates: Estates                # main.gd define (aba Estamentos)
 var policies: Policies              # main.gd define (aba Decisões e Políticas)
 var effects: Eu4Effects             # main.gd define (tomar decisões)
@@ -75,6 +77,7 @@ var diplo: DiploActions             # main.gd define (opiniões e ações diplom
 var manpower: Manpower              # main.gd define (efetivo)
 var prestige: Prestige              # main.gd define (prestígio)
 var stability: Stability            # main.gd define (estabilidade)
+var war_exhaustion: WarExhaustion   # main.gd define (cansaço de guerra)
 var army: Army                      # main.gd define (exércitos)
 var _tabs: Control
 var _court: Control
@@ -118,6 +121,9 @@ func setup(g: Eu4Gui, m: MapView, c: GameClock) -> bool:
 	military_tab = Eu4MilitaryTab.new()
 	if not military_tab.setup(self):
 		military_tab = null
+	subjects_tab = Eu4SubjectsTab.new()
+	if not subjects_tab.setup(self):
+		subjects_tab = null
 	ideas_tab = Eu4IdeasTab.new()
 	if ideas_tab.setup(self):
 		ideas_tab.choose_group_requested.connect(func(t: String): ideas_requested.emit(t))
@@ -151,6 +157,8 @@ func setup(g: Eu4Gui, m: MapView, c: GameClock) -> bool:
 		pages.append(estates_tab.root)
 	if military_tab:
 		pages.append(military_tab.root)
+	if subjects_tab:
+		pages.append(subjects_tab.root)
 	for v in pages:
 		var close := v.find_child("close_button", true, false) as BaseButton
 		if close:
@@ -215,7 +223,7 @@ func _open(name: String) -> Control:
 const PAGE_BG := ["GFX_court_view_bg", "GFX_economy_view_bg", "GFX_technology_view_bg",
 		"GFX_country_ideas_view_bg", "GFX_local_government_view_bg", "GFX_country_religion_view_bg_large",
 		"GFX_country_religion_view_bg_huge", "GFX_country_religion_view_bg",
-		"GFX_country_diplomacy_view_bg_bottom_standard", "GFX_country_government_view_bg", "GFX_country_military_view_bg"]
+		"GFX_country_diplomacy_view_bg_bottom_standard", "GFX_country_government_view_bg", "GFX_country_military_view_bg", "GFX_country_subject_bg"]
 
 
 func _bg_height(root: Control) -> float:
@@ -305,6 +313,10 @@ func _on_tab(t: String) -> void:
 			if military_tab and army:
 				tab = t
 				refresh()
+		"subjects":
+			if subjects_tab and diplomacy:
+				tab = t
+				refresh()
 		"tech":
 			if tech_tab:
 				tab = t
@@ -362,11 +374,13 @@ func refresh() -> void:
 		estates_tab.root.visible = tab == "estates"
 	if military_tab:
 		military_tab.root.visible = tab == "military"
+	if subjects_tab:
+		subjects_tab.root.visible = tab == "subjects"
 	for pg in [decisions_tab.root if decisions_tab else null, _court, _gov, tech_tab.root if tech_tab else null, ideas_tab.root if ideas_tab else null,
 			economy_tab.root if economy_tab else null, religion_tab.root if religion_tab else null,
 			diplomacy_tab.root if diplomacy_tab else null, stability_tab.root if stability_tab else null,
 			trade_tab.root if trade_tab else null, estates_tab.root if estates_tab else null,
-			military_tab.root if military_tab else null]:
+			military_tab.root if military_tab else null, subjects_tab.root if subjects_tab else null]:
 		if pg and pg.visible:
 			_fit_scale(pg)
 	var tw := _tabs.find_child("countryview_tabs", true, false)
@@ -401,6 +415,8 @@ func refresh() -> void:
 			estates_tab.fill(tag)
 		"military":
 			military_tab.fill(tag)
+		"subjects":
+			subjects_tab.fill(tag)
 
 
 func _gov_name(c: Dictionary) -> String:

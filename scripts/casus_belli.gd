@@ -34,6 +34,7 @@ var diplo: DiploActions           # main.gd define (has_opinion_modifier)
 var coalition: Coalition          # main.gd define (coalition_target, num_of_coalition_members...)
 var economy: Economy              # main.gd define (treasury, years_of_income)
 var estates: Estates              # main.gd define (has_estate, has_estate_privilege)
+var war_exhaustion: WarExhaustion # main.gd define (condição war_exhaustion)
 var trade_share_override := -1.0   # ≥ 0: trade_income_percentage fixo (partilha das terras na partida)
 var effects: Eu4Effects           # Eu4Effects.setup define (flags, modificadores de país, change_tag)
 var cbs := {}                     # id -> casus belli (map.casus_belli)
@@ -497,6 +498,8 @@ func _country_cond(k: String, v: Variant, tag: String, root: String, from: Strin
 					and economy.money(tag) >= float(s) * 12.0 * float(economy.income(tag).get("total", 0.0))
 		"stability":
 			return effects != null and effects.stability != null and s.is_valid_float() and effects.stability.of(tag) >= int(float(s))
+		"war_exhaustion":
+			return war_exhaustion != null and s.is_valid_float() and war_exhaustion.of(tag) >= float(s)
 		"prestige":
 			return effects != null and effects.prestige != null and s.is_valid_float() and effects.prestige.of(tag) >= float(s)
 		"owns_core_province":

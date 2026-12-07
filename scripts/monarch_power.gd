@@ -37,6 +37,7 @@ var prestige: Prestige           # efeitos do prestígio (fora do cache: mudam t
 var stability: Stability         # efeitos da estabilidade (fora do cache)
 var legitimacy: Legitimacy       # efeitos da legitimidade (fora do cache)
 var estates: Estates             # efeitos dos estamentos (fora do cache, mudam todo mês)
+var war_exhaustion: WarExhaustion  # efeitos do cansaço de guerra (fora do cache)
 var effects: Eu4Effects          # modificadores de país dos efeitos do EU4 (decisões)
 
 
@@ -199,16 +200,18 @@ func modifier(tag: String, key: String) -> float:
 		v += stability.effect(tag, key)
 	if legitimacy:
 		v += legitimacy.effect(tag, key)
+	if war_exhaustion:
+		v += war_exhaustion.effect(tag, key)
 	return v
 
 
 func all_modifiers(tag: String) -> Dictionary:
 	if not _mods_cache.has(tag):
 		_mods_cache[tag] = _sum_mods(tag)
-	if prestige == null and stability == null and legitimacy == null and estates == null:
+	if prestige == null and stability == null and legitimacy == null and estates == null and war_exhaustion == null:
 		return _mods_cache[tag]
 	var out: Dictionary = _mods_cache[tag].duplicate()
-	for sys in [prestige, stability, legitimacy, estates]:
+	for sys in [prestige, stability, legitimacy, estates, war_exhaustion]:
 		if sys:
 			var pe: Dictionary = sys.effects(tag)
 			for k in pe:

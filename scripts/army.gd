@@ -54,6 +54,7 @@ var _rules := {}
 var _terrain := {}                # id do terreno -> custo de movimento
 var _astar := AStar2D.new()
 var war: War                      # main.gd define (guerras: entrar em terra inimiga)
+var war_exhaustion: WarExhaustion # main.gd define (perdas por atrito somam cansaço)
 var combat: Combat                # Combat.setup define
 var siege: Siege                  # Siege.setup define
 var discovery: Discovery          # main.gd define (Terra Incógnita: só entra em terra de inimigo)
@@ -721,8 +722,12 @@ func _attrition() -> void:
 		var att: float = done[key]
 		if att <= 0.0:
 			continue
+		var lost := 0.0
 		for r in a["regs"]:
+			lost += float(r["str"]) * att / 100.0
 			r["str"] = float(r["str"]) * (1.0 - att / 100.0)
+		if war_exhaustion:
+			war_exhaustion.add_losses(a["tag"], lost)
 
 
 func _recover_morale() -> void:

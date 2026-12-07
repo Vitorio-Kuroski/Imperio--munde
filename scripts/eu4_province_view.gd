@@ -37,6 +37,14 @@ const KEEP := ["provinceview_bg", "provinceview_foreign_bg", "trade_icon", "mili
 const HIDE_WINDOWS := ["state_window", "buildings_window", "change_culture_view", "build_army_view", "build_navy_view",
 		"client_state_selection", "transfer_occupation_window", "tradegoods_province_window",
 		"allied_objectives_list"]
+## Aba do estado (state_window): o que aparece. Estados, éditos, prosperidade e capacidade de
+## governo ainda não existem (os botões ficam apagados).
+const STATE_KEEP := ["states_view_bg", "state_name", "income_label", "income_value", "edict_icon", "current_edict",
+		"view_edicts_button", "make_state", "core_all", "sort_state_core", "sort_state_province_name",
+		"sort_state_shield", "sort_state_development", "sort_state_religion", "sort_state_province_culture",
+		"sort_state_unrest", "sort_state_fort", "sort_state_devastation", "provinces_listbox"]
+## Posição da state_window no layout de 768 px (positionType state_view_lowres_pos; o EU4 a move).
+const STATE_LOWRES_Y := 17.0
 ## Os valores de imposto/produção/efetivo ficam em y = 0 no .gui; o EU4 os desce para a linha dos
 ## ícones (positionType development_value_vertical_position_not_exploitable).
 const DEV_VALUE_Y := 68.0
@@ -57,6 +65,10 @@ var _terrain_small: TextureRect    # terreno no meio da faixa (o EU4 em 768 px n
 var _capitals := {}                # pid -> cidade-capital (history/provinces)
 var _flags := {}                   # tag -> ImageTexture (o recorte do escudo não aceita AtlasTexture)
 var _off := ""                     # dica dos controles que ainda não existem
+var state_mode := false            # aba do estado (área) em vez da província
+var _state: Control
+var _state_sort := "development"
+var _state_desc := true
 
 
 func setup(g: Eu4Gui, m: MapView, inst: Institutions) -> bool:
@@ -115,7 +127,8 @@ func setup(g: Eu4Gui, m: MapView, inst: Institutions) -> bool:
 	_tip("mp_base_icon", Loc.t("BASE_MANPOWER", "Efetivo base"))
 	_tip("development_icon", Loc.t("DEVELOPMENT", "Desenvolvimento"))
 	_off = Loc.s("Ainda não existe neste jogo", "Not in this game yet")
-	for n in ["states_tab_button", "inc_autonomy_button", "dec_autonomy_button", "fort_maintenance_checkbox",
+	_setup_state()
+	for n in ["inc_autonomy_button", "dec_autonomy_button", "fort_maintenance_checkbox",
 			"select_allied_objective"]:
 		var b := _n(n) as BaseButton
 		if b:
@@ -159,6 +172,181 @@ func setup(g: Eu4Gui, m: MapView, inst: Institutions) -> bool:
 					owner_requested.emit(o))
 	hide()
 	return true
+
+
+## Aba do estado: a state_window na posição do layout de 768 px, por cima do resto da tela (só as
+## abas e o botão de fechar, no recorte do fundo, ficam de fora); os elementos de STATE_KEEP.
+func _setup_state() -> void:
+	_state = _n("state_window")
+	var tabs := [["province_tab_button", false], ["states_tab_button", true]]
+	for t in tabs:
+		var b := _n(t[0]) as BaseButton
+		if b:
+			b.disabled = false
+			b.pressed.connect(func():
+				state_mode = t[1]
+				show_province(pid))
+	if _state == null:
+		var sb := _n("states_tab_button") as BaseButton
+		if sb:
+			Eu4Gui.set_enabled(sb, false)
+		return
+	_state.position.y = STATE_LOWRES_Y
+	_state.get_parent().move_child(_state, -1)
+	for ch in _state.get_children():     # (o _keep_only escondeu tudo lá dentro, até a VBox das listas)
+		if ch is Control:
+			(ch as Control).visible = String(ch.name) in STATE_KEEP
+			if ch.visible:
+				for d in ch.find_children("*", "Control", true, false):
+					(d as Control).visible = true
+	# a provinces_listbox tem 220 px de largura no .gui, mas o EU4 não recorta as linhas (300 px +
+	# as colunas até x = 450): aqui a lista vai até a borda do fundo
+	var pl := _state.find_child("provinces_listbox", true, false) as Control
+	if pl:
+		pl.size.x = 450.0
+	for n in ["view_edicts_button", "make_state", "core_all"]:
+		var b := _state.find_child(n, true, false) as BaseButton
+		if b:
+			Eu4Gui.set_enabled(b, false)
+			b.tooltip_text = Loc.t({"view_edicts_button": "VIEW_STATE_EDICTS", "make_state": "MAKE_STATE",
+					"core_all": "CORE_ALL"}[n], "") + "\n" + _off
+	var sorts := {"sort_state_core": "core", "sort_state_province_name": "name", "sort_state_shield": "owner",
+			"sort_state_development": "development", "sort_state_religion": "religion",
+			"sort_state_province_culture": "culture", "sort_state_unrest": "", "sort_state_fort": "fort",
+			"sort_state_devastation": ""}
+	for n in sorts:
+		var b := _state.find_child(n, true, false) as BaseButton
+		if b == null:
+			continue
+		var key: String = sorts[n]
+		if key == "":          # agitação e devastação não existem
+			b.tooltip_text = _off
+			continue
+		b.pressed.connect(func():
+			_state_desc = not _state_desc if _state_sort == key else key in ["development", "fort", "core"]
+			_state_sort = key
+			show_province(pid))
+	if not Loc.active():
+		_stxt("sort_state_province_name", "Nome")
+		_stxt("sort_state_province_culture", "Cultura")
+
+
+func _stxt(name: String, text: String, tip := "") -> void:
+	var c := _state.find_child(name, true, false) as Control
+	if c is Label:
+		(c as Label).text = text
+		Eu4Gui.fit_label(c as Label)
+	elif c is BaseButton:
+		var l := c.get_node_or_null("Text") as Label
+		if l:
+			l.text = text
+	if c and tip != "":
+		c.tooltip_text = tip
+		c.mouse_filter = Control.MOUSE_FILTER_PASS
+
+
+## Renda mensal da província (impostos + produção), como na aba da província.
+func _income(p: Dictionary) -> float:
+	var gid: String = p.get("trade_goods", "")
+	var price := float(map.trade_goods[gid]["price"]) if map.trade_goods.has(gid) else 0.0
+	return int(p.get("base_tax", 0)) * (1.0 + map.building_mod(p, "local_tax_modifier")) / 12.0 \
+			+ map.goods_produced(p) * price * (1.0 + map.building_mod(p, "local_production_efficiency")) / 12.0
+
+
+## Aba do estado: nome da área, renda das províncias do dono nela, "No Edict" e a lista das
+## províncias da área (state_province_entry) com núcleo, dono, desenvolvimento, religião, cultura,
+## agitação/devastação (ainda não existem: 0) e forte; clicar no nome mostra a província.
+func _fill_state(id: int) -> void:
+	var p: Dictionary = map.provinces[id]
+	var owner: String = p["owner"]
+	var aid: String = p.get("area", "")
+	var area_nm: String = map.areas[aid]["name"] if map.areas.has(aid) else str(p["name"])
+	_stxt("state_name", Loc.clean(Loc.f("STATE_OF", {"NAME": area_nm}, "Estado de $NAME$")))
+	var provs := []
+	var inc := 0.0
+	for q in map.provinces:
+		if q.get("sea", false) or (aid != "" and q.get("area", "") != aid) or (aid == "" and int(q["id"]) != id):
+			continue
+		provs.append(q)
+		if owner != "" and q["owner"] == owner:
+			inc += _income(q)
+	var oname: String = map.countries.get(owner, {}).get("name", "—")
+	_stxt("income_label", Loc.clean(Loc.f("STATE_INCOME_LABEL", {"OWNER": oname}, "Renda do estado ($OWNER$):")))
+	_stxt("income_value", _num(inc), Loc.s("Impostos + produção das províncias de %s na área, por mês",
+			"Tax + production of %s's provinces in the area, per month") % oname)
+	_stxt("current_edict", Loc.t("NO_EDICT_PLAIN", "Nenhum édito"), _off)
+	var key := _state_sort
+	var desc := _state_desc
+	var val := func(q: Dictionary) -> Variant:
+		match key:
+			"name": return str(q["name"])
+			"owner": return str(q["owner"])
+			"religion": return str(q.get("religion", ""))
+			"culture": return str(q.get("culture", ""))
+			"fort": return siege.fort_level(int(q["id"])) if siege else 0
+			"core": return 1 if owner in q.get("cores", [q["owner"]]) else 0
+		return int(q["development"])
+	provs.sort_custom(func(a, b):
+		var va: Variant = val.call(a)
+		var vb: Variant = val.call(b)
+		if va == vb:
+			return int(a["id"]) < int(b["id"])
+		return va > vb if desc else va < vb)
+	var list := _state.find_child("provinces_listbox", true, false) as Control
+	var rows := gui.fill_list(list, "state_province_entry", provs.size())
+	for i in rows.size():
+		_state_row(rows[i], provs[i], owner)
+
+
+func _state_row(row: Control, q: Dictionary, owner: String) -> void:
+	var qid := int(q["id"])
+	var qo: String = q["owner"]
+	var core: bool = owner != "" and owner in q.get("cores", [qo] if qo != "" else [])
+	var ci := row.find_child("core_status", true, false) as Control
+	if ci:
+		ci.visible = core
+		ci.tooltip_text = Loc.t("CORE", "Núcleo") + ": " + str(map.countries.get(owner, {}).get("name", owner))
+	var nm := row.find_child("name", true, false) as Label
+	if nm:
+		nm.text = str(q["name"])
+		Eu4Gui.fit_label(nm)
+	var ov := row.find_child("name_overlay", true, false) as BaseButton
+	if ov:
+		ov.pressed.connect(func(): show_province(qid))
+		ov.tooltip_text = str(q["name"])
+	var sh := row.find_child("owner", true, false) as Eu4Gui.Button2
+	if sh:
+		sh.visible = qo != ""
+		if qo != "":
+			sh.set_flag(_flag(qo))
+		sh.tooltip_text = str(map.countries.get(qo, {}).get("name", ""))
+		sh.pressed.connect(func():
+			if qo != "":
+				owner_requested.emit(qo))
+	Eu4CountryView._hide(row, "trade_company_icon")
+	var dv := row.find_child("development", true, false) as Label
+	if dv:
+		dv.text = str(int(q["development"]))
+	var rid: String = q.get("religion", "")
+	var ri := row.find_child("religion", true, false) as Eu4Gui.Icon
+	if ri:
+		ri.set_religion(map.religions.get(rid, {}))
+		ri.tooltip_text = str(map.religions.get(rid, {}).get("name", ""))
+	var cu := row.find_child("culture", true, false) as Label
+	if cu:
+		var cid: String = q.get("culture", "")
+		cu.text = str(map.cultures[cid]["name"]) if map.cultures.has(cid) else "—"
+		Eu4Gui.fit_label(cu)
+	for n in ["sp_unrest", "sp_devastation"]:
+		var l := row.find_child(n, true, false) as Label
+		if l:
+			l.text = ("%.1f" % 0.0).replace(".", Loc.dec) if n == "sp_unrest" else "0"
+			l.tooltip_text = _off
+			l.mouse_filter = Control.MOUSE_FILTER_PASS
+	var fl := row.find_child("fort_level", true, false) as Label
+	if fl:
+		var lvl := siege.fort_level(qid) if siege else 0
+		fl.text = str(lvl) if lvl > 0 else ""
 
 
 ## Esconde tudo o que não está em KEEP; uma janela fica visível se algo dentro dela fica.
@@ -463,4 +651,14 @@ func show_province(id: int) -> void:
 				inst.append("%s %d%%" % [i["name"], roundi(pr)])
 	_show("institution_icon", not inst.is_empty())
 	_tip("institution_icon", Loc.t("INSTITUTIONS", "Instituições") + ": " + ", ".join(inst))
+	# abas província/estado (GFX_province_tab_button: quadro 0 = a aba aberta, 1 = a outra)
+	for t in [["province_tab_button", false], ["states_tab_button", true]]:
+		var b := _n(t[0]) as Eu4Gui.Button2
+		if b and not b.greyed:
+			b.set_frame(0 if state_mode == t[1] else 1)
+	var st := state_mode and _state != null
+	if _state:
+		_state.visible = st
+	if st:
+		_fill_state(id)
 	show()

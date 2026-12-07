@@ -38,6 +38,7 @@ var cbs: CasusBelli
 var economy: Economy
 var prestige: Prestige
 var stability: Stability
+var war_exhaustion: WarExhaustion
 var legitimacy: Legitimacy
 var diplomacy: Diplomacy
 var religion: Religion
@@ -330,6 +331,9 @@ func _country_effect(k: String, v: Variant, tag: String, scope: Dictionary, prev
 		"add_stability":
 			if stability:
 				stability.add(tag, int(n))
+		"add_war_exhaustion":
+			if war_exhaustion:
+				war_exhaustion.add(tag, n)
 		"add_treasury":
 			if economy:
 				economy.treasury[tag] = economy.money(tag) + n
@@ -706,6 +710,8 @@ func _line(k: String, v: Variant, scope: Dictionary, root: String, from: String)
 			return _gain("PRESTIGE_EFFECT", n, true, "$DIRECTION$ $VALUE$ de prestígio.")
 		"add_stability":
 			return _gain("STABILITY_EFFECT", n, true, "$DIRECTION$ $VALUE$ de estabilidade.")
+		"add_war_exhaustion":
+			return _gain("WAREXHAUSTION_EFFECT", n, false, "$DIRECTION$ $VALUE$ de cansaço de guerra.")
 		"add_treasury":
 			return _gain("TREASURY_EFFECT", n, true, "$DIRECTION$ $VALUE$ ducados.")
 		"add_adm_power":

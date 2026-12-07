@@ -27,6 +27,7 @@ var power: MonarchPower
 var army: Army
 var war: War
 var prestige: Prestige
+var war_exhaustion: WarExhaustion   # main.gd define (perdas somam cansaço)
 var battles := {}                 # pid -> {pid, sides: [[ids], [ids]], day, start_men, losses, rolls, phase}
 var _rules := {}
 var _rng := RandomNumberGenerator.new()
@@ -281,6 +282,9 @@ func _end(b: Dictionary, w: int, overrun := false) -> void:
 		if not a.is_empty() and a["regs"].is_empty():
 			army.disband(id)
 	var enemy_k := float(losses[l]) / 1000.0
+	if war_exhaustion:
+		for s in 2:
+			war_exhaustion.add_losses(b["tags"][s], float(losses[s]) / 1000.0)
 	if prestige:
 		var gain := minf(_rule("prestige_from_land", 10), enemy_k / 2.0)
 		prestige.add(wt, gain)

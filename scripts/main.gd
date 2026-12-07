@@ -21,6 +21,7 @@ var legitimacy := Legitimacy.new()
 var army := Army.new()
 var war := War.new()
 var combat := Combat.new()
+var war_exhaustion := WarExhaustion.new()
 var siege := Siege.new()
 var war_ai := WarAI.new()
 var cbs := CasusBelli.new()
@@ -178,6 +179,11 @@ func _setup() -> void:
 	economy.army = army
 	combat.setup(map, clock, power, army, war, prestige)
 	siege.setup(map, clock, army, war)
+	war_exhaustion.setup(map, clock, power, war)
+	army.war_exhaustion = war_exhaustion
+	combat.war_exhaustion = war_exhaustion
+	effects.war_exhaustion = war_exhaustion
+	cbs.war_exhaustion = war_exhaustion
 	war_ai.setup(map, clock, power, army, war)
 	peace.setup(map, clock, power, diplomacy, war, economy, army, prestige, cbs)
 	peace.offered.connect(_on_peace_offered)
@@ -294,6 +300,7 @@ func _setup_eu4_hud() -> void:
 	eu4_hud.manpower = manpower
 	eu4_hud.prestige = prestige
 	eu4_hud.stability = stability
+	eu4_hud.war_exhaustion = war_exhaustion
 	eu4_hud.legitimacy = legitimacy
 	ui.add_child(eu4_hud)
 	ui.move_child(eu4_hud, 0)            # atrás dos painéis e janelas
@@ -342,6 +349,7 @@ func _setup_eu4_hud() -> void:
 		country_view.manpower = manpower
 		country_view.prestige = prestige
 		country_view.stability = stability
+		country_view.war_exhaustion = war_exhaustion
 		country_view.army = army
 		if country_view.military_tab:
 			country_view.military_tab.combat = combat
@@ -380,6 +388,7 @@ func _setup_eu4_hud() -> void:
 	macro_builder = Eu4MacroBuilder.new()
 	ui.add_child(macro_builder)
 	ui.move_child(macro_builder, 3)
+	macro_builder.army = army
 	if macro_builder.setup(g, map, power, economy, religion, construction):
 		eu4_hud.build_pressed.connect(func():
 			if player_tag == "":
@@ -1080,7 +1089,7 @@ func _update_cursor() -> void:
 		if bp < 0 or map.provinces[bp]["sea"] or map.hidden(bp):
 			cursors.use("normal")
 		else:
-			cursors.use("build_buildings" if macro_builder.can_build_at(bp) else "build_buildings_cant")
+			cursors.use(macro_builder.cursor_at(bp))
 		return
 	if not _my_army_selected():
 		cursors.use("normal")

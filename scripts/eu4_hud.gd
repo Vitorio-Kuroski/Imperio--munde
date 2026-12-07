@@ -36,6 +36,7 @@ var religion: Religion             # opcional (missionários na barra)
 var manpower: Manpower             # opcional (efetivo na barra)
 var prestige: Prestige             # opcional (prestígio na barra)
 var stability: Stability           # opcional (estabilidade na barra)
+var war_exhaustion: WarExhaustion  # opcional (a topbar.gui não tem o cansaço: vai na dica da estabilidade)
 var legitimacy: Legitimacy         # opcional (legitimidade/tradição republicana/devoção na barra)
 var player := ""
 var _flag_tag := ""
@@ -201,7 +202,12 @@ func refresh() -> void:
 		_tip(names[0], legitimacy.tooltip(player))
 	if stability:         # estabilidade (dica: custo de aumentar e efeitos)
 		_text("text_stability", Stability.fmt(stability.of(player)))
-		_tip("text_stability", stability.tooltip(player))
+		var tip := stability.tooltip(player)
+		if war_exhaustion and war_exhaustion.of(player) > 0.0:
+			tip += "
+" + Loc.t("WEXTITLE", "Cansaço de guerra") + ": %s/%d" % [
+					WarExhaustion.fmt(war_exhaustion.of(player)), roundi(war_exhaustion.max_value())]
+		_tip("text_stability", tip)
 	if prestige:          # prestígio (dica: mudança por ano e efeitos)
 		_text("text_prestige", str(roundi(prestige.of(player))))
 		_tip("text_prestige", prestige.tooltip(player))
