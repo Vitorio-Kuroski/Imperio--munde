@@ -256,9 +256,11 @@ func break_country(o: String) -> void:
 		if a["tag"] == War.REBELS and a.get("rebel_of", "") == o:
 			types[str(a.get("rebel_type", ""))] = true
 	for t in types:
-		var eff: Variant = _val(_types.get(t, []), "demands_enforced_effect", null)
-		if eff is Array and effects:
-			effects.run(eff, o)
+		var ids := []
+		for a in army.armies.values():
+			if a["tag"] == War.REBELS and a.get("rebel_of", "") == o and str(a.get("rebel_type", "")) == t:
+				ids.append(int(a["id"]))
+		_run_demands(o, t, ids)
 	for a in army.armies.values().duplicate():
 		if a["tag"] == War.REBELS and a.get("rebel_of", "") == o:
 			army.disband(int(a["id"]))
@@ -443,9 +445,7 @@ func why_not_accept(o: String, f: Dictionary) -> String:
 func accept_demands(o: String, f: Dictionary) -> bool:
 	if why_not_accept(o, f) != "":
 		return false
-	var eff: Variant = _val(_types.get(str(f["type"]), []), "demands_enforced_effect", null)
-	if eff is Array and effects:
-		effects.run(eff, o)
+	_run_demands(o, str(f["type"]), f["armies"])
 	_end_faction(o, f)
 	if o == power.player:
 		notice.emit(Loc.s("Exigências aceitas: %s", "Demands accepted: %s") % faction_name(o, f))
@@ -619,3 +619,21 @@ func _heresy(rid: String, f: Dictionary) -> String:
 		return str(map.religions.get(rid, {}).get("name", rid))
 	var k: String = list[absi(hash(str(f["type"]) + str(f.get("tag", "")) + rid)) % list.size()]
 	return Loc.t(k, k.capitalize())
+
+
+## demands_enforced_effect do tipo para o dono, com o contexto dos rebeldes (`Eu4Effects.rebel_context`:
+## o governo que querem — change_government = REB — e o líder — define_ruler = { rebel = yes }).
+func _run_demands(o: String, t: String, army_ids: Array) -> void:
+	var eff: Variant = _val(_types.get(t, []), "demands_enforced_effect", null)
+	if not (eff is Array) or effects == null:
+		return
+	var leader := ""
+	if leaders:
+		for id in army_ids:
+			var l: Dictionary = leaders.of_army(int(id))
+			if not l.is_empty():
+				leader = str(l.get("name", ""))
+				break
+	effects.rebel_context = {"government": str(_val(_types.get(t, []), "government", "any")), "leader": leader}
+	effects.run(eff, o)
+	effects.rebel_context = {}

@@ -44,6 +44,8 @@ var legitimacy: Legitimacy
 var diplomacy: Diplomacy
 var religion: Religion
 var autonomy: Autonomy            # main.gd define (add_local_autonomy)
+var succession: Succession        # main.gd define (define_ruler, kill_heir, kill_consort)
+var rebel_context := {}           # Rebels define ao rodar demands_enforced_effect: {government, leader}
 
 var day := 0                      # dias desde o início (para as durações)
 var flags := {}                   # tag -> {flag: dia}
@@ -397,7 +399,21 @@ func _country_effect(k: String, v: Variant, tag: String, scope: Dictionary, prev
 		"set_government_rank":
 			c["rank"] = int(n)
 		"change_government":
-			c["government"] = str(v)
+			var g := str(v)
+			if g == "REB":                # o governo que os rebeldes querem (government do tipo)
+				g = str(rebel_context.get("government", "any"))
+			if g != "any" and g != "":
+				c["government"] = g
+		"define_ruler":
+			if succession == null:
+				return false
+			succession.define_ruler(tag, v if v is Array else [], str(rebel_context.get("leader", "")))
+		"kill_heir":
+			c["heir"] = {}
+		"kill_consort":
+			if succession == null:
+				return false
+			succession.consort.erase(tag)
 		"add_government_reform":
 			if not c.has("reforms"):
 				c["reforms"] = []

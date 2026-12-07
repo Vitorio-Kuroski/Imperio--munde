@@ -39,6 +39,7 @@ var tradition: Tradition          # main.gd define (army_tradition, navy_traditi
 var unrest: Unrest                # main.gd define (condição de província unrest)
 var cores: Cores                  # main.gd define (overextension_percentage)
 var institutions: Institutions    # main.gd define (has_institution)
+var succession: Succession        # main.gd define (has_consort)
 var trade_share_override := -1.0   # ≥ 0: trade_income_percentage fixo (partilha das terras na partida)
 var effects: Eu4Effects           # Eu4Effects.setup define (flags, modificadores de país, change_tag)
 var cbs := {}                     # id -> casus belli (map.casus_belli)
@@ -503,6 +504,8 @@ func _country_cond(k: String, v: Variant, tag: String, root: String, from: Strin
 			return (not c.get("heir", {}).is_empty()) == _yes(v)
 		"has_regency":
 			return Eu4DiplomacyTab.is_regency(tag) == _yes(v)
+		"has_consort":
+			return (succession != null and not succession.consort.get(tag, {}).is_empty()) == _yes(v)
 		"heir_claim":                   # pretensão do herdeiro (Succession.heir_claim)
 			var h: Variant = c.get("heir", {})
 			return h is Dictionary and not h.is_empty() and s.is_valid_float() and float(h.get("claim", 50)) >= float(s)

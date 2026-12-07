@@ -652,3 +652,45 @@ func ruler_for_power(tag: String) -> Dictionary:
 
 func has_consort_regency(tag: String) -> bool:
 	return regent.has(tag) and Eu4DiplomacyTab._regency.get(tag, false)
+
+
+## Efeito define_ruler do EU4: governante novo agora (name, dynasty, adm/dip/mil, age, female; os que
+## faltam sorteados como um governante novo). `rebel_leader` = nome do líder rebelde (rebel = yes: o
+## pretendente vira rei). O herdeiro continua (o EU4 mata com kill_heir antes, se quiser).
+func define_ruler(tag: String, params: Array, rebel_leader := "") -> void:
+	var c: Dictionary = map.countries.get(tag, {})
+	if c.is_empty():
+		return
+	var age := 20 + _rng.randi_range(0, 30)
+	var p := {}
+	for kv in params:
+		p[str(kv[0])] = kv[1]
+	if p.has("age"):
+		age = int(float(str(p["age"])))
+	var m := _new_person(tag, age)
+	if str(p.get("rebel", "no")) == "yes" and rebel_leader != "":
+		var parts := rebel_leader.split(" ", false, 1)
+		m["name"] = parts[0]
+		if parts.size() > 1:
+			m["dynasty"] = parts[1]
+	for k in ["name", "dynasty"]:
+		if p.has(k):
+			m[k] = str(p[k])
+	for k in ["adm", "dip", "mil"]:
+		if p.has(k):
+			m[k] = int(float(str(p[k])))
+	if str(p.get("female", "no")) == "yes":
+		m["female"] = true
+	if leaders:
+		var rg := leaders.ruler_general(tag, "ruler")
+		if not rg.is_empty():
+			leaders.dismiss(int(rg["id"]))
+	c["monarch"] = m
+	reign_start[tag] = _today()
+	Eu4DiplomacyTab._regency[tag] = false
+	regency_until.erase(tag)
+	regent.erase(tag)
+	consort.erase(tag)
+	_sync(tag)
+	if tag == power.player:
+		notice.emit(Loc.s("Novo governante: %s", "New ruler: %s") % str(m["name"]))
