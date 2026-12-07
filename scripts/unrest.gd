@@ -1,0 +1,107 @@
+class_name Unrest
+extends RefCounted
+## Agitação das províncias pelas regras do EU4 (só o valor; rebeldes ainda não existem):
+##  - global_unrest do dono (estabilidade, cansaço de guerra, legitimidade, corrupção... — todos já
+##    somados em `MonarchPower.modifier`) + local_unrest dos modificadores/construções da província;
+##  - religião: tolerância do dono pela religião da província (própria: tolerance_own; mesmo grupo:
+##    tolerance_heretic; outro grupo: tolerance_heathen; base_values + efeitos) × local_unrest do
+##    modificador estático `tolerance` (−1) se positiva ou `intolerance` (−1,25) se negativa;
+##  - cultura fora da principal/aceitas: `non_accepted_culture` (+2);
+##  - missionário convertendo: `active_missionary` (+6);
+##  - regimentos do dono na província: `friendly_regiments` (−1 cada);
+##  - autonomia mudada há menos de AUTONOMY_CHANGE_DURATION: `autonomy_increased` (−10) /
+##    `autonomy_decreased` (+10).
+## Ainda não: nacionalismo depois da conquista, sobre-extensão, unidade religiosa.
+
+var map: MapView
+var power: MonarchPower
+var religion: Religion
+var army: Army
+var autonomy: Autonomy
+var _st := {}                          # modificador estático -> {chave: número}
+
+
+func setup(m: MapView, pw: MonarchPower, rel: Religion, a: Army, aut: Autonomy) -> void:
+	map = m
+	power = pw
+	religion = rel
+	army = a
+	autonomy = aut
+	var sm := Eu4Data.merged("common/static_modifiers")
+	for k in ["tolerance", "intolerance", "non_accepted_culture", "active_missionary", "friendly_regiments",
+			"autonomy_increased", "autonomy_decreased", "base_values"]:
+		_st[k] = WarExhaustion._nums(sm.get(k, []))
+
+
+func _s(block: String, key: String, def: float) -> float:
+	return float(_st.get(block, {}).get(key, def))
+
+
+## Tolerância do país `tag` pela religião `rid`.
+func tolerance(tag: String, rid: String) -> float:
+	var own: String = map.countries.get(tag, {}).get("religion", "")
+	var kind := "tolerance_own"
+	if rid != own:
+		var same: bool = map.religions.has(rid) and map.religions.has(own) \
+				and map.religions[rid]["group"] == map.religions[own]["group"]
+		kind = "tolerance_heretic" if same else "tolerance_heathen"
+	var base := {"tolerance_own": 3.0, "tolerance_heretic": -2.0, "tolerance_heathen": -3.0}
+	return _s("base_values", kind, base[kind]) + power.modifier(tag, kind)
+
+
+## Parcelas da agitação: [[rótulo, valor], ...].
+func parts(pid: int) -> Array:
+	var p: Dictionary = map.provinces[pid]
+	var o: String = p.get("owner", "")
+	var out := []
+	if o == "" or p.get("sea", false):
+		return out
+	var c: Dictionary = map.countries.get(o, {})
+	var g := power.modifier(o, "global_unrest")
+	if g != 0.0:
+		out.append([Loc.modifier("global_unrest"), g])
+	var l := map.building_mod(p, "local_unrest")
+	if l != 0.0:
+		out.append([Loc.modifier("local_unrest"), l])
+	var rid: String = p.get("religion", "")
+	if rid != "":
+		var tol := tolerance(o, rid)
+		var r := tol * (_s("tolerance", "local_unrest", -1.0) if tol > 0.0 else _s("intolerance", "local_unrest", -1.25))
+		if r != 0.0:
+			out.append([Loc.t("RELIGIOUS_TOLERANCE", Loc.s("Tolerância religiosa", "Religious tolerance")), r])
+	var cul: String = p.get("culture", "")
+	if cul != "" and cul != c.get("primary_culture", "") and not (cul in c.get("accepted_cultures", [])):
+		out.append([Loc.t("non_accepted_culture", Loc.s("Cultura não aceita", "Non-accepted culture")),
+				_s("non_accepted_culture", "local_unrest", 2.0)])
+	if religion and religion.missions.get(o, {}).has(pid):
+		out.append([Loc.t("active_missionary", Loc.s("Missionário ativo", "Active missionary")),
+				_s("active_missionary", "local_unrest", 6.0)])
+	if army:
+		var n := 0
+		for a in army.armies_at(pid):
+			if a["tag"] == o:
+				n += a["regs"].size()
+		if n > 0:
+			out.append([Loc.t("friendly_regiments", Loc.s("Regimentos amigos", "Friendly regiments")),
+					n * _s("friendly_regiments", "local_unrest", -1.0)])
+	if autonomy:
+		var ch: Variant = autonomy.recent_change(pid)
+		if ch != null:
+			var k := "autonomy_increased" if ch else "autonomy_decreased"
+			out.append([Loc.t(k, k), _s(k, "local_unrest", -10.0 if ch else 10.0)])
+	return out
+
+
+## Agitação da província (pode ser negativa, como no EU4).
+func of(pid: int) -> float:
+	var s := 0.0
+	for x in parts(pid):
+		s += float(x[1])
+	return s
+
+
+func tooltip(pid: int) -> String:
+	var t := Loc.t("UNREST", Loc.s("Agitação", "Unrest")) + ": " + AdvisorsWindow._n(of(pid))
+	for x in parts(pid):
+		t += "\n%s: %s" % [x[0], AdvisorsWindow._n(float(x[1]), true)]
+	return t

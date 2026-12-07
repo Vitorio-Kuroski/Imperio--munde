@@ -25,6 +25,7 @@ var war_exhaustion := WarExhaustion.new()
 var tradition := Tradition.new()
 var leaders := Leaders.new()
 var autonomy := Autonomy.new()
+var unrest := Unrest.new()
 var siege := Siege.new()
 var war_ai := WarAI.new()
 var cbs := CasusBelli.new()
@@ -340,6 +341,8 @@ func _setup_eu4_hud() -> void:
 			_show_country(player_tag))
 	province_view = Eu4ProvinceView.new()
 	province_view.autonomy = autonomy
+	unrest.setup(map, power, religion, army, autonomy)
+	province_view.unrest = unrest
 	ui.add_child(province_view)
 	ui.move_child(province_view, 1)
 	if province_view.setup(g, map, institutions):

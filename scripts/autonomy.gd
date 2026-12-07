@@ -24,6 +24,7 @@ var power: MonarchPower
 var war: War
 var version := 0                      # sobe a cada mudança (a Economy refaz as contas)
 var _locked := {}                     # pid -> dia (unix) em que pode mudar de novo
+var _up := {}                         # pid -> true se a última mudança aumentou
 var _peace := -0.1                    # global_autonomy do modificador estático peace
 
 
@@ -157,7 +158,15 @@ func change(tag: String, pid: int, up: bool) -> bool:
 	else:
 		_put(pid, a + _d("DECREASE_AUTONOMY_STEP", -25.0))
 	_locked[pid] = _today() + int(_d("AUTONOMY_CHANGE_DURATION", 10950.0))
+	_up[pid] = up
 	return true
+
+
+## Mudança recente (ainda no prazo): true = aumentou, false = diminuiu, null = nenhuma.
+func recent_change(pid: int) -> Variant:
+	if _locked.has(pid) and _today() < int(_locked[pid]):
+		return bool(_up.get(pid, true))
+	return null
 
 
 ## Dica: autonomia, mudança mensal, mínimo e efeitos.

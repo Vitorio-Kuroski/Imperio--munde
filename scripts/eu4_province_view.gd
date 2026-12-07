@@ -57,6 +57,7 @@ var terrain_tip: Callable          # rótulo do terreno -> texto extra (main.gd)
 var army: Army                     # main.gd define (suprimento)
 var siege: Siege                   # forte e guarnição
 var autonomy: Autonomy             # autonomia local (botões e valor)
+var unrest: Unrest                 # agitação (valor e dica)
 var construction: Construction     # desenvolver
 var power: MonarchPower            # tecnologia militar, jogador
 var diplo: DiploActions            # opinião
@@ -222,7 +223,7 @@ func _setup_state() -> void:
 					"core_all": "CORE_ALL"}[n], "") + "\n" + _off
 	var sorts := {"sort_state_core": "core", "sort_state_province_name": "name", "sort_state_shield": "owner",
 			"sort_state_development": "development", "sort_state_religion": "religion",
-			"sort_state_province_culture": "culture", "sort_state_unrest": "", "sort_state_fort": "fort",
+			"sort_state_province_culture": "culture", "sort_state_unrest": "unrest", "sort_state_fort": "fort",
 			"sort_state_devastation": ""}
 	for n in sorts:
 		var b := _state.find_child(n, true, false) as BaseButton
@@ -233,7 +234,7 @@ func _setup_state() -> void:
 			b.tooltip_text = _off
 			continue
 		b.pressed.connect(func():
-			_state_desc = not _state_desc if _state_sort == key else key in ["development", "fort", "core"]
+			_state_desc = not _state_desc if _state_sort == key else key in ["development", "fort", "core", "unrest"]
 			_state_sort = key
 			show_province(pid))
 	if not Loc.active():
@@ -294,6 +295,7 @@ func _fill_state(id: int) -> void:
 			"religion": return str(q.get("religion", ""))
 			"culture": return str(q.get("culture", ""))
 			"fort": return siege.fort_level(int(q["id"])) if siege else 0
+			"unrest": return unrest.of(int(q["id"])) if unrest else 0.0
 			"core": return 1 if owner in q.get("cores", [q["owner"]]) else 0
 		return int(q["development"])
 	provs.sort_custom(func(a, b):
@@ -350,8 +352,12 @@ func _state_row(row: Control, q: Dictionary, owner: String) -> void:
 	for n in ["sp_unrest", "sp_devastation"]:
 		var l := row.find_child(n, true, false) as Label
 		if l:
-			l.text = ("%.1f" % 0.0).replace(".", Loc.dec) if n == "sp_unrest" else "0"
-			l.tooltip_text = _off
+			if n == "sp_unrest" and unrest:
+				l.text = ("%.1f" % unrest.of(int(q["id"]))).replace(".", Loc.dec)
+				l.tooltip_text = unrest.tooltip(int(q["id"]))
+			else:
+				l.text = ("%.1f" % 0.0).replace(".", Loc.dec) if n == "sp_unrest" else "0"
+				l.tooltip_text = _off
 			l.mouse_filter = Control.MOUSE_FILTER_PASS
 	var fl := row.find_child("fort_level", true, false) as Label
 	if fl:
@@ -557,8 +563,12 @@ func show_province(id: int) -> void:
 						map.countries.get(t, {}).get("name", t)])
 			item.custom_minimum_size = Vector2(26, 30)
 			box2.add_child(item)
-	_txt("unrest_value", "---" if foreign else "0.00")
-	_tip("unrest_value", _off)
+	if unrest and not foreign:
+		_txt("unrest_value", ("%.2f" % unrest.of(id)).replace(".", Loc.dec))
+		_tip("unrest_value", unrest.tooltip(id))
+	else:
+		_txt("unrest_value", "---" if foreign else "0.00")
+		_tip("unrest_value", _off)
 	var aut := autonomy.of(id) if autonomy else 0.0
 	_txt("local_autonomy_value", ("%.1f%%" % aut).replace(".", Loc.dec))
 	_tip("local_autonomy_value", autonomy.tooltip(id) if autonomy else _off)
