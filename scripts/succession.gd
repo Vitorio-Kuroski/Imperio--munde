@@ -41,6 +41,7 @@ var diplomacy: Diplomacy
 var legitimacy: Legitimacy        # main.gd define (abdicar)
 var prestige: Prestige
 var war: War
+var regency_until := {}           # tag -> AAAAMMDD (regência estendida)
 var reign_start := {}              # tag -> AAAAMMDD da posse do governante atual
 var _rng := RandomNumberGenerator.new()
 var next_election := {}            # tag -> AAAAMMDD do fim do mandato (só repúblicas com mandato)
@@ -99,6 +100,11 @@ func _on_month() -> void:
 	for tag in next_election.keys():          # eleições: todo mês
 		if today >= int(next_election[tag]) and map.owns_any(tag):
 			elect(tag)
+	for tag in Eu4DiplomacyTab._regency.keys():   # fim da regência: todo mês
+		if Eu4DiplomacyTab._regency[tag] and map.countries.has(tag) and not _is_junior(tag) and today >= regency_end(tag):
+			Eu4DiplomacyTab._regency[tag] = false
+			regency_until.erase(tag)
+			_sync(tag)
 	for tag in map.countries:
 		if _slot(tag) != clock.month - 1:
 			continue
@@ -119,10 +125,6 @@ func _on_month() -> void:
 			_sync(tag)
 			if tag == power.player:
 				notice.emit(Loc.s("Nasceu um herdeiro: %s", "An heir was born: %s") % c["heir"]["name"])
-		# fim da regência
-		if Eu4DiplomacyTab.is_regency(tag) and m is Dictionary and age_of(m, clock.year) >= int(_d("AGE_OF_ADULTHOOD", 15.0)):
-			Eu4DiplomacyTab._regency[tag] = false
-			_sync(tag)
 
 
 var _slots := {}
@@ -162,6 +164,7 @@ func ruler_dies(tag: String) -> void:
 		c["heir"] = {}
 		reign_start[tag] = _today()
 		Eu4DiplomacyTab._regency[tag] = age_of(h, clock.year) < int(_d("AGE_OF_ADULTHOOD", 15.0))
+		regency_until.erase(tag)
 		if leaders:
 			var hg := leaders.ruler_general(tag, "heir")
 			if not hg.is_empty():
@@ -335,6 +338,71 @@ func abdicate_tooltip(tag: String) -> String:
 			+ Loc.f("ABDICATE_PERFORM_IRO2", {"HIT": str(int(_d("ABDICATE_LEGITIMACY_HIT", -20.0))),
 			"PRESTIGE_HIT": str(int(_d("ABDICATE_PRESTIGE_HIT", -50.0)))}, "Legitimidade %d e prestígio %d." % [
 			int(_d("ABDICATE_LEGITIMACY_HIT", -20.0)), int(_d("ABDICATE_PRESTIGE_HIT", -50.0))])
+
+
+## Fim da regência: quando o governante menor chega a AGE_OF_ADULTHOOD, ou a data estendida.
+func regency_end(tag: String) -> int:
+	if regency_until.has(tag):
+		return int(regency_until[tag])
+	var m: Variant = map.countries.get(tag, {}).get("monarch")
+	if not m is Dictionary:
+		return 0
+	var b := str(m.get("birth_date", "")).split(".")
+	if b.size() != 3 or not b[0].is_valid_int():
+		return 0
+	return (int(b[0]) + int(_d("AGE_OF_ADULTHOOD", 15.0))) * 10000 + int(b[1]) * 100 + int(b[2])
+
+
+## Estender a regência (CANNOT_EXTEND_REGENCY_*, NDiplomacy EXTEND_REGENCY_*): monarquia em regência,
+## não sócio menor, a menos de EXTEND_REGENCY_ALERT_LEEWAY_DAYS (365) do fim e legitimidade para o custo.
+func why_not_extend_regency(tag: String) -> String:
+	var c: Dictionary = map.countries.get(tag, {})
+	if str(c.get("government", "")) != "monarchy":
+		return Loc.t("CANNOT_EXTEND_REGENCY_NOT_MONARCHY", "Só se estende a regência numa monarquia!")
+	if _is_junior(tag):
+		return Loc.t("CANNOT_EXTEND_REGENCY_SUBJECT", "Não é possível estender a regência do suserano!")
+	if not Eu4DiplomacyTab.is_regency(tag):
+		return Loc.t("CANNOT_EXTEND_REGENCY_NOT_REGENT", "Não há regência!")
+	var end := regency_end(tag)
+	var days := int(float(Eu4Data.define("NDiplomacy", "EXTEND_REGENCY_ALERT_LEEWAY_DAYS", 365)))
+	var lim := _add_days(_today(), days)
+	if end > lim:
+		return Loc.f("CANNOT_EXTEND_REGENCY_TOO_FAR_IN_FUTURE", {"DATE": Loc.date(end / 10000, (end / 100) % 100, end % 100)},
+				"A regência só acaba depois; espere faltar menos de um ano.")
+	var hit := float(Eu4Data.define("NDiplomacy", "EXTEND_REGENCY_LEGITIMACY_PENALTY", 10))
+	if legitimacy and legitimacy.of(tag) < hit:
+		return Loc.t("CANNOT_EXTEND_REGENCY_NOT_ENOUGH_LEGITIMACY", "Legitimidade insuficiente!")
+	return ""
+
+
+func extend_regency(tag: String) -> bool:
+	if why_not_extend_regency(tag) != "":
+		return false
+	var years := int(float(Eu4Data.define("NDiplomacy", "DEFAULT_EXTEND_REGENCY_YEARS", 5)))
+	regency_until[tag] = regency_end(tag) + years * 10000
+	if legitimacy:
+		legitimacy.add(tag, -float(Eu4Data.define("NDiplomacy", "EXTEND_REGENCY_LEGITIMACY_PENALTY", 10)))
+	_sync(tag)
+	return true
+
+
+func extend_regency_tooltip(tag: String) -> String:
+	var why := why_not_extend_regency(tag)
+	var t := Loc.t("EXTEND_REGENCY_TITLE", "Estender a regência!") + "\n"
+	if why != "":
+		return t + why
+	var m: Dictionary = map.countries[tag].get("monarch", {})
+	var years := int(float(Eu4Data.define("NDiplomacy", "DEFAULT_EXTEND_REGENCY_YEARS", 5)))
+	var hit := int(float(Eu4Data.define("NDiplomacy", "EXTEND_REGENCY_LEGITIMACY_PENALTY", 10)))
+	return t + Loc.f("EXTEND_REGENCY_PERFORM", {"HEIR": str(m.get("name", "")), "YEARS": str(years),
+			"LEGITIMACY_HIT": "-%d" % hit, "CURRENCY": Loc.t("legitimacy", "Legitimidade")},
+			"Estender a regência de %s por %d anos: −%d de legitimidade." % [m.get("name", ""), years, hit])
+
+
+func _add_days(d: int, days: int) -> int:
+	var u := Time.get_unix_time_from_datetime_dict({"year": d / 10000, "month": (d / 100) % 100, "day": d % 100})
+	var r := Time.get_datetime_dict_from_unix_time(u + days * 86400)
+	return int(r["year"]) * 10000 + int(r["month"]) * 100 + int(r["day"])
 
 
 func why_not_disinherit(tag: String) -> String:

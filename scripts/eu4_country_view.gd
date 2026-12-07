@@ -148,23 +148,25 @@ func setup(g: Eu4Gui, m: MapView, c: GameClock) -> bool:
 			return
 		if _succ_action == "abdicate":
 			succession.abdicate(tag)
+		elif _succ_action == "extend_regency":
+			succession.extend_regency(tag)
 		else:
 			succession.disinherit(tag)
 		refresh())
 	add_child(_succ_confirm)
-	for pair in [["abdicate_ruler_button", "abdicate"], ["disinherit_button", "disinherit"]]:
+	for pair in [["abdicate_ruler_button", "abdicate"], ["disinherit_button", "disinherit"], ["extend_regency_button", "extend_regency"]]:
 		var b := _court.find_child(pair[0], true, false) as BaseButton
 		if b:
 			var act: String = pair[1]
 			b.pressed.connect(func():
 				if succession == null:
 					return
-				var why := succession.why_not_abdicate(tag) if act == "abdicate" else succession.why_not_disinherit(tag)
-				if why != "":
+				if _succ_why(act) != "":
 					return
 				_succ_action = act
-				_succ_confirm.title = Loc.t("ABDICATETITLE" if act == "abdicate" else "DISINHERITTITLE", "")
-				_succ_confirm.dialog_text = Loc.clean(succession.abdicate_tooltip(tag) if act == "abdicate" else succession.disinherit_tooltip(tag))
+				_succ_confirm.title = Loc.t({"abdicate": "ABDICATETITLE", "disinherit": "DISINHERITTITLE",
+						"extend_regency": "EXTEND_REGENCY_TITLE"}[act], "")
+				_succ_confirm.dialog_text = Loc.clean(_succ_tip(act))
 				_succ_confirm.ok_button_text = Loc.t("CONFIRM", "OK")
 				_succ_confirm.popup_centered())
 	for n in GOV_HIDE:
@@ -540,19 +542,34 @@ func _fill_court() -> void:
 func _fill_succession() -> void:
 	var mine := succession != null and tag == player
 	var monarchy := str(map.countries[tag].get("government", "")) == "monarchy"
-	for pair in [["abdicate_ruler_button", "abdicate"], ["disinherit_button", "disinherit"]]:
+	var regency := Eu4DiplomacyTab.is_regency(tag)
+	for pair in [["abdicate_ruler_button", "abdicate"], ["disinherit_button", "disinherit"], ["extend_regency_button", "extend_regency"]]:
 		var b := _court.find_child(pair[0], true, false) as BaseButton
 		if b == null:
 			continue
-		b.visible = mine and monarchy
+		# em regência o EU4 troca abdicar (mesma posição) por estender a regência
+		b.visible = mine and monarchy and (regency if pair[1] == "extend_regency" else (not regency or pair[1] != "abdicate"))
 		if b.visible:
-			var ok: bool = (succession.why_not_abdicate(tag) if pair[1] == "abdicate" else succession.why_not_disinherit(tag)) == ""
-			Eu4Gui.set_enabled(b, ok)
-			b.tooltip_text = succession.abdicate_tooltip(tag) if pair[1] == "abdicate" else succession.disinherit_tooltip(tag)
+			Eu4Gui.set_enabled(b, _succ_why(pair[1]) == "")
+			b.tooltip_text = _succ_tip(pair[1])
 	var el := succession.election_text(tag) if succession else ""
 	_show_in(_court, "election_info", el != "")
 	if el != "":
 		_txt(_court, "election_info", Loc.t("NEXT_ELECTION", "Próxima eleição") + ": " + el)
+
+
+func _succ_why(act: String) -> String:
+	match act:
+		"abdicate": return succession.why_not_abdicate(tag)
+		"disinherit": return succession.why_not_disinherit(tag)
+	return succession.why_not_extend_regency(tag)
+
+
+func _succ_tip(act: String) -> String:
+	match act:
+		"abdicate": return succession.abdicate_tooltip(tag)
+		"disinherit": return succession.disinherit_tooltip(tag)
+	return succession.extend_regency_tooltip(tag)
 
 
 func _advisor_row(row: Control, cat: String) -> void:
