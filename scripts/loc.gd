@@ -13,7 +13,13 @@ static var _color := RegEx.create_from_string("§[A-Za-z!]")
 static var _icon := RegEx.create_from_string("£[A-Za-z0-9_|]*£?")
 
 
+static var _path := ""                 # arquivo já carregado (a tela de carregamento lê antes do mapa)
+
+
 static func load_file(path: String) -> void:
+	if path == _path and not table.is_empty():
+		return
+	_path = path
 	table = {}
 	dec = ","
 	if not FileAccess.file_exists(path):

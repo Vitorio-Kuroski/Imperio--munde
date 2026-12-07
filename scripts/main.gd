@@ -112,17 +112,26 @@ func _ready() -> void:
 var _loaded := false                   # _setup terminou (antes disso _process e a entrada não rodam)
 
 
-## Tela de carregamento do EU4 (a init.bmp que o EU4 mostra ao abrir), se o EU4 foi importado com
-## gfx/loadingscreens: imagem cobrindo a tela, por cima de tudo.
+## Tela de carregamento do EU4 (load_screen.gui), se o EU4 foi importado com gfx/loadingscreens: uma das
+## load_N sorteada cobrindo a tela (sem elas, a init), a faixa de cima (GFX_loadingstatus_bg) com
+## LOADING_DATABASES, a de baixo (GFX_loadingtip_bg) com uma LOADING_TIP_N sorteada e os logotipos, no
+## layout de 768 px escalado pela altura da tela como as outras telas. Sem o load_screen.gui importado,
+## só a imagem.
 func _loading_screen() -> CanvasLayer:
-	var gfx: String = (MapView.map_paths()[1] as String).get_base_dir() + "/gfx"
-	var path := gfx + "/loadingscreens/init.png"
-	var tex: Texture2D = null
-	if path.begins_with("user://"):
-		if FileAccess.file_exists(path):
-			tex = ImageTexture.create_from_image(Image.load_from_file(path))
-	elif ResourceLoader.exists(path):
-		tex = load(path) as Texture2D
+	var paths := MapView.map_paths()
+	var base: String = (paths[1] as String).get_base_dir()
+	var names := []
+	var info_path := base + "/gfx/gfx.json"
+	if FileAccess.file_exists(info_path):
+		var info = JSON.parse_string(FileAccess.get_file_as_string(info_path))
+		if info is Dictionary:
+			for n in info.get("loadingscreens", []):
+				if str(n).begins_with("load_"):
+					names.append(str(n))
+	var pick: String = names[randi() % names.size()] if not names.is_empty() else "init"
+	var tex := _gfx_texture(base + "/gfx/loadingscreens/" + pick + ".png")
+	if tex == null:
+		tex = _gfx_texture(base + "/gfx/loadingscreens/init.png")
 	if tex == null:
 		return null
 	var layer := CanvasLayer.new()
@@ -138,7 +147,35 @@ func _loading_screen() -> CanvasLayer:
 	tr.set_anchors_preset(Control.PRESET_FULL_RECT)
 	layer.add_child(tr)
 	add_child(layer)
+	Loc.load_file((paths[0] as String).get_base_dir() + "/loc.txt")
+	var g := Eu4Gui.open(base + "/gui")
+	var w: Control = g.build("load_screen") if g else null
+	if w:
+		var vs := get_viewport().get_visible_rect().size
+		var sc := vs.y / 768.0
+		var holder := Control.new()
+		holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		holder.scale = Vector2(sc, sc)
+		holder.size = vs / sc
+		layer.add_child(holder)
+		holder.add_child(w)
+		w.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		var tips := 0
+		while Loc.has("LOADING_TIP_%d" % tips):
+			tips += 1
+		for part in [["status", Loc.t("LOADING_DATABASES", "Carregando bancos de dados...")],
+				["tip", Loc.t("LOADING_TIP_%d" % (randi() % tips), "") if tips > 0 else ""]]:
+			var win := w.find_child(part[0], true, false)
+			var lb := win.find_child("text", true, false) as Label if win else null
+			if lb:
+				lb.text = str(part[1]).replace("\\n", "\n")
 	return layer
+
+
+func _gfx_texture(path: String) -> Texture2D:
+	if path.begins_with("user://"):
+		return ImageTexture.create_from_image(Image.load_from_file(path)) if FileAccess.file_exists(path) else null
+	return load(path) as Texture2D if ResourceLoader.exists(path) else null
 
 
 func _setup() -> void:
