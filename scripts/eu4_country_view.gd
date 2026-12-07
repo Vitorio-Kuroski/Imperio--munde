@@ -155,6 +155,8 @@ func setup(g: Eu4Gui, m: MapView, c: GameClock) -> bool:
 			cultures.promote(tag, _succ_action.substr(8))
 		elif _succ_action.begins_with("demote:"):
 			cultures.demote(tag, _succ_action.substr(7))
+		elif _succ_action.begins_with("primary:"):
+			cultures.set_primary(tag, _succ_action.substr(8))
 		else:
 			succession.disinherit(tag)
 		refresh())
@@ -575,6 +577,21 @@ func _culture_button(row: Control, cid: String) -> void:
 	var c: Dictionary = map.countries[tag]
 	if cid == str(c.get("primary_culture", "")):
 		return
+	# escolher como principal (select_button): aceitas e as do mesmo grupo
+	var sb := row.find_child("select_button", true, false) as BaseButton
+	var grp := str(map.cultures.get(str(c.get("primary_culture", "")), {}).get("group", ""))
+	if sb and (cid in cultures.accepted(tag) or (grp != "" and str(map.cultures.get(cid, {}).get("group", "")) == grp)):
+		sb.show()
+		Eu4Gui.set_enabled(sb, cultures.why_not_set_primary(tag, cid) == "")
+		sb.tooltip_text = cultures.primary_tooltip(tag, cid)
+		sb.pressed.connect(func():
+			if cultures.why_not_set_primary(tag, cid) != "":
+				return
+			_succ_action = "primary:" + cid
+			_succ_confirm.title = Loc.t("HINT_PRIMARYCULTURE_TITLE", "Cultura principal")
+			_succ_confirm.dialog_text = Loc.clean(cultures.primary_tooltip(tag, cid))
+			_succ_confirm.ok_button_text = Loc.t("CONFIRM", "OK")
+			_succ_confirm.popup_centered())
 	var promote := not cultures.is_accepted(tag, cid)
 	var b := row.find_child("promote_button" if promote else "demote_button", true, false) as BaseButton
 	if b == null:

@@ -4,7 +4,11 @@ extends RefCounted
 ##  - Vagas = num_accepted_cultures dos base_values (2) + efeito num_accepted_cultures (ideias, reformas...);
 ##    a cultura principal não ocupa vaga.
 ##  - Promover (`promote`): uma cultura presente nas províncias do país, com vaga livre, custa
-##    PS_ADD_ACCEPTED_CULTURE (100) pontos diplomáticos × (1 + all_power_cost).
+##    PS_ADD_ACCEPTED_CULTURE (100) pontos diplomáticos × (1 + all_power_cost); a cultura precisa de
+##    CULTURE_MIN_DEVELOPMENT_TO_PROMOTE (20) de desenvolvimento no país.
+##  - Cultura principal (`set_primary`): uma aceita ou do mesmo grupo da principal, com pelo menos
+##    CULTURE_GAIN_THRESHOLD (20%) do desenvolvimento (APROXIMAÇÃO: o EU4 conta só os estados e não diz
+##    qual constante usa), custa PS_SET_PRIMARY_CULTURE (100) dip; a antiga vira aceita (APROXIMAÇÃO).
 ##  - Rebaixar (`demote`): PS_REMOVE_ACCEPTED_CULTURE (10) pontos diplomáticos; as províncias dela ganham o
 ##    modificador estático `accepted_culture_demoted` (+5 de agitação) por PS_REMOVE_ACCEPTED_CULTURE_UNREST_DURATION
 ##    (5) anos (`demoted`, lido pela `Unrest`).
@@ -60,10 +64,23 @@ func demote_cost(tag: String) -> int:
 
 
 func _present(tag: String, cid: String) -> bool:
+	return dev_of(tag, cid) > 0
+
+
+## Desenvolvimento das províncias do país com a cultura.
+func dev_of(tag: String, cid: String) -> int:
+	var n := 0
 	for p in map.provinces_of(tag):
 		if str(p.get("culture", "")) == cid:
-			return true
-	return false
+			n += int(p["development"])
+	return n
+
+
+func _total_dev(tag: String) -> int:
+	var n := 0
+	for p in map.provinces_of(tag):
+		n += int(p["development"])
+	return n
 
 
 func why_not_promote(tag: String, cid: String) -> String:
@@ -71,6 +88,10 @@ func why_not_promote(tag: String, cid: String) -> String:
 		return Loc.s("Já é aceita", "Already accepted")
 	if not _present(tag, cid):
 		return Loc.s("Nenhuma província com essa cultura", "No province with this culture")
+	var need := int(_d("CULTURE_MIN_DEVELOPMENT_TO_PROMOTE", 20.0))
+	if dev_of(tag, cid) < need:
+		return Loc.s("Precisa de %d de desenvolvimento com essa cultura (tem %d)",
+				"Needs %d development of this culture (has %d)") % [need, dev_of(tag, cid)]
 	if free_slots(tag) <= 0:
 		return Loc.f("ACCEPTED_CULTURE_SLOTS_DESC", {"FREE": "0", "MAX": str(slots(tag))}, "Sem vagas livres").split("\n")[0]
 	if power.points(tag, "dip") < promote_cost(tag):
@@ -108,6 +129,57 @@ func demote(tag: String, cid: String) -> bool:
 	demoted[tag + "|" + cid] = _today() + int(_d("PS_REMOVE_ACCEPTED_CULTURE_UNREST_DURATION", 5.0)) * 10000
 	_changed(tag)
 	return true
+
+
+func primary_cost(tag: String) -> int:
+	return int(round(_d("PS_SET_PRIMARY_CULTURE", 100.0) * maxf(0.0, 1.0 + power.power_cost(tag, "promote_culture_cost"))))
+
+
+func _name(cid: String) -> String:
+	return Loc.t(cid, str(map.cultures.get(cid, {}).get("name", cid)))
+
+
+func why_not_set_primary(tag: String, cid: String) -> String:
+	var c: Dictionary = map.countries.get(tag, {})
+	var pc := str(c.get("primary_culture", ""))
+	if cid == pc:
+		return Loc.f("CULTURE_VIEW_IS_PRIMARY_CULTURE", {"NAME": _name(cid)}, "Já é a cultura principal.")
+	var grp := str(map.cultures.get(pc, {}).get("group", ""))
+	if not (cid in accepted(tag)) and (grp == "" or str(map.cultures.get(cid, {}).get("group", "")) != grp):
+		return Loc.f("SET_PRIMARY_CULTURE_WRONG_TYPE", {"NAME": _name(cid), "GROUP": Loc.t(grp, grp)},
+				"Precisa ser aceita ou do mesmo grupo.")
+	var need := _d("CULTURE_GAIN_THRESHOLD", 0.2) * 100.0
+	var total := maxi(1, _total_dev(tag))
+	var share := 100.0 * dev_of(tag, cid) / total
+	if share < need:
+		return Loc.f("SET_PRIMARY_CULTURE_TOO_WEAK", {"NAME": _name(cid), "NEED": str(int(need)), "VAL": str(int(share))},
+				"Precisa de %d%% do desenvolvimento." % int(need))
+	if power.points(tag, "dip") < primary_cost(tag):
+		return Loc.f("SET_PRIMARY_CULTURE_NO_POINTS", {"COST": str(primary_cost(tag)), "VAL": str(power.points(tag, "dip"))},
+				"Pontos diplomáticos insuficientes.")
+	return ""
+
+
+func set_primary(tag: String, cid: String) -> bool:
+	if why_not_set_primary(tag, cid) != "":
+		return false
+	power.state[tag]["points"]["dip"] -= primary_cost(tag)
+	var c: Dictionary = map.countries[tag]
+	var old := str(c.get("primary_culture", ""))
+	var acc: Array = (c.get("accepted_cultures", []) as Array).filter(func(x): return x != cid)
+	if old != "" and not (old in acc):
+		acc.append(old)
+	c["accepted_cultures"] = acc
+	c["primary_culture"] = cid
+	_changed(tag)
+	return true
+
+
+func primary_tooltip(tag: String, cid: String) -> String:
+	var t := Loc.f("SET_PRIMARY_CULTURE_COST", {"NAME": _name(cid), "COST": str(primary_cost(tag))},
+			"Trocar a cultura principal para %s custa %d dip." % [_name(cid), primary_cost(tag)])
+	var why := why_not_set_primary(tag, cid)
+	return t + ("\n§R" + why + "§!" if why != "" else "")
 
 
 ## A cultura foi rebaixada há menos de 5 anos neste país? (agitação accepted_culture_demoted)
