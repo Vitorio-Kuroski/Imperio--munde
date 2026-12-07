@@ -386,6 +386,7 @@ func _setup_eu4_hud() -> void:
 	espionage.diplo = diplo
 	espionage.effects = effects
 	discovery.espionage = espionage
+	espionage.discovery = discovery
 	power.espionage = espionage
 	siege.espionage = espionage
 	coalition.espionage = espionage

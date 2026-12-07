@@ -51,7 +51,8 @@ const ACTIONS := {"improve": ["IMPROVERELATIONTITLE", "Melhorar relações", "GF
 		"sow_discontent": ["SOWDISCONTENTTITLE", "Semear descontentamento", "GFX_diplomacy_action_covert"],
 		"sabotage_reputation": ["SABOTAGETITLE", "Sabotar reputação", "GFX_diplomacy_action_covert"],
 		"corrupt_officials": ["CORRUPTOFFICIALSTITLE", "Corromper funcionários", "GFX_diplomacy_action_covert"],
-		"infiltrate_administration": ["INFILTRATETITLE", "Infiltrar a administração", "GFX_diplomacy_action_covert"]}
+		"infiltrate_administration": ["INFILTRATETITLE", "Infiltrar a administração", "GFX_diplomacy_action_covert"],
+		"steal_maps": ["STEALMAPTITLE", "Roubar mapas", "GFX_diplomacy_action_covert"]}
 ## Categorias da lista de ações do EU4, na ordem (chave DIPLOMACYACTION_CATEGORY_<id>, ícone) e as
 ## ações de cada uma (as nossas de DiploActions e, apagadas, as do EU4 que ainda não existem aqui).
 const CATEGORIES := [["alliance", "GFX_diplomacy_action_alliance"], ["influence", "GFX_diplomacy_action_influence"],
@@ -64,7 +65,7 @@ const CATEGORY_OF := {"alliance": "alliance", "break_alliance": "alliance", "joi
 		"royal_marriage": "dynasty", "break_marriage": "dynasty", "build_spy_network": "covert", "support_rebels": "covert",
 		"fabricate_claim": "covert", "slander_merchants": "covert", "sabotage_recruitment": "covert",
 		"sow_discontent": "covert", "sabotage_reputation": "covert", "corrupt_officials": "covert",
-		"infiltrate_administration": "covert"}
+		"infiltrate_administration": "covert", "steal_maps": "covert"}
 ## Ações do EU4 que o jogo ainda não tem: categoria -> [[chave do título, nome em português]].
 const TODO_ACTIONS := {"alliance": [["ASKSUPPORTINDEPENDENCETITLE", "Pedir apoio à independência"],
 			["OFFERCONDOTTIERITITLE", "Oferecer condottieri"]],
@@ -849,6 +850,8 @@ func _action_row(row: Control, a: String, tag: String, player: String) -> void:
 			tip += String.chr(10) + dip.espionage.tooltip(player, tag)
 		elif dip.espionage and a == "fabricate_claim":
 			tip += String.chr(10) + Loc.t("FABRICATECLAIMDESC", "") + String.chr(10) + dip.espionage.fabricate_cost_tooltip(player, tag) 					+ String.chr(10) + dip.espionage.tooltip(player, tag)
+		elif dip.espionage and a == "steal_maps":
+			tip += String.chr(10) + dip.espionage.steal_tooltip(player, tag) + String.chr(10) + dip.espionage.tooltip(player, tag)
 		elif dip.espionage and Espionage.COVERT.has(a):
 			tip += String.chr(10) + dip.espionage.covert_tooltip(a, player, tag) + String.chr(10) + dip.espionage.tooltip(player, tag)
 		elif dip.espionage and a == "support_rebels":

@@ -31,6 +31,7 @@ var supported := {}                 # alvo -> {by, type, tag, until (ano × 12 +
 var war: War                        # main.gd define (não fabricar em guerra)
 var diplo: DiploActions             # main.gd define (diplomatas livres da IA)
 var effects: Eu4Effects             # main.gd define (modificadores das ações secretas)
+var discovery: Discovery            # main.gd define (roubar mapas)
 var infiltrated := {}               # "espião>alvo" -> dia (Eu4Effects.day) em que a infiltração acaba
 var claim_until := {}               # "pid|tag" -> mês (ano × 12 + mês) em que a reivindicação fabricada acaba
 
@@ -602,5 +603,69 @@ func covert(action: String, a: String, b: String) -> bool:
 	else:
 		effects.add_timed_modifier(b, str(COVERT[action]["mod"]), days)
 	if a == power.player or b == power.player:
+		changed.emit()
+	return true
+
+
+# ------------------------------------------------------------------ roubar mapas
+## Roubar mapas (STEALMAPTITLE, may_steal_maps — dip 6): gasta STEAL_MAPS_COST (50) da rede e descobre as
+## províncias que o alvo conhece e nós não numa região (STEALMAP_OFFDESC). APROXIMAÇÃO: o EU4 deixa escolher a
+## região; aqui vai a que tem mais províncias novas.
+func steal_target(a: String, b: String) -> Array:
+	if discovery == null:
+		return []
+	var mine := discovery.known_of(a)
+	var theirs := discovery.known_of(b)
+	var by_reg := {}
+	for i in mini(mine.size(), theirs.size()):
+		if theirs[i] == 1 and mine[i] == 0 and str(map.provinces[i]["owner"]) != a:
+			var r := str(map.provinces[i].get("region", ""))
+			if r == "":
+				continue
+			if not by_reg.has(r):
+				by_reg[r] = []
+			by_reg[r].append(i)
+	var best := ""
+	for r in by_reg:
+		if best == "" or by_reg[r].size() > by_reg[best].size():
+			best = r
+	return [] if best == "" else [best, by_reg[best]]
+
+
+func why_not_steal(a: String, b: String) -> String:
+	if a == b or not map.countries.has(b):
+		return "?"
+	if not unlocked(a, "may_steal_maps"):
+		var lv := _unlock_level("may_steal_maps")
+		return Loc.s("Liberado na tecnologia %s %d", "Unlocked at %s technology %d") % [str(lv[0]).to_upper(), int(lv[1])] 				if not lv.is_empty() else "?"
+	var cost := _d("STEAL_MAPS_COST", 50.0)
+	if size(a, b) < cost:
+		return Loc.clean(Loc.f("SPYNETWORKTOOSMALL", {"ADJ": Loc.t(b + "_ADJ", map.country_name(b)), "AMOUNT": str(roundi(cost))},
+				"A rede de espiões precisa ter pelo menos $AMOUNT$."))
+	if steal_target(a, b).is_empty():
+		return Loc.s("Eles não conhecem nada que nós não conheçamos", "They know nothing we do not")
+	return ""
+
+
+func steal_tooltip(a: String, b: String) -> String:
+	var t := Loc.t("STEALMAPDESC", "Rouba os mapas de uma região do alvo.")
+	var st := steal_target(a, b)
+	if not st.is_empty():
+		var rname := Loc.t(str(st[0]), str(map.regions.get(st[0], {}).get("name", st[0])))
+		t += "\n" + Loc.clean(Loc.f("STEALMAP_OFFDESC", {"ACTOR": map.country_name(a), "REGION": rname,
+				"RECIPIENT_ADJ": Loc.t(b + "_ADJ", map.country_name(b)), "NUM_PROVS": str(st[1].size()),
+				"COST": str(roundi(_d("STEAL_MAPS_COST", 50.0)))},
+				"$ACTOR$ conhecerá a região de $REGION$ ($NUM_PROVS$ províncias) por $COST$ da rede."))
+	return t
+
+
+func steal_maps(a: String, b: String) -> bool:
+	if why_not_steal(a, b) != "":
+		return false
+	var st := steal_target(a, b)
+	network[a + ">" + b] = size(a, b) - _d("STEAL_MAPS_COST", 50.0)
+	for pid in st[1]:
+		discovery.discover(a, int(pid))
+	if a == power.player:
 		changed.emit()
 	return true

@@ -25,7 +25,7 @@ signal changed(tag: String)
 const ACTIONS := ["improve", "alliance", "royal_marriage", "guarantee", "break_alliance", "break_marriage", "insult",
 		"declare_war", "white_peace", "join_coalition", "leave_coalition", "build_spy_network", "support_rebels", "fabricate_claim",
 		"slander_merchants", "sabotage_recruitment", "sow_discontent", "sabotage_reputation", "corrupt_officials",
-		"infiltrate_administration"]
+		"infiltrate_administration", "steal_maps"]
 const IMPROVE_BASE := 3.0
 
 var map: MapView
@@ -319,6 +319,8 @@ func _why_not(action: String, actor: String, target: String) -> String:
 			return espionage.why_not_support(actor, target) if espionage else "?"
 		"fabricate_claim":
 			return espionage.why_not_fabricate(actor, target) if espionage else "?"
+		"steal_maps":
+			return espionage.why_not_steal(actor, target) if espionage else "?"
 		"slander_merchants", "sabotage_recruitment", "sow_discontent", "sabotage_reputation", "corrupt_officials", 				"infiltrate_administration":
 			return espionage.why_not_covert(action, actor, target) if espionage else "?"
 	return ""
@@ -423,6 +425,9 @@ func act(action: String, actor: String, target: String) -> String:
 		"slander_merchants", "sabotage_recruitment", "sow_discontent", "sabotage_reputation", "corrupt_officials", 				"infiltrate_administration":
 			espionage.covert(action, actor, target)
 			msg = Loc.t(str(Espionage.COVERT[action]["title"]), str(Espionage.COVERT[action]["pt"])) + ": " + name
+		"steal_maps":
+			espionage.steal_maps(actor, target)
+			msg = Loc.t("STEALMAPTITLE", "Roubar mapas") + ": " + name
 		"support_rebels":
 			espionage.support(actor, target)
 			msg = Loc.s("Apoiamos os rebeldes em %s", "We supported the rebels in %s") % name
