@@ -29,6 +29,7 @@ var effects: Eu4Effects            # main.gd define (siege_won_effect, demands_e
 var stability: Stability           # main.gd define (REBEL_BREAK_STABILITY_SET)
 var war_exhaustion: WarExhaustion  # main.gd define (REBEL_BREAK_EXHAUSTION_SET)
 var cbs: CasusBelli                # main.gd define (siege_won_trigger)
+var held := {}                     # pid ocupada por rebeldes -> {type, tag, since (mês)}
 var capital_held := {}             # dono -> mês (ano × 12 + mês) em que os rebeldes tomaram a capital
 var _types := {}
 
@@ -95,6 +96,7 @@ func _on_month() -> void:
 	for pid in rise_at:
 		rise(pid)
 	_check_broken()
+	_check_defection()
 	_check_ended()
 
 
@@ -110,10 +112,26 @@ func type_of(pid: int) -> String:
 		if _types.has("heretic_rebels"):
 			return "heretic_rebels"
 	var cul: String = p.get("culture", "")
-	if (cul != "" and cul != c.get("primary_culture", "") and not (cul in c.get("accepted_cultures", []))) \
-			or unrest.years_left(pid) > 0.0:
-		return "nationalist_rebels"
+	if ((cul != "" and cul != c.get("primary_culture", "") and not (cul in c.get("accepted_cultures", []))) \
+			or unrest.years_left(pid) > 0.0) and rebel_tag(pid) != "":
+		return "nationalist_rebels"      # "Will not spawn at all if there is no suitable tag"
 	return "anti_tax_rebels"
+
+
+## País pelo qual os nacionalistas lutam (independence = nation_rebel_tag): um núcleo da província que
+## não é o dono, de preferência da cultura dela (APROXIMAÇÃO: o EU4 também cria países liberáveis novos).
+func rebel_tag(pid: int) -> String:
+	var p: Dictionary = map.provinces[pid]
+	var o: String = p.get("owner", "")
+	var best := ""
+	for t in p.get("cores", []):
+		if t == o or not map.countries.has(t):
+			continue
+		if str(map.countries[t].get("primary_culture", "")) == str(p.get("culture", "")):
+			return t
+		if best == "":
+			best = t
+	return best
 
 
 func size_of(pid: int) -> int:
@@ -151,6 +169,8 @@ func rise(pid: int) -> Dictionary:
 	a["name"] = army_name(t, pid)
 	a["rebel_of"] = o
 	a["rebel_type"] = t
+	if t == "nationalist_rebels":
+		a["rebel_tag"] = rebel_tag(pid)
 	var units := army.units(o)
 	var mor := army.max_morale(o) * float(str(_val(tree, "morale", "1.0")))
 	for pair in [["infantry", n_inf], ["cavalry", n_cav], ["artillery", n_art]]:
@@ -172,10 +192,13 @@ func _on_captured(pid: int, by: String, _from: String) -> void:
 		return
 	var o: String = map.provinces[pid].get("owner", "")
 	var t := ""
+	var rt := ""
 	for a in army.armies_at(pid):
 		if a["tag"] == War.REBELS:
 			t = str(a.get("rebel_type", ""))
+			rt = str(a.get("rebel_tag", ""))
 			break
+	held[pid] = {"type": t, "tag": rt, "since": clock.year * 12 + clock.month}
 	var tree: Variant = _types.get(t, [])
 	var eff: Variant = _val(tree, "siege_won_effect", null)
 	if o == "" or not eff is Array:
@@ -232,6 +255,34 @@ func break_country(o: String) -> void:
 		for t in types:
 			names.append(Loc.t(t + "_title", t))
 		notice.emit(Loc.t("REBELS_ENFORCE_1", "Os rebeldes venceram!") + " " + ", ".join(names))
+
+
+## Deserção (defection/defect_delay do tipo): províncias ocupadas por rebeldes de um tipo com `defection`
+## passam, depois de defect_delay meses, para o país da revolta (nacionalistas: a independência do
+## núcleo da cultura). Tipos com defection = none não desertam.
+func _check_defection() -> void:
+	var now := clock.year * 12 + clock.month
+	for pid in held.keys():
+		if war.controller_of(pid) != War.REBELS:
+			held.erase(pid)
+			continue
+		var h: Dictionary = held[pid]
+		var tree: Variant = _types.get(str(h["type"]), [])
+		var defection := str(_val(tree, "defection", "none"))
+		var tag := str(h["tag"])
+		if defection == "none" or tag == "" or not map.countries.has(tag):
+			continue
+		if now - int(h["since"]) < int(float(str(_val(tree, "defect_delay", "120")))):
+			continue
+		var o: String = map.provinces[pid].get("owner", "")
+		war.controller.erase(pid)
+		held.erase(pid)
+		map.set_owner_of(pid, tag)
+		war.changed.emit()
+		army.moved.emit()
+		if o == power.player or tag == power.player:
+			notice.emit(Loc.s("%s se separou e passou para %s", "%s has defected to %s") % [
+					map.provinces[pid].get("name", ""), map.country_name(tag)])
 
 
 ## Revoltas acabadas: sem exércitos rebeldes contra o dono e sem províncias ocupadas por eles.
