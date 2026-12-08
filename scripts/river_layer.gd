@@ -9,7 +9,10 @@ extends Node2D
 ## linhas). Com as texturas do EU4 (river_surface/river_bottom.png) a cor é a do gfx/FX/river.shader.
 
 const COLOR := Color(0.24, 0.45, 0.78, 0.9)
-const WIDTH := {3: 0.18, 4: 0.24, 5: 0.3, 6: 0.36, 7: 0.42, 8: 0.48, 9: 0.55, 10: 0.62, 11: 0.7}
+# largura em px do mapa por índice do rivers.bmp, medida em capturas do EU4 (11/11/1444, perto de Paris,
+# ~21 px de tela por px do mapa: o afluente de índice 3 em Nemours ~0,7 px, o Sena de índice 4 ~0,8):
+# a tabela antiga × 3,6 (APROXIMAÇÃO: o EU4 monta a malha no motor; os outros índices na mesma proporção)
+const WIDTH := {3: 0.65, 4: 0.86, 5: 1.08, 6: 1.3, 7: 1.51, 8: 1.73, 9: 1.98, 10: 2.23, 11: 2.52}
 const MIN_PX := 1.0
 
 var camera: MapCamera
