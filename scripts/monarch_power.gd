@@ -41,6 +41,7 @@ var estates: Estates             # efeitos dos estamentos (fora do cache, mudam 
 var war_exhaustion: WarExhaustion  # efeitos do cansaço de guerra (fora do cache)
 var tradition: Tradition           # efeitos da tradição militar/naval (fora do cache)
 var cores: Cores                   # efeitos da sobre-extensão (fora do cache)
+var navy: Navy                     # efeitos do bloqueio (total_blockaded, fora do cache)
 var espionage: Espionage           # redes de espiões (custo da tecnologia, SPY_NETWORK_TECH_EFFECT)
 var effects: Eu4Effects          # modificadores de país dos efeitos do EU4 (decisões)
 
@@ -220,6 +221,8 @@ func modifier(tag: String, key: String) -> float:
 		v += economy.effect(tag, key)
 	if cores:
 		v += cores.effect(tag, key)
+	if navy:
+		v += navy.effect(tag, key)
 	return v
 
 
@@ -231,10 +234,10 @@ func power_cost(tag: String, key: String) -> float:
 func all_modifiers(tag: String) -> Dictionary:
 	if not _mods_cache.has(tag):
 		_mods_cache[tag] = _sum_mods(tag)
-	if prestige == null and stability == null and legitimacy == null and estates == null and war_exhaustion == null and tradition == null and economy == null and cores == null:
+	if prestige == null and stability == null and legitimacy == null and estates == null and war_exhaustion == null and tradition == null and economy == null and cores == null and navy == null:
 		return _mods_cache[tag]
 	var out: Dictionary = _mods_cache[tag].duplicate()
-	for sys in [prestige, stability, legitimacy, estates, war_exhaustion, tradition, economy, cores]:
+	for sys in [prestige, stability, legitimacy, estates, war_exhaustion, tradition, economy, cores, navy]:
 		if sys:
 			var pe: Dictionary = sys.effects(tag)
 			for k in pe:

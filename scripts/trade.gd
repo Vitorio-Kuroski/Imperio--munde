@@ -20,6 +20,7 @@ extends RefCounted
 
 var map: MapView
 var clock: GameClock                    # main.gd define (viagem dos mercadores)
+var navy: Navy                           # main.gd define (portos bloqueados: modificador `blockaded`)
 var power: MonarchPower
 var nodes: Array = []                   # ids na ordem de processamento (de cima para baixo)
 var index := {}                         # id -> posição
@@ -218,7 +219,8 @@ func recompute() -> void:
 		dev[owner] += float(map.provinces[pid].get("development", 0))
 		owned[owner].append(pid)
 		# local (costa, construções) e do país (mercantilismo, ideias) somam no mesmo modificador, como no EU4
-		prov_power[pid] = _pbase[k] * maxf(0.0, _pmul[k] + cmod[owner])
+		var blk := navy.province_trade_mod(pid) if navy else 0.0     # porto bloqueado (modificador `blockaded`)
+		prov_power[pid] = _pbase[k] * maxf(0.0, _pmul[k] + cmod[owner] + blk)
 		if not provincial[i].has(owner):
 			provincial[i][owner] = 0.0
 			if not nodes_of.has(owner):

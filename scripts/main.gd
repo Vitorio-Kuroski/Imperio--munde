@@ -271,6 +271,8 @@ func _setup() -> void:
 	navy.prestige = prestige
 	navy.army = army
 	siege.navy = navy
+	power.navy = navy
+	trade.navy = navy
 	navy.battle_ended.connect(func(pid: int, w: String, l: String):
 		if player_tag in [w, l]:
 			_toast(Loc.s("Batalha naval em %s: %s venceu %s", "Naval battle at %s: %s defeated %s") % [

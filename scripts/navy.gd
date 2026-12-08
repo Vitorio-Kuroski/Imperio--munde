@@ -385,7 +385,86 @@ func blockade_power(pid: int) -> float:
 
 
 func is_blockaded(pid: int) -> bool:
-	return blockade_power(pid) >= 1.0
+	return _blk.has(pid)
+
+
+## Efeitos do bloqueio (common/static_modifiers): porto bloqueado = `blockaded` (province_trade_power_modifier
+## −1 no `Trade`; os outros — recrutamento, devastação — ainda não valem); o país = `total_blockaded` ×
+## fração dos portos bloqueados (cansaço de guerra +0,10/mês, poder comercial global −75%, direcionamento −75%;
+## APROXIMAÇÃO: o EU4 escala pelas faixas BLOCKADE_PENALTY_*), somado em `MonarchPower.modifier` fora do cache.
+var _blk := {}                        # pid -> true (refeito todo dia, `_recompute_blockades`)
+var _share := {}                      # tag -> fração dos portos bloqueados
+var _total_mods := {}
+
+
+func _recompute_blockades() -> void:
+	_blk.clear()
+	_share.clear()
+	if war == null or war.wars.is_empty():
+		return
+	var seen := {}
+	for f in fleets.values():
+		if not f["path"].is_empty() or not map.provinces[int(f["loc"])]["sea"]:
+			continue
+		for n in map.provinces[int(f["loc"])].get("neighbors", []):
+			var pid := int(n)
+			if seen.has(pid):
+				continue
+			seen[pid] = true
+			if not map.provinces[pid]["sea"] and blockade_power(pid) >= 1.0:
+				_blk[pid] = true
+	var ports := {}
+	var hit := {}
+	for pid in _blk:
+		var o: String = map.provinces[pid]["owner"]
+		hit[o] = int(hit.get(o, 0)) + 1
+	for o in hit:
+		for p in map.provinces_of(o):
+			if bool(p.get("coastal", false)):
+				ports[o] = int(ports.get(o, 0)) + 1
+		_share[o] = float(hit[o]) / maxf(1.0, float(ports.get(o, 1)))
+
+
+func blockade_share(tag: String) -> float:
+	return float(_share.get(tag, 0.0))
+
+
+func _total_blockaded() -> Dictionary:
+	if _total_mods.is_empty():
+		var d: Variant = Eu4Data.merged("common/static_modifiers").get("total_blockaded")
+		if d is Array:
+			for x in d:
+				if str(x[1]).is_valid_float():
+					_total_mods[str(x[0])] = float(str(x[1]))
+		if _total_mods.is_empty():
+			_total_mods = {"war_exhaustion": 0.10, "global_trade_power": -0.75, "trade_steering": -0.75}
+	return _total_mods
+
+
+func effect(tag: String, key: String) -> float:
+	var sh := blockade_share(tag)
+	return float(_total_blockaded().get(key, 0.0)) * sh if sh > 0.0 else 0.0
+
+
+func effects(tag: String) -> Dictionary:
+	var sh := blockade_share(tag)
+	var out := {}
+	if sh > 0.0:
+		for k in _total_blockaded():
+			out[k] = float(_total_mods[k]) * sh
+	return out
+
+
+## province_trade_power_modifier do modificador estático `blockaded` (−1) para o porto bloqueado.
+func province_trade_mod(pid: int) -> float:
+	if not _blk.has(pid):
+		return 0.0
+	var d: Variant = Eu4Data.merged("common/static_modifiers").get("blockaded")
+	if d is Array:
+		for x in d:
+			if x[0] == "province_trade_power_modifier":
+				return float(str(x[1]))
+	return -1.0
 
 
 func _sync_cargo() -> void:
@@ -546,6 +625,7 @@ func _on_day() -> void:
 					f["need"] = hop_days(f, int(f["loc"]), int(f["path"][0]))
 	_naval_combat()
 	_sync_cargo()
+	_recompute_blockades()
 	_ai_day()
 	var done := []
 	for pid in queue:
