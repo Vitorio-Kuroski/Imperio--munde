@@ -31,6 +31,9 @@ extends RefCounted
 
 signal changed(tag: String)
 signal notice(text: String)
+## Acontecimento do common/on_actions do EU4 (on_monarch_death, on_new_monarch, on_new_heir, on_new_consort,
+## on_regent, on_extended_regency): main.gd liga a `Events.on_action`, que dispara os eventos ligados a ele.
+signal action(name: String, tag: String)
 
 var map: MapView
 var clock: GameClock
@@ -143,6 +146,7 @@ func _on_month() -> void:
 			_sync(tag)
 			if tag == power.player:
 				notice.emit(Loc.s("Nasceu um herdeiro: %s", "An heir was born: %s") % c["heir"]["name"])
+			action.emit("on_new_heir", tag)
 
 
 var _slots := {}
@@ -174,6 +178,7 @@ func ruler_dies(tag: String) -> void:
 	if was_general:
 		leaders.dismiss(int(leaders.ruler_general(tag, "ruler")["id"]))
 	if term_years(tag) > 0 or str(c.get("government", "")) == "republic":
+		action.emit("on_monarch_death", tag)
 		elect(tag, str(old.get("name", "?")))           # on_death_election
 		return
 	var q: Dictionary = consort.get(tag, {})
@@ -198,6 +203,8 @@ func ruler_dies(tag: String) -> void:
 		if tag == power.player:
 			notice.emit(Loc.s("%s morreu sem herdeiro. O consorte %s assume o trono", "%s has died without an heir. Consort %s takes the throne") % [
 					str(old.get("name", "?")), str(nq.get("name", "?"))])
+		action.emit("on_monarch_death", tag)
+		action.emit("on_new_monarch", tag)
 		return
 	if h is Dictionary and str(h.get("name", "")) != "":
 		c["monarch"] = h
@@ -223,6 +230,10 @@ func ruler_dies(tag: String) -> void:
 	if tag == power.player:
 		notice.emit(Loc.s("%s morreu. Novo governante: %s", "%s has died. New ruler: %s") % [
 				str(old.get("name", "?")), str(c["monarch"]["name"])])
+	action.emit("on_monarch_death", tag)
+	action.emit("on_new_monarch", tag)
+	if Eu4DiplomacyTab._regency.get(tag, false):
+		action.emit("on_regent", tag)
 
 
 ## Eleição: governante novo e mandato novo. `dead` = nome do que morreu (eleição por morte).
@@ -243,6 +254,7 @@ func elect(tag: String, dead := "") -> void:
 			notice.emit(Loc.s("%s morreu. Eleito: %s", "%s has died. Elected: %s") % [dead, str(c["monarch"]["name"])])
 		else:
 			notice.emit(Loc.s("Eleições: %s foi eleito", "Elections: %s was elected") % str(c["monarch"]["name"]))
+	action.emit("on_new_monarch", tag)
 
 
 ## Anos do mandato (0 = sem eleições).
@@ -404,6 +416,7 @@ func maybe_new_consort(tag: String, chance: float, origin: String) -> bool:
 	if tag == power.player:
 		changed.emit(tag)
 		notice.emit(Loc.s("Novo consorte: %s", "New consort: %s") % (str(p["name"]) + " " + str(p["dynasty"])).strip_edges())
+	action.emit("on_new_consort", tag)
 	return true
 
 
@@ -472,6 +485,7 @@ func abdicate(tag: String) -> bool:
 	reign_start[tag] = _today()
 	Eu4DiplomacyTab._regency[tag] = false
 	_sync(tag)
+	action.emit("on_new_monarch", tag)
 	return true
 
 
@@ -532,6 +546,7 @@ func extend_regency(tag: String) -> bool:
 	if legitimacy:
 		legitimacy.add(tag, -float(Eu4Data.define("NDiplomacy", "EXTEND_REGENCY_LEGITIMACY_PENALTY", 10)))
 	_sync(tag)
+	action.emit("on_extended_regency", tag)
 	return true
 
 
@@ -694,3 +709,4 @@ func define_ruler(tag: String, params: Array, rebel_leader := "") -> void:
 	_sync(tag)
 	if tag == power.player:
 		notice.emit(Loc.s("Novo governante: %s", "New ruler: %s") % str(m["name"]))
+	action.emit("on_new_monarch", tag)

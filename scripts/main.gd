@@ -287,8 +287,14 @@ func _setup() -> void:
 	events.setup(map, clock, power, cbs, effects)
 	effects.events = events
 	cbs.succession = succession
+	cbs.trade = trade
+	cbs.manpower = manpower
+	cbs.discovery = discovery
+	cbs.navy = navy
+	cbs.army = army
 	cbs.rivals = rivals
 	succession.notice.connect(_toast)
+	succession.action.connect(func(n: String, t: String): events.on_action(n, t))
 	succession.legitimacy = legitimacy
 	diplo.succession = succession
 	succession.prestige = prestige
@@ -313,6 +319,16 @@ func _setup() -> void:
 			country_view.refresh())
 	combat.battle_ended.connect(_on_battle_ended)
 	siege.captured.connect(_on_captured)
+	# gatilhos dos cercos do common/on_actions: _country com ROOT = país, _province com ROOT = a província e
+	# FROM = quem cercou (APROXIMAÇÃO: no EU4 o FROM do _country é a província; aqui fica sem FROM)
+	siege.captured.connect(func(pid: int, by: String, _from: String):
+		var ow: String = map.provinces[pid]["owner"]
+		if ow == by or not war.hostile(by, ow):
+			return                         # província retomada pelo dono ou aliado
+		events.on_action("on_siege_won_country", by)
+		events.on_action("on_siege_won_province", ow, pid, by)
+		events.on_action("on_siege_lost_country", ow)
+		events.on_action("on_siege_lost_province", ow, pid, by))
 	war.changed.connect(func():
 		if country_view:
 			country_view.refresh()
@@ -341,8 +357,12 @@ func _setup() -> void:
 
 	camera = MapCamera.new()           # zoom do EU4 (altura da câmera, em direção ao ponteiro)
 	add_child(camera)
+	camera.wrap_x = map.wraps
 	camera.setup(Vector2(map.map_w, map.map_h) * MAP_SCALE)
 	camera.make_current()
+	var map_wrap := MapWrap.new()      # o mundo dá a volta: a cópia do outro lado da emenda (antes da interface)
+	add_child(map_wrap)
+	map_wrap.setup(map, camera)
 
 	power.invalidate_all()
 	_build_ui()
@@ -1035,7 +1055,7 @@ func _poll_import() -> bool:
 	return true
 
 
-func _start_game(tag: String) -> void:
+func _start_game(tag: String, fresh := true) -> void:
 	player_tag = tag
 	power.player = tag
 	tech_window.player = tag
@@ -1059,6 +1079,9 @@ func _start_game(tag: String) -> void:
 	events.player = tag
 	events.load_events()
 	navy.start()                        # frotas de 1444
+	if fresh:                           # on_startup do common/on_actions: todos os países, só na partida nova
+		for t in map.countries.keys():
+			events.on_action("on_startup", t)
 	var cap: int = int(map.countries[tag]["capital"])
 	camera.focus(map.province_center(cap), float(Eu4Data.define("NGui", "PROVINCE_FOCUS_ZOOM_HEIGHT", 0.25)))
 	map.select(cap)
@@ -1089,7 +1112,7 @@ func _load_game(path: String) -> bool:
 		_toast(Loc.t("SAVEGAME_ERROR_LOADING_CORRUPT", "Não foi possível carregar o jogo salvo"))
 		return false
 	if player_tag == "":
-		_start_game(tag)
+		_start_game(tag, false)
 	SaveGame.apply(self, data)
 	player_tag = tag
 	events.player = tag
@@ -1692,8 +1715,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			_press_army = false
 			_dragged = false
 			if event.button_index == MOUSE_BUTTON_LEFT and player_tag != "":
-				var fh := navy_layer.fleet_at(navy_layer.get_local_mouse_position()) if navy_layer else -1
-				var hit := army_layer.army_at(army_layer.get_local_mouse_position())
+				var fh := navy_layer.fleet_at(map.wrap_point(navy_layer.get_local_mouse_position())) if navy_layer else -1
+				var hit := army_layer.army_at(map.wrap_point(army_layer.get_local_mouse_position()))
 				if fh >= 0 and hit < 0 and _my_army_selected() and navy.fleets[fh]["tag"] == player_tag:
 					_press_army = true
 					var why := navy.why_not_embark(fh, selected_army)

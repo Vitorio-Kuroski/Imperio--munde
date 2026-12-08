@@ -51,6 +51,42 @@ var rebel_context := {}           # Rebels define ao rodar demands_enforced_effe
 var day := 0                      # dias desde o início (para as durações)
 var flags := {}                   # tag -> {flag: dia}
 var global_flags := {}            # flag -> dia
+var province_flags := {}          # pid -> {flag: dia} (set_province_flag; condições has/had_province_flag)
+var variables := {}               # "TAG" ou "p<pid>" -> {nome: valor} (set/change/subtract_variable; check_variable)
+const WHILE_MAX := 1000           # limite de voltas do `while` (o do motor do EU4 também para)
+
+
+## Chave das variáveis do escopo: a tag (país) ou "p<id>" (província).
+func var_key(scope: Dictionary) -> String:
+	if scope.has("tag"):
+		return str(scope["tag"])
+	var pid := int(scope.get("pid", -1))
+	return "p%d" % pid if pid >= 0 else ""
+
+
+func var_of(vk: String, name: String) -> float:
+	return float((variables.get(vk, {}) as Dictionary).get(name, 0.0))
+
+
+## [nome, valor] de { which = nome value = n } / { which = nome which = outra } / { nome = n }.
+func _var_args(v: Array, vk: String) -> Array:
+	var name := ""
+	var val := 0.0
+	for x in v:
+		var k := str(x[0])
+		if k == "which":
+			if name == "":
+				name = str(x[1])
+			else:
+				val = var_of(vk, str(x[1]))
+		elif k == "value":
+			var s := str(x[1])
+			val = float(s) if s.is_valid_float() else var_of(vk, s)
+		elif name == "" and k != "":
+			name = k
+			var s2 := str(x[1])
+			val = float(s2) if s2.is_valid_float() else var_of(vk, s2)
+	return [name, val]
 var country_mods := {}            # tag -> {nome: dia em que acaba (−1 = nunca)}
 var formed := {}                  # chave interna -> tag atual (change_tag)
 var former := {}                  # chave interna -> [tags que já teve]
@@ -271,6 +307,42 @@ func _effect(k: String, v: Variant, scope: Dictionary, prev: Dictionary, root: S
 				_run(_without_limit(v), {"pid": cap}, scope, root, from)
 			return
 	match k:
+		"set_variable", "change_variable", "subtract_variable", "multiply_variable", "divide_variable":
+			# { which = nome value = n } ou { which = nome which = outra } (copia/usa a outra variável)
+			var vk := var_key(scope)
+			if vk == "" or not (v is Array):
+				return
+			var p := _var_args(v, vk)
+			if p[0] == "":
+				return
+			var cur := var_of(vk, p[0])
+			var nv: float = p[1]
+			match k:
+				"change_variable":
+					nv = cur + p[1]
+				"subtract_variable":
+					nv = cur - p[1]
+				"multiply_variable":
+					nv = cur * p[1]
+				"divide_variable":
+					nv = cur / p[1] if p[1] != 0.0 else cur
+			if not variables.has(vk):
+				variables[vk] = {}
+			variables[vk][p[0]] = nv
+			return
+		"while":                          # while = { limit = {...} efeitos } ou { count = n efeitos }
+			if not (v is Array):
+				return
+			var count := -1
+			for x in v:
+				if x[0] == "count":
+					count = int(_num(x[1]))
+			var body := (v as Array).filter(func(x): return x[0] != "limit" and x[0] != "count")
+			var guard := 0
+			while guard < WHILE_MAX and (count < 0 or guard < count) and (count >= 0 or _limit(v, scope, root, from)):
+				_run(body, scope, prev, root, from)
+				guard += 1
+			return
 		"random_list":                    # random_list = { 50 = { efeitos } 50 = { ... } }: um pelos pesos
 			if v is Array:
 				var total := 0.0
@@ -310,11 +382,14 @@ func _effect(k: String, v: Variant, scope: Dictionary, prev: Dictionary, root: S
 		r = _country_effect(k, v, tag, scope, prev, root, from)
 	elif pid >= 0:
 		r = _province_effect(k, v, pid, scope, prev, root, from)
-	if not r and (str(v) == "yes" or str(v) == "no"):
+	if not r and (v is Array or str(v) == "yes" or str(v) == "no"):
+		# efeito pronto (common/scripted_effects): "x = yes" ou "x = { arg = valor }" com os $arg$ trocados
 		var se: Variant = Eu4Data.merged("common/scripted_effects").get(k)
-		if se is Array and not JSON.stringify(se).contains("$"):
-			if str(v) == "yes":
-				_run(se, scope, prev, root, from)
+		if se is Array:
+			if v is Array or str(v) == "yes":
+				var body: Array = Eu4Script.expand(k, se, Eu4Script.args_of(v) if v is Array else {}) \
+						if v is Array or Eu4Script.has_params(se) else se
+				_run(body, scope, prev, root, from)
 			r = true
 	if not r:
 		unknown[k] = int(unknown.get(k, 0)) + 1
@@ -425,6 +500,26 @@ func _country_effect(k: String, v: Variant, tag: String, scope: Dictionary, prev
 			flags[tag][str(v)] = day
 		"clr_country_flag":
 			flags.get(tag, {}).erase(str(v))
+		"add_opinion", "reverse_add_opinion", "remove_opinion", "reverse_remove_opinion":
+			# { who = X modifier = id }: add_opinion = o país do escopo passa a ter o modificador sobre X;
+			# reverse_ = X sobre o país do escopo (common/opinion_modifiers: opinion, months/years, decay)
+			if not (v is Array) or cbs == null or cbs.diplo == null:
+				return true
+			var who := ""
+			var mod := ""
+			for kv in v:
+				if kv[0] == "who":
+					who = _who(kv[1], scope, prev, root, from)
+				elif kv[0] == "modifier":
+					mod = str(kv[1])
+			if who == "" or mod == "" or who == tag:
+				return true
+			var a := who if k.begins_with("reverse_") else tag
+			var b := tag if k.begins_with("reverse_") else who
+			if k.ends_with("remove_opinion"):
+				cbs.diplo.timed.get(a + ">" + b, {}).erase(mod)
+			else:
+				cbs.diplo._add_timed(a, b, mod)
 		"set_global_flag":
 			global_flags[str(v)] = day
 		"clr_global_flag":
@@ -514,6 +609,12 @@ func _province_effect(k: String, v: Variant, pid: int, scope: Dictionary, prev: 
 	var p: Dictionary = map.provinces[pid]
 	var n := _num(v)
 	match k:
+		"set_province_flag":
+			if not province_flags.has(pid):
+				province_flags[pid] = {}
+			province_flags[pid][str(v)] = day
+		"clr_province_flag":
+			province_flags.get(pid, {}).erase(str(v))
 		"add_core":
 			var t := _who(v, scope, prev, root, from)
 			if t != "":
@@ -670,7 +771,9 @@ func _desc(items: Array, scope: Dictionary, root: String, from: String, out: Arr
 					_desc(v, scope, root, from, out, depth)
 				chain_done = true
 				continue
-			"hidden_effect", "set_country_flag", "clr_country_flag", "set_global_flag", "clr_global_flag":
+			"hidden_effect", "set_country_flag", "clr_country_flag", "set_global_flag", "clr_global_flag", \
+					"set_province_flag", "clr_province_flag", "set_variable", "change_variable", "subtract_variable", \
+					"multiply_variable", "divide_variable", "while":
 				chain_done = false
 				continue
 		chain_done = false
@@ -684,10 +787,12 @@ func _desc(items: Array, scope: Dictionary, root: String, from: String, out: Arr
 		if v is Array and k in ["ROOT", "FROM"]:
 			_desc(_without_limit(v), {"tag": root if k == "ROOT" else from}, root, from, out, depth)
 			continue
-		if str(v) == "yes" and not (v is Array):
+		if v is Array or str(v) == "yes":
 			var se: Variant = Eu4Data.merged("common/scripted_effects").get(k)
-			if se is Array and not JSON.stringify(se).contains("$"):
-				_desc(se, scope, root, from, out, depth)
+			if se is Array:
+				var body: Array = Eu4Script.expand(k, se, Eu4Script.args_of(v) if v is Array else {}) \
+						if v is Array or Eu4Script.has_params(se) else se
+				_desc(body, scope, root, from, out, depth)
 				continue
 		# região/área com uma reivindicação/núcleo: uma linha só, como o EU4 ("X gains a permanent claim on Y")
 		if v is Array and (map.regions.has(k) or map.areas.has(k)):

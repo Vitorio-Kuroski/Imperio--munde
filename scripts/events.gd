@@ -37,6 +37,7 @@ var _events := {}                     # id -> {kind, id, items, trigger, mtth, o
 var _mtth_country: Array = []
 var _mtth_province: Array = []
 var _pulses := {}                     # nome -> {events: [id], random: [[peso, id]]}
+var _actions := {}                    # nome -> árvore dos outros gatilhos do common/on_actions (on_new_monarch...)
 var _offset := 20
 var _pcand := {}                      # pid -> [ano, ids] (filtro barato da província)
 ## Condições de província baratas (o mesmo filtro anual, no escopo da província).
@@ -89,7 +90,11 @@ func load_events() -> void:
 				(_mtth_country if e["kind"] == "country" else _mtth_province).append(id)
 	for f in Eu4Data.folder("common/on_actions").values():
 		for kv in f:
-			if not PULSES.has(str(kv[0])) or not (kv[1] is Array):
+			if not (kv[1] is Array):
+				continue
+			if not PULSES.has(str(kv[0])):
+				if not _actions.has(str(kv[0])):
+					_actions[str(kv[0])] = kv[1]          # gatilhos de acontecimentos (on_action)
 				continue
 			var p := {"events": [], "random": []}
 			for x in kv[1]:
@@ -293,8 +298,12 @@ func send(id: String, tag: String, pid: int, from: String, days: int) -> void:
 
 
 # ------------------------------------------------------------------ relógio
+## Dia do ano (1–365; antes os meses tinham 30 dias e o pulso marcado em 29–30 de fevereiro nunca vinha).
 func _day_of_year() -> int:
-	return (clock.month - 1) * 30 + clock.day
+	var d := clock.day
+	for i in clock.month - 1:
+		d += int(GameClock.DAYS_IN_MONTH[i])
+	return d
 
 
 func _on_day() -> void:
@@ -323,7 +332,7 @@ func _on_day() -> void:
 		for id in _province_candidates(pid, pc):
 			_try_mtth(id, player, pid)
 	# pulsos: o país do jogador no seu dia do ano
-	if _day_of_year() == absi(hash(player + "pulse")) % 360 + 1:
+	if _day_of_year() == absi(hash(player + "pulse")) % 365 + 1:
 		for name in _pulses:
 			var every: int = PULSES[name]
 			if (clock.year - 1444) % every == absi(hash(name + player)) % every:
@@ -394,6 +403,57 @@ func _try_mtth(id: String, tag: String, pid: int) -> void:
 	var chance := 1.0 - pow(0.5, float(_offset) / mtth_days(id, tag, pid))
 	if _rng.randf() < chance:
 		fire(id, tag, pid)
+
+
+## Gatilho de acontecimento do common/on_actions (on_startup, on_new_monarch, on_monarch_death, on_new_heir,
+## on_new_consort, on_regent, on_extended_regency, on_siege_won_country...), como os pulsos: `events` = todos
+## os que valem, `random_events` = um sorteado pelos pesos; o resto do bloco (if, efeitos prontos
+## "x_effect = yes", country_event...) roda pelo `Eu4Effects`. ROOT = `tag` (país) ou `pid` (gatilhos de
+## província), FROM = `from`. Vale para a IA também (o EU4 manda estes eventos a todos os países).
+func on_action(name: String, tag: String, pid := -1, from := "") -> void:
+	var tree: Variant = _actions.get(name)
+	if not (tree is Array) or tag == "" or not map.owns_any(tag):
+		return
+	var rest := []
+	for x in tree:
+		match str(x[0]):
+			"events":
+				for y in (x[1] if x[1] is Array else []):
+					var id := str(y[0]) if str(y[1]) == "" else str(y[1])
+					var ep := _event_pid(id, pid)
+					if ep != -2 and can_fire(id, tag, ep, from):
+						fire(id, tag, ep, from)
+			"random_events":
+				var cand := []
+				var total := 0.0
+				for y in (x[1] if x[1] is Array else []):
+					var id := str(y[1])
+					var ep := _event_pid(id, pid)
+					if id == "0" or (ep != -2 and can_fire(id, tag, ep, from)):
+						cand.append([float(str(y[0])), id, ep])
+						total += float(str(y[0]))
+				var r := _rng.randf() * total
+				for c in cand:
+					r -= float(c[0])
+					if r <= 0.0:
+						if c[1] != "0":
+							fire(c[1], tag, int(c[2]), from)
+						break
+			_:
+				rest.append(x)
+	if not rest.is_empty() and effects:
+		if pid >= 0:
+			effects.run_province(rest, pid, tag)
+		else:
+			effects.run(rest, tag, from)
+
+
+## Província com que o evento `id` roda num gatilho: −1 nos de país, `pid` nos de província; −2 = não dá
+## (evento de província num gatilho de país).
+func _event_pid(id: String, pid: int) -> int:
+	if str(event(id).get("kind", "country")) != "province":
+		return -1
+	return pid if pid >= 0 else -2
 
 
 func _pulse(name: String, tag: String) -> void:
