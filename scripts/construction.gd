@@ -240,6 +240,7 @@ func develop(tag: String, pid: int, kind: String, refresh := true) -> bool:
 	power.state[tag]["points"][cat] -= dev_cost(tag, pid)
 	p[DEV_KINDS[kind][0]] = int(p.get(DEV_KINDS[kind][0], 0)) + 1
 	p["development"] = int(p["development"]) + 1
+	p["times_improved"] = int(p.get("times_improved", 0)) + 1      # condição num_of_times_improved
 	power.notify(tag)
 	if refresh:
 		_province_changed(tag)

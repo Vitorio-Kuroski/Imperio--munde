@@ -295,6 +295,16 @@ func _cond(k: String, v: Variant, scope: Dictionary, root: String, from: String)
 				return null
 			var ow := str(map.provinces[pid].get("owner", ""))
 			return _test(v, {"tag": ow}, root, from) if ow != "" else false
+		"home_trade_node":                # sede do nó da capital comercial (aqui a capital — APROXIMAÇÃO)
+			if not (v is Array) or trade == null:
+				return null
+			var own := _owner_of(scope)
+			var capx := int(map.countries.get(own, {}).get("capital", -1))
+			var ni := trade.node_of(capx) if capx >= 0 else -1
+			if ni < 0:
+				return false
+			var loc := int(map.trade_nodes.get(trade.nodes[ni], {}).get("location", capx))
+			return _test(v, {"pid": loc}, root, from)
 		"capital_scope":
 			if tag == "" or not (v is Array):
 				return null
@@ -642,6 +652,11 @@ func _country_cond(k: String, v: Variant, tag: String, root: String, from: Strin
 			return false
 		"innovativeness", "num_federation_advancements", "num_of_cardinals", "num_of_colonies", "num_of_streltsy", "num_of_colonists":
 			return s.is_valid_float() and 0.0 >= float(s)
+		"total_development":
+			var dsum := 0.0
+			for p in map.provinces_of(tag):
+				dsum += float(p["development"])
+			return s.is_valid_float() and dsum >= float(s)
 		"num_of_subjects":
 			return diplomacy != null and s.is_valid_float() and diplomacy.subjects(tag).size() >= int(float(s))
 		"monthly_income":
@@ -1141,6 +1156,33 @@ func _prov_cond(k: String, v: Variant, pid: int, root: String, from: String) -> 
 	match k:
 		"has_monsoon", "is_owned_by_trade_company", "has_trade_company_investment_in_area", "holy_order", "has_great_project", "has_seat_in_parliament", "has_cardinal", "expelling_minorities", "is_in_trade_league":
 			return false
+		"trade_share":                    # { country = X share = N }: parte de X (%) no poder do nó da província
+			if not (v is Array) or trade == null:
+				return null
+			var who := ""
+			var need := 0.0
+			for x in v:
+				if x[0] == "country":
+					who = _country(str(x[1]), root, from)
+				elif x[0] == "share":
+					need = float(str(x[1]))
+			return who != "" and trade.share(who, trade.node_of(pid)) * 100.0 >= need
+		"is_strongest_trade_power":       # X tem o maior poder comercial no nó da província
+			if trade == null:
+				return null
+			var ni := trade.node_of(pid)
+			var who := _country(s, root, from)
+			if ni < 0 or who == "":
+				return false
+			var best := ""
+			var bp := -1.0
+			for t in trade.node_power[ni]:
+				if float(trade.node_power[ni][t]) > bp:
+					bp = float(trade.node_power[ni][t])
+					best = t
+			return best == who
+		"num_of_times_improved":          # vezes que a província foi desenvolvida (`Construction.develop`)
+			return s.is_valid_float() and int(p.get("times_improved", 0)) >= int(float(s))
 		"has_owner_culture":
 			var ow := str(p.get("owner", ""))
 			return (ow != "" and str(p.get("culture", "")) == str(map.countries.get(ow, {}).get("primary_culture", ""))) == _yes(v)
