@@ -224,7 +224,8 @@ func refresh() -> void:
 	_txt("modifier_leader_value", _sgn(parts.get("leader", 0)), Loc.t("SIEGE_BONUS_LEADER", ""))
 	_txt("modifier_art_value", _sgn(parts.get("artillery", 0)), Loc.t("SIEGE_BONUS_ARTILLERY", ""))
 	_txt("modifier_breach_value", _sgn(breach), Loc.t("SIEGE_BONUS_BREACH", "") + "\n" + Loc.t("HINT_BREACH_TEXT", ""))
-	_txt("modifier_noblockade_value", "0", Loc.t("SIEGE_BONUS_NOBLOCKADE", ""))
+	var bl: int = parts.get("blockade", 0)
+	_txt("modifier_noblockade_value", _sgn(bl), Loc.t("SIEGE_BONUS_NOBLOCKADE" if bl < 0 else "SIEGE_BONUS_BLOCKADED", ""))
 	_txt("modifier_fort_value", "0", Loc.t("SIEGE_BONUS_FORT", ""))
 	_txt("modifier_roll_value", str(roll), Loc.t("SIEGE_BONUS_DICE", ""))
 	for n: String in ["modifier_progress_icon", "modifier_leader_icon", "modifier_art_icon", "modifier_breach_icon",

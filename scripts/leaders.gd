@@ -329,6 +329,40 @@ func recruit_explorer(tag: String) -> int:
 	return id
 
 
+## Almirante (RECRUIT_ADMIRAL): PS_BUY_ADMIRAL (50) pontos dip (£dip da RECRUIT_ADMIRAL_IRO) × (1 + leader_cost),
+## pontos sorteados pela tradição naval (REGULAR_LEADER_POWER); vai para a maior frota sem líder (APROXIMAÇÃO:
+## o painel da frota não existe). No combate naval os pontos de fogo/choque somam ao dado (`Navy._round`).
+func admiral_cost(tag: String) -> int:
+	return roundi(_d("NCountry", "PS_BUY_ADMIRAL", 50) * maxf(0.0, 1.0 + power.power_cost(tag, "leader_cost")))
+
+
+func why_not_recruit_admiral(tag: String) -> String:
+	if power.points(tag, "dip") < admiral_cost(tag):
+		return Loc.s("Faltam pontos diplomáticos (%d de %d)", "Not enough diplomatic power (%d of %d)") % [
+				power.points(tag, "dip"), admiral_cost(tag)]
+	return ""
+
+
+func recruit_admiral(tag: String) -> int:
+	if why_not_recruit_admiral(tag) != "":
+		return -1
+	power.state[tag]["points"]["dip"] -= admiral_cost(tag)
+	var p := _roll(tag, 0, "REGULAR_LEADER_POWER", true)
+	var id := _add(tag, _gen_name(tag), p["fire"], p["shock"], p["maneuver"], p["siege"])
+	leaders[id]["type"] = "admiral"
+	leaders[id]["fleet"] = -1
+	if navy:
+		var best := {}
+		for f in navy.fleets_of(tag):
+			if of_fleet(int(f["id"])).is_empty() and (best.is_empty() or f["ships"].size() > best["ships"].size()):
+				best = f
+		if not best.is_empty():
+			leaders[id]["fleet"] = int(best["id"])
+	power.notify(tag)
+	_changed(tag)
+	return id
+
+
 func explorer_of_fleet(fid: int) -> bool:
 	for l in leaders.values():
 		if str(l.get("type", "")) == "explorer" and int(l.get("fleet", -1)) == fid:
@@ -367,6 +401,8 @@ static func type_frame(l: Dictionary) -> int:
 		return 2
 	if str(l.get("type", "")) == "explorer":
 		return 3
+	if str(l.get("type", "")) == "admiral":
+		return 1
 	match str(l.get("ruler", "")):
 		"ruler":
 			return 4
@@ -387,8 +423,8 @@ func recruit(tag: String) -> int:
 
 
 ## Pontos sorteados pela tradição militar (+ `bonus` pontos no total).
-func _roll(tag: String, bonus: int, power_key := "REGULAR_LEADER_POWER") -> Dictionary:
-	var at := tradition.of(tag) if tradition else 0.0
+func _roll(tag: String, bonus: int, power_key := "REGULAR_LEADER_POWER", naval := false) -> Dictionary:
+	var at := (tradition.navy_of(tag) if naval else tradition.of(tag)) if tradition else 0.0
 	var total := clampi(roundi(at / 20.0 * _d("NMilitary", power_key, 1.0)) + _rng.randi_range(0, 4) + bonus,
 			int(_d("NMilitary", "LEADER_MIN_PIPS", 1)), 4 * int(_d("NMilitary", "LEADER_MAX_PIPS", 6)))
 	var p := {"fire": 0, "shock": 0, "maneuver": 0, "siege": 0}
@@ -493,8 +529,8 @@ func assign(id: int, army_id: int) -> void:
 func best_free(tag: String) -> Dictionary:
 	var best := {}
 	for l in of(tag):
-		if str(l.get("type", "")) == "explorer":
-			continue                      # explorador só lidera frotas
+		if str(l.get("type", "")) in ["explorer", "admiral"]:
+			continue                      # explorador e almirante só lideram frotas
 		if int(l["army"]) < 0 or not army.armies.has(int(l["army"])):
 			if best.is_empty() or pips(l) > pips(best):
 				best = l

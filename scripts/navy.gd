@@ -358,6 +358,36 @@ func disembark(fid: int, pid: int) -> bool:
 	return true
 
 
+# ------------------------------------------------------------------ bloqueio
+## Bloqueio de um porto: frotas paradas de países hostis ao controlador nos mares vizinhos. Poder =
+## Σ sail_speed dos navios ÷ BLOCKADE_FACTOR (3) × (1 + blockade_efficiency) ÷ desenvolvimento da província
+## (a fórmula do comentário do defines.lua; APROXIMAÇÃO do resto do motor); ≥ 1 = bloqueado.
+func blockade_power(pid: int) -> float:
+	var p: Dictionary = map.provinces[pid]
+	if p["sea"] or not bool(p.get("coastal", false)) or war == null:
+		return 0.0
+	var ctrl := war.controller_of(pid)
+	var by_tag := {}
+	for n in p.get("neighbors", []):
+		if not map.provinces[int(n)]["sea"]:
+			continue
+		for f in fleets_at(int(n)):
+			if not f["path"].is_empty() or not war.hostile(f["tag"], ctrl):
+				continue
+			var sp := 0.0
+			for sh in f["ships"]:
+				sp += float(map.units.get(sh["unit"], {}).get("sail_speed", 6.0)) * float(sh["str"])
+			by_tag[f["tag"]] = float(by_tag.get(f["tag"], 0.0)) + sp
+	var tot := 0.0
+	for t in by_tag:
+		tot += float(by_tag[t]) / _d("NMilitary", "BLOCKADE_FACTOR", 3.0) * maxf(0.0, 1.0 + power.modifier(t, "blockade_efficiency"))
+	return tot / maxf(1.0, float(p["development"]))
+
+
+func is_blockaded(pid: int) -> bool:
+	return blockade_power(pid) >= 1.0
+
+
 func _sync_cargo() -> void:
 	if army == null:
 		return
@@ -666,8 +696,11 @@ func _round(pid: int, side_a: Array, side_b: Array) -> void:
 	b["day"] = int(b["day"]) + 1
 	var la := _line(side_a)
 	var lb := _line(side_b)
-	_fire(la, lb, int(b["dice"]["a"]))
-	_fire(lb, la, int(b["dice"]["b"]))
+	# almirantes: o melhor de cada lado; a diferença de fogo (fases pares) ou choque (ímpares) soma ao dado
+	var pa := _admiral_pips(side_a, int(b["day"]))
+	var pb := _admiral_pips(side_b, int(b["day"]))
+	_fire(la, lb, int(b["dice"]["a"]) + maxi(0, pa - pb))
+	_fire(lb, la, int(b["dice"]["b"]) + maxi(0, pb - pa))
 	for side in [side_a, side_b]:
 		for f in side:
 			f["morale"] = maxf(0.0, morale_of(f) - max_morale(f["tag"]) * _d("NMilitary", "BATTLE_DAILY_MORALE_DAMAGE", 0.01))
@@ -693,6 +726,18 @@ func _round(pid: int, side_a: Array, side_b: Array) -> void:
 			war.add_battle(wt, lt, lost)
 		battle_ended.emit(pid, wt, lt)
 		moved.emit()
+
+
+func _admiral_pips(side: Array, day: int) -> int:
+	if leaders == null:
+		return 0
+	var k := "fire" if (day / 3) % 2 == 0 else "shock"
+	var best := 0
+	for f in side:
+		var l := leaders.of_fleet(int(f["id"]))
+		if str(l.get("type", "")) == "admiral":
+			best = maxi(best, int(l.get(k, 0)))
+	return best
 
 
 func _count(side: Array) -> int:

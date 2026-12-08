@@ -249,7 +249,7 @@ func _on_day() -> void:
 		if floori(float(s["prog"]) / phase) == floori(before / phase):
 			continue
 		var roll := _rng.randi_range(1, 14)
-		var bonus := mini(5, art / maxi(1, lvl)) + int(s.get("breach", 0))
+		var bonus := mini(5, art / maxi(1, lvl)) + int(s.get("breach", 0)) + blockade_bonus(pid)
 		if leaders:
 			var ids := []
 			for a in list:
@@ -440,7 +440,19 @@ func bonus_parts(pid: int) -> Array:
 		for a in army.armies_at(pid):
 			if a["tag"] == s["tag"]:
 				best = maxi(best, int(leaders.of_army(int(a["id"])).get("siege", 0)))
-	return [["artillery", mini(5, artillery_at(pid, s["tag"]) / lvl)], ["leader", best], ["breach", int(s.get("breach", 0))]]
+	return [["artillery", mini(5, artillery_at(pid, s["tag"]) / lvl)], ["leader", best], ["breach", int(s.get("breach", 0))],
+			["blockade", blockade_bonus(pid)]]
+
+
+## Porto (província costeira) que não está bloqueado: −1 no dado do cerco (SIEGE_BONUS_NOBLOCKADE);
+## bloqueado (`Navy.is_blockaded`): 0 (APROXIMAÇÃO do valor do motor).
+var navy: Navy                     # main.gd define (bloqueio)
+
+
+func blockade_bonus(pid: int) -> int:
+	if not bool(map.provinces[pid].get("coastal", false)):
+		return 0
+	return 0 if navy and navy.is_blockaded(pid) else -1
 
 
 func _capture(pid: int, tag: String) -> void:

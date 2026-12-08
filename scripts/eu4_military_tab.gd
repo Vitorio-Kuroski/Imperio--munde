@@ -35,8 +35,7 @@ const HINTS := {"icon_cost": "UNITBASECOST", "icon_power": "COMBATPOWER", "icon_
 const TYPE_FRAMES := {"unit_type_infantry": 0, "unit_type_cavalry": 1, "unit_type_artillery": 2,
 		"unit_type_bigship": 3, "unit_type_smallship": 4, "unit_type_galley": 5, "unit_type_transport": 6}
 ## Botões de coisas que o jogo ainda não tem: apagados (cinza), com a dica.
-const TODO_BUTTONS := ["button_recruit_admiral",
-		"button_makeconsortgeneral",
+const TODO_BUTTONS := ["button_makeconsortgeneral",
 		"slacken_button", "automatic_full_maintenance_checkbox"]
 const HIDE := ["CoCbackground", "naval_doctrine_button", "army_professionalism", "button_makeconsortgeneral"]
 
@@ -73,6 +72,11 @@ func setup(v: Eu4CountryView) -> bool:
 	if rc:
 		rc.pressed.connect(func():
 			if view.leaders and view.leaders.recruit_conquistador(view.player) >= 0:
+				view.refresh())
+	var ra := root.find_child("button_recruit_admiral", true, false) as BaseButton
+	if ra:
+		ra.pressed.connect(func():
+			if view.leaders and view.leaders.recruit_admiral(view.player) >= 0:
 				view.refresh())
 	var re := root.find_child("button_recruit_explorer", true, false) as BaseButton
 	if re:
@@ -234,6 +238,12 @@ func _fill_leaders(tag: String) -> void:
 			rc.tooltip_text = Loc.rich("RECRUIT_CONQUISTADOR_IRO", {"COST": str(ld.conquistador_cost(tag) if ld else 50)},
 					"Recrutar conquistador: $COST$ pontos militares") + Loc.t("RECRUIT_CONQUISTADOR_DRO", "") \
 					+ ("\n" + whyc if whyc != "" else "")
+		var ra := root.find_child("button_recruit_admiral", true, false) as BaseButton
+		if ra:
+			var whya := ld.why_not_recruit_admiral(tag) if ld and tag == view.player else Loc.s("Só no seu país", "Only for your country")
+			Eu4Gui.set_enabled(ra, ld != null and whya == "")
+			ra.tooltip_text = Loc.rich("RECRUIT_ADMIRAL_IRO", {"COST": str(ld.admiral_cost(tag) if ld else 50)},
+					"Recrutar almirante: $COST$ pontos diplomáticos") + Loc.t("RECRUIT_ADMIRAL_DRO", "") + ("\n" + whya if whya != "" else "")
 		var re := root.find_child("button_recruit_explorer", true, false) as BaseButton
 		if re:
 			var whye := ld.why_not_recruit_explorer(tag) if ld and tag == view.player \
