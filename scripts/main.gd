@@ -376,6 +376,13 @@ func _setup() -> void:
 		map.add_child(rl)
 		map.move_child(rl, army_layer.get_index())
 		rl.setup(map, camera)
+	var bl := BorderLayer.new()         # fronteiras em curvas lisas (C++), sobre os rios
+	map.add_child(bl)
+	map.move_child(bl, army_layer.get_index())
+	if bl.setup(map):
+		map.enable_curved_borders(bl)
+	else:
+		bl.queue_free()
 	map_names = MapNames.new()          # sob os exércitos
 	map.add_child(map_names)
 	map.move_child(map_names, army_layer.get_index())

@@ -1,4 +1,5 @@
 // Registro das classes em C++ do Imperium Mundi (GDExtension, ver bin/imperium.gdextension).
+#include "borders.h"
 #include "pathfinder.h"
 
 #include <gdextension_interface.h>
@@ -13,6 +14,7 @@ static void initialize_imperium(ModuleInitializationLevel p_level) {
 		return;
 	}
 	GDREGISTER_CLASS(ImPathfinder);
+	GDREGISTER_CLASS(ImBorders);
 }
 
 static void uninitialize_imperium(ModuleInitializationLevel p_level) {

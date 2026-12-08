@@ -643,6 +643,7 @@ func set_religion_of(pid: int, rid: String) -> void:
 const BORDER_PROFILE := 64           # amostras do perfil de cada textura de borda (linhas 6–8 da paleta)
 var season: SeasonColormap           # colormap da estação (terreno)
 var water: WaterLayer                # o mar do EU4
+var borders: BorderLayer             # fronteiras em curvas lisas (C++), senão as do map.gdshader
 var eu4_light := Vector3(-0.667, -0.667, 0.333)
 var light_dir := Vector3(0.67, 0.33, 0.67)
 
@@ -667,6 +668,8 @@ func set_map_mode(mode: MapMode) -> void:
 		trade_flows.trade_mode = mode == MapMode.COMERCIO
 		trade_flows.visible = trade_flows.trade_mode or trade_flows.has_static()
 	mat.set_shader_parameter("border_mode", bm)
+	if borders:
+		borders.set_border_mode(bm)
 	mat.set_shader_parameter("terrain_view", mode == MapMode.TERRENO and has_terrain_textures)
 	for p in provinces:
 		_write_palette(int(p["id"]))
@@ -765,6 +768,16 @@ func _load_map_textures(info: Dictionary) -> void:
 			water = null
 		else:
 			mat.set_shader_parameter("coast_lines", false)
+
+
+## Fronteiras em curvas lisas (BorderLayer, C++): no lugar das bordas do map.gdshader e das divisas do mar
+## da WaterLayer. `parent` = onde a camada entra (o main a põe sobre os rios).
+func enable_curved_borders(layer: BorderLayer) -> void:
+	borders = layer
+	mat.set_shader_parameter("draw_edges", false)
+	if water:
+		(water.material as ShaderMaterial).set_shader_parameter("has_sea_borders", false)
+	borders.set_border_mode(int(mat.get_shader_parameter("border_mode")))
 
 
 ## Textura com mipmaps (as repetidas/de detalhe ficam pequenas no zoom de longe), ou null.

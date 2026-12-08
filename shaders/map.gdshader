@@ -42,6 +42,7 @@ uniform sampler2D atlas_normal : filter_linear_mipmap, repeat_enable;
 uniform bool has_atlas = false;
 uniform bool terrain_view = false;
 uniform bool coast_lines = true;
+uniform bool draw_edges = true;              // falso com a BorderLayer (fronteiras em curvas, C++)
 uniform bool has_border_tex = false;
 uniform float border_width = 1.5;            // NGraphics BORDER_WIDTH (px do mapa)             // sem a WaterLayer, uma linha marca a costa
 // luz do EU4 em coordenadas do mundo do EU4 (x leste, y cima, z norte): para onde a luz vai
@@ -336,7 +337,7 @@ void fragment() {
 	}
 	float m = sum[best] - wb;          // 0 em cima da fronteira
 	float dm = max(fwidth(m), 1e-5);
-	float e = other >= 0 ? edge_between(id, inf, other) : 0.0;
+	float e = (other >= 0 && draw_edges) ? edge_between(id, inf, other) : 0.0;
 	if (e > 0.0) {
 		// px na tela: países, áreas, províncias; de perto crescem com o zoom (fração do pixel do mapa)
 		float ppt = 1.0 / max(fwidth(f.x), 1e-5);
