@@ -384,6 +384,9 @@ func _setup() -> void:
 	_apply_eu4_theme()
 	clock.changed.connect(_refresh_top_bar)
 	clock.month_passed.connect(_on_month_passed)
+	if map.season:                    # colormap da estação (map/seasons.txt)
+		clock.day_passed.connect(func() -> void: map.season.set_date(clock.month, clock.day))
+		map.season.set_date(clock.month, clock.day)
 	_refresh_top_bar()
 
 

@@ -204,7 +204,7 @@ func _draw_ribbon(rb: Node2D, i: int) -> void:
 		_meshes[i] = _build_mesh(i)
 	var mat := rb.material as ShaderMaterial
 	if map.mat:
-		mat.set_shader_parameter("light_dir", map.mat.get_shader_parameter("light_dir"))
+		mat.set_shader_parameter("light_dir", map.light_dir)
 	if _meshes[i]:
 		for off in _routes[i][2]:          # a parte fora do mapa de novo do outro lado da emenda
 			rb.draw_mesh(_meshes[i], null, Transform2D(0.0, off))

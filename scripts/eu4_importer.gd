@@ -154,7 +154,8 @@ func _rel(p: String) -> String:
 		rel = "map/" + p.get_file()        # arquivo solto (ex.: um .zip só com provinces.bmp)
 	if rel.begins_with("map/terrain/") and rel.get_extension().to_lower() == "dds" \
 			and (rel.get_file().to_lower().begins_with("colormap_")
-			or rel.get_file().to_lower() in ["map_overlay_tile.dds", "fogofwar.dds"]):
+			or rel.get_file().to_lower() in ["map_overlay_tile.dds", "fogofwar.dds", "atlas0.dds", "atlas_normal0.dds",
+			"underwater_terrain.dds", "noise-2d.dds", "reflection.dds"]):
 		return "map/terrain/" + rel.get_file().to_lower()
 	if rel.begins_with("map/"):
 		# os arquivos do mapa usados e todos os .txt/.map da pasta (posições, ventos, estações...)
@@ -1535,12 +1536,14 @@ static func cursor_hotspot(data: PackedByteArray) -> Array:
 # ------------------------------------------------------------------ texturas do mapa
 ## Texturas do mapa gravadas ao lado do province_ids.png (mesma saída do tools/import_eu4.py).
 const MAP_TEXTURES := ["normal.png", "height.png", "terrain_idx.png", "colormap.png", "colormap_water.png",
-		"terra_incognita.png", "fow_noise.png"]
+		"terra_incognita.png", "fow_noise.png", "colormap_spring.png", "colormap_summer.png",
+		"colormap_autumn.png", "colormap_winter.png", "atlas0.png", "atlas_normal0.png",
+		"water_noise.png", "underwater.png", "reflection_up.png"]
 const COLORMAPS := ["colormap_summer", "colormap_spring", "colormap_autumn", "colormap_winter"]
 
 
 ## normal.png (map/world_normal.bmp, relevo para a luz), height.png (map/heightmap.bmp a cada 2 px,
-## profundidade do mar), terrain_idx.png (índice do map/terrain.bmp a cada 2 px; cores da paleta
+## profundidade do mar), terrain_idx.png (índice do map/terrain.bmp em cada pixel; cores da paleta
 ## em terrain_palette) e, se houver, colormap.png (map/terrain/colormap_summer.dds ou outra
 ## estação), colormap_water.png, terra_incognita.png (map_overlay_tile.dds) e fow_noise.png
 ## (fogofwar.dds, canal R). Devolve {"terrain_palette": [[r, g, b] × 256]}.
@@ -1562,7 +1565,8 @@ func _map_textures(w: int, h: int) -> Dictionary:
 	if _index.has("map/terrain.bmp"):
 		var tb := _bmp8("map/terrain.bmp")
 		if not tb.is_empty() and tb[0] == w and tb[1] == h:
-			_half(tb[2], w, h).save_png(OUT_DIR + "/terrain_idx.png")
+			# resolução inteira: o TerrainIDMap do pdxmap.shader mistura os ladrilhos pixel a pixel
+			Image.create_from_data(w, h, false, Image.FORMAT_L8, tb[2]).save_png(OUT_DIR + "/terrain_idx.png")
 			var b := _bytes("map/terrain.bmp")
 			var n := b.decode_u32(46)
 			n = 256 if n == 0 else mini(n, 256)
@@ -1596,7 +1600,61 @@ func _map_textures(w: int, h: int) -> Dictionary:
 						r[i] = rgb[i * 3]
 					im = Image.create_from_data(im.get_width(), im.get_height(), false, Image.FORMAT_L8, r)
 				im.save_png(OUT_DIR + "/" + pr[1])
+	# cada estação (TerrainColorTint/TerrainColorTintSecond do pdxmap.shader, misturadas pela data);
+	# atlas0/atlas_normal0 = texturas de detalhe do terreno (TerrainDiffuse/TerrainNormal, 4×4 ladrilhos
+	# de 512 px; o alfa do atlas0 entra na mistura entre terrenos); noise-2d.dds = ruído das ondas
+	# (WaterNoise do pdxwater.shader; o waternormal.bmp do EU4 é liso — APROXIMAÇÃO: o motor liga as
+	# texturas e não diz qual); underwater_terrain.dds = fundo do mar raso; reflection.dds é um
+	# cubemap: só a face +Y (o céu que a água reflete vista de cima)
+	var more := []
+	for c in COLORMAPS:
+		more.append([c, c + ".png", Image.FORMAT_RGB8])
+	more.append(["atlas0", "atlas0.png", Image.FORMAT_RGBA8])
+	more.append(["atlas_normal0", "atlas_normal0.png", Image.FORMAT_RGB8])
+	more.append(["underwater_terrain", "underwater.png", Image.FORMAT_RGB8])
+	more.append(["noise-2d", "water_noise.png", Image.FORMAT_RGB8])
+	for pr in more:
+		var rel: String = "map/terrain/" + pr[0] + ".dds"
+		if _index.has(rel):
+			var im := _dds(_bytes(rel))
+			if im:
+				im.convert(pr[2])
+				im.save_png(OUT_DIR + "/" + pr[1])
+	if _index.has("map/terrain/reflection.dds"):
+		var face := _dds_cube_face(_bytes("map/terrain/reflection.dds"), 2)
+		if not face.is_empty():
+			var im := _dds(face)
+			if im:
+				im.convert(Image.FORMAT_RGB8)
+				im.save_png(OUT_DIR + "/reflection_up.png")
 	return info
+
+
+## Bytes de um DDS só com a face n (0..5 = +X −X +Y −Y +Z −Z) de um cubemap DXT; vazio se não der.
+static func _dds_cube_face(b: PackedByteArray, n: int) -> PackedByteArray:
+	if b.size() < 128 or b.slice(0, 4).get_string_from_ascii() != "DDS " or not (b.decode_u32(112) & 0x200):
+		return PackedByteArray()
+	var h := b.decode_u32(12)
+	var w := b.decode_u32(16)
+	var mips := maxi(1, b.decode_u32(28))
+	var four := b.slice(84, 88).get_string_from_ascii()
+	if not four in ["DXT1", "DXT3", "DXT5"]:
+		return PackedByteArray()
+	var blk := 8 if four == "DXT1" else 16
+	var size := 0
+	var mw := w
+	var mh := h
+	for i in mips:
+		size += maxi(1, (mw + 3) / 4) * maxi(1, (mh + 3) / 4) * blk
+		mw = maxi(1, mw / 2)
+		mh = maxi(1, mh / 2)
+	var start := 128 + n * size
+	if b.size() < start + size:
+		return PackedByteArray()
+	var out := b.slice(0, 128)
+	out.encode_u32(112, 0)
+	out.append_array(b.slice(start, start + size))
+	return out
 
 
 ## Imagem de 1 byte por pixel com 1 a cada 2 pixels (linhas e colunas pares).

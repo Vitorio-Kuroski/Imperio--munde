@@ -69,7 +69,7 @@ func show_path(pts: PackedVector2Array, progress: float, kind: String) -> void:
 	_mat.set_shader_parameter("passed_len", next * clampf(progress, 0.0, 1.0))
 	_mat.set_shader_parameter("next_mark", next)
 	if _map and _map.mat:
-		_mat.set_shader_parameter("light_dir", _map.mat.get_shader_parameter("light_dir"))
+		_mat.set_shader_parameter("light_dir", _map.light_dir)
 	visible = true
 	queue_redraw()
 

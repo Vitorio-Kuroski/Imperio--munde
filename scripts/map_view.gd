@@ -289,6 +289,8 @@ func load_map(map_scale: float) -> void:
 	material = mat
 
 	texture = ids_tex
+	if water:
+		water.texture = ids_tex
 	centered = false
 	scale = Vector2(map_scale, map_scale)
 
@@ -586,7 +588,10 @@ func has_map_mode(mode: MapMode) -> bool:
 func _write_palette(pid: int) -> void:
 	var p: Dictionary = provinces[pid]
 	var col := province_color(pid)
-	col.a = 1.0
+	# alfa < 0,82 = só o terreno (fTestThreshold do pdxmap.shader): terras sem dono no modo político
+	# (como o EU4 mostra as terras não colonizadas) e todas no modo terreno
+	col.a = 0.0 if not p["sea"] and (map_mode == MapMode.TERRENO or (map_mode == MapMode.POLITICO
+			and not countries.has(str(p["owner"])))) else 1.0
 	palette_image.set_pixel(pid, 0, col)
 	var owner_idx: int = country_index.get(p["owner"], 0)
 	var cult_idx: int = culture_index.get(p.get("culture", ""), 0)
@@ -640,6 +645,12 @@ func set_religion_of(pid: int, rid: String) -> void:
 
 
 ## Troca o modo de mapa (reescreve a paleta inteira uma vez; as bordas de país continuam).
+var season: SeasonColormap           # colormap da estação (terreno)
+var water: WaterLayer                # o mar do EU4
+var eu4_light := Vector3(-0.667, -0.667, 0.333)
+var light_dir := Vector3(0.67, 0.33, 0.67)
+
+
 func set_map_mode(mode: MapMode) -> void:
 	if mode == map_mode:
 		return
@@ -672,14 +683,16 @@ func set_map_mode(mode: MapMode) -> void:
 func _load_map_textures(info: Dictionary) -> void:
 	var ld := func(name: String) -> Texture2D:
 		return map_texture(name)
-	for pr in [["normal.png", "normal_map", "has_normal"], ["height.png", "height_map", "has_height"],
-			["colormap.png", "colormap", "has_colormap"], ["colormap_water.png", "water_colormap", "has_water_colormap"]]:
-		var t: Texture2D = ld.call(pr[0])
-		if t:
-			mat.set_shader_parameter(pr[1], t)
-			mat.set_shader_parameter(pr[2], true)
-			if pr[0] == "colormap.png":
-				has_terrain_textures = true
+	var nt: Texture2D = ld.call("normal.png")
+	if nt:
+		mat.set_shader_parameter("normal_map", nt)
+		mat.set_shader_parameter("has_normal", true)
+	season = SeasonColormap.new()
+	add_child(season)
+	if season.setup(self):
+		mat.set_shader_parameter("colormap", season.texture())
+		mat.set_shader_parameter("has_colormap", true)
+		has_terrain_textures = true
 	var ti: Texture2D = ld.call("terrain_idx.png")
 	var pal: Array = info.get("terrain_palette", [])
 	if ti and pal.size() == 256:
@@ -688,12 +701,44 @@ func _load_map_textures(info: Dictionary) -> void:
 		palette_tex.update(palette_image)
 		mat.set_shader_parameter("terrain_idx", ti)
 		has_terrain_textures = true
-	# luz do EU4 (NGraphics LIGHT_DIRECTION: para onde a luz vai, x leste, y cima, z norte) em
-	# coordenadas da imagem (x direita, y baixo, z para fora): vetor que aponta para a luz
+		# texturas de detalhe do terreno (atlas0/atlas_normal0.dds, com mipmaps como no EU4)
+		var at := mipmapped(ld.call("atlas0.png"))
+		var an := mipmapped(ld.call("atlas_normal0.png"))
+		if at and an:
+			mat.set_shader_parameter("atlas", at)
+			mat.set_shader_parameter("atlas_normal", an)
+			mat.set_shader_parameter("has_atlas", true)
+	# luz do EU4 (NGraphics LIGHT_DIRECTION: para onde a luz vai, x leste, y cima, z norte)
 	var lx := float(Eu4Data.define("NGraphics", "LIGHT_DIRECTION_X", -1.0))
 	var ly := float(Eu4Data.define("NGraphics", "LIGHT_DIRECTION_Y", -1.0))
 	var lz := float(Eu4Data.define("NGraphics", "LIGHT_DIRECTION_Z", 0.5))
-	mat.set_shader_parameter("light_dir", Vector3(-lx, lz, -ly).normalized())
+	eu4_light = Vector3(lx, ly, lz).normalized()
+	light_dir = Vector3(-lx, lz, -ly).normalized()   # para a luz, no espaço da imagem (setas e rotas)
+	mat.set_shader_parameter("eu4_light", eu4_light)
+	# o mar (gfx/FX/pdxwater.shader) por cima do mapa, sob tudo o resto
+	if FileAccess.file_exists(map_dir + "/height.png") or ResourceLoader.exists(map_dir + "/height.png"):
+		water = WaterLayer.new()
+		add_child(water)
+		move_child(water, 0)
+		if not water.setup(self):
+			water.queue_free()
+			water = null
+		else:
+			mat.set_shader_parameter("coast_lines", false)
+
+
+## Textura com mipmaps (as repetidas/de detalhe ficam pequenas no zoom de longe), ou null.
+static func mipmapped(t: Texture2D) -> Texture2D:
+	if t == null:
+		return null
+	var img := t.get_image()
+	if img == null:
+		return t
+	if img.is_compressed():
+		img.decompress()
+	if not img.has_mipmaps():
+		img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
 
 
 ## Textura ao lado do province_ids.png ("terra_incognita.png"...), ou null.

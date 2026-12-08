@@ -13,9 +13,12 @@ shader_type canvas_item;
 //             por isso a paleta do terreno vive aqui e não numa textura separada.
 //  - rivers:  índice da paleta do rivers.bmp do EU4 (< 254 = rio), opcional.
 //  - texturas do mapa do EU4 (opcionais, ver MapView._load_map_textures): normal_map (world_normal.bmp,
-//    metade da resolução) ilumina o relevo com a luz do EU4 (light_dir); height_map (heightmap.bmp)
-//    escurece o mar fundo; terrain_idx + linha 5 da paleta (terrain.bmp) ou colormap pintam o modo terreno
-//    (terrain_view); water_colormap pinta o mar.
+//    metade da resolução) ilumina o relevo com a luz do EU4; terrain_idx (terrain.bmp) + atlas/atlas_normal
+//    (atlas0.dds/atlas_normal0.dds) desenham o terreno como o PixelShaderTerrain do gfx/FX/pdxmap.shader;
+//    colormap = colormap da estação (SeasonColormap: colormap_<estação> misturados pela data).
+//    O mar é desenhado por cima pela WaterLayer (shaders/water.gdshader).
+//    Cor da paleta com alfa < 0,82 = província desenhada só com o terreno (sem dono, modo terreno),
+//    como o fTestThreshold do TERRAIN_AND_COLOR_SHADER do EU4.
 // Trocar o dono de uma província = mudar 5 pixels da paleta (sem loops em GDScript).
 
 uniform sampler2D ids : filter_nearest, repeat_disable;
@@ -27,16 +30,16 @@ uniform vec2 map_size = vec2(2048.0, 2411.0);
 uniform int selected_id = -1;
 uniform sampler2D normal_map : filter_linear, repeat_disable;
 uniform bool has_normal = false;
-uniform sampler2D height_map : filter_linear, repeat_disable;
-uniform bool has_height = false;
 uniform sampler2D terrain_idx : filter_nearest, repeat_disable;
 uniform sampler2D colormap : filter_linear, repeat_disable;
 uniform bool has_colormap = false;
-uniform sampler2D water_colormap : filter_linear, repeat_disable;
-uniform bool has_water_colormap = false;
+uniform sampler2D atlas : filter_linear_mipmap, repeat_enable;
+uniform sampler2D atlas_normal : filter_linear_mipmap, repeat_enable;
+uniform bool has_atlas = false;
 uniform bool terrain_view = false;
-uniform vec3 light_dir = vec3(0.67, 0.33, 0.67);
-const float SEA_LEVEL = 95.0 / 255.0;      // nível do mar no heightmap.bmp do EU4
+uniform bool coast_lines = true;             // sem a WaterLayer, uma linha marca a costa
+// luz do EU4 em coordenadas do mundo do EU4 (x leste, y cima, z norte): para onde a luz vai
+uniform vec3 eu4_light = vec3(-0.667, -0.667, 0.333);
 uniform int border_mode = 0;   // bordas fortes entre: 0 = países, 1 = culturas, 2 = religiões, 3 = produtos, 4 = nós de comércio,
                                // 5 = regiões (e bordas médias entre áreas)
 
@@ -96,7 +99,7 @@ float edge_between(int id, vec4 inf, int nid) {
 		return 0.0;               // sem borda entre mares
 	}
 	if (sea != nsea) {
-		return 0.75;              // costa
+		return coast_lines ? 0.75 : 0.0;   // costa (no EU4 é a borda da água: WaterLayer)
 	}
 	if (border_mode == 1) {
 		if (culture_of(inf) != culture_of(ninf)) {
@@ -148,6 +151,92 @@ vec3 terrain_color(vec2 uv) {
 	return mix(mix(c00, c10, w.x), mix(c01, c11, w.x), w.y);
 }
 
+// ---- gfx/FX/pdxmap.shader e standardfuncsgfx.fxh do EU4 ----
+const vec3 GREYIFY = vec3(0.212671, 0.715160, 0.072169);
+const float NUM_TILES = 4.0;
+const float TEXELS_PER_TILE = 512.0;
+const float ATLAS_TEXEL_POW2_EXPONENT = 11.0;
+const float TERRAIN_TILE_FREQ = 128.0;            // constants.fxh
+const float MAP_LIGHT_INTENSITY = 1.5;            // constants.fxh (MAP_AMBIENT 0, MAP_LIGHT_DIFFUSE 1)
+
+vec3 get_overlay(vec3 c, vec3 o, float pct) {
+	vec3 r = vec3(o.r < 0.5 ? 2.0 * o.r * c.r : 1.0 - 2.0 * (1.0 - o.r) * (1.0 - c.r),
+			o.g < 0.5 ? 2.0 * o.g * c.g : 1.0 - 2.0 * (1.0 - o.g) * (1.0 - c.g),
+			o.b < 0.5 ? 2.0 * o.b * c.b : 1.0 - 2.0 * (1.0 - o.b) * (1.0 - c.b));
+	return mix(c, r, pct);
+}
+
+vec3 map_lighting(vec3 c, vec3 n) {               // CalculateMapLighting (meia-Lambert ao quadrado)
+	float hl = dot(n, -eu4_light) * 0.5 + 0.5;
+	hl *= hl;
+	return clamp(hl * c * MAP_LIGHT_INTENSITY, 0.0, 1.0);
+}
+
+vec3 calc_normal_for_lighting(vec3 inp, vec3 tn) { // CalcNormalForLighting
+	tn = normalize(tn);
+	vec3 z = inp;
+	vec3 x = normalize(cross(z, vec3(0.0, 0.0, 1.0)));
+	vec3 y = normalize(cross(x, z));
+	return x * tn.x + z * tn.y + y * tn.z;
+}
+
+vec2 sample_terrain(float iu, float iv, vec2 rep, float mip_texels) {
+	rep = fract(rep);
+	float tpt = mip_texels / NUM_TILES;
+	rep *= (tpt - 1.0) / tpt;
+	return (vec2(iu, iv) + rep) / NUM_TILES + 0.5 / mip_texels;
+}
+
+int tid_at(ivec2 p) {
+	p = clamp(p, ivec2(0), textureSize(terrain_idx, 0) - ivec2(1));
+	return int(texelFetch(terrain_idx, p, 0).r * 255.0 + 0.5);
+}
+
+vec2 tile_of(int id) {                            // calculate_index (linha além da 4ª dá a volta: Wrap)
+	float fid = float(id);
+	float v = trunc((fid + 0.5) / NUM_TILES);
+	return vec2(trunc(fid - v * NUM_TILES + 0.5), v);
+}
+
+// Terreno do EU4: os ladrilhos do atlas dos 4 pixels vizinhos do terrain.bmp misturados com os pesos
+// do pdxmap.shader (o alfa do atlas puxa a mistura). rgb = cor, a = alfa; n = normal do ladrilho.
+vec4 terrain_sample(vec2 uv, out vec3 tnormal) {
+	vec2 rep = uv * TERRAIN_TILE_FREQ;
+	rep.x *= map_size.x / map_size.y;
+	vec2 dx = dFdx(rep * TEXELS_PER_TILE);
+	vec2 dy = dFdy(rep * TEXELS_PER_TILE);
+	float lod = clamp(trunc(0.5 * log2(max(max(dot(dx, dx), dot(dy, dy)), 1e-8)) - 0.5), 0.0, 6.0);
+	float mt = pow(2.0, ATLAS_TEXEL_POW2_EXPONENT - lod);
+	vec2 ts = vec2(textureSize(terrain_idx, 0));
+	vec2 f = uv * ts - 0.5;
+	ivec2 i = ivec2(floor(f));
+	vec2 fr = fract(f);
+	float fx = fr.x;
+	float fy = 1.0 - fr.y;                        // o EU4 conta y para o norte
+	vec2 tc = tile_of(tid_at(i + ivec2(1, 0)));   // "this" (peso fx·fy)
+	vec2 trd = tile_of(tid_at(i));
+	vec2 tlu = tile_of(tid_at(i + ivec2(1, 1)));
+	vec2 tru = tile_of(tid_at(i + ivec2(0, 1)));
+	vec2 pc = sample_terrain(tc.x, tc.y, rep, mt);
+	vec2 prd = sample_terrain(trd.x, trd.y, rep, mt);
+	vec2 plu = sample_terrain(tlu.x, tlu.y, rep, mt);
+	vec2 pru = sample_terrain(tru.x, tru.y, rep, mt);
+	vec4 cc = textureLod(atlas, pc, lod);
+	vec4 crd = textureLod(atlas, prd, lod);
+	vec4 clu = textureLod(atlas, plu, lod);
+	vec4 cru = textureLod(atlas, pru, lod);
+	const float AF = 10.0;
+	vec4 vt = vec4(fx, 1.0 - fx, fx, 1.0 - fx) * vec4(1.0 + clu.a * AF, 1.0 + cru.a * AF, 1.0 + cc.a * AF, 1.0 + crd.a * AF);
+	vec2 yw = vec2((vt.x + vt.y) * fy, (vt.z + vt.w) * (1.0 - fy));
+	vec3 bf = vec3(vt.x / (vt.x + vt.y), vt.z / (vt.z + vt.w), yw.x / (yw.x + yw.y));
+	vec3 nc = textureLod(atlas_normal, pc, lod).rbg - 0.5;
+	vec3 nrd = textureLod(atlas_normal, prd, lod).rbg - 0.5;
+	vec3 nlu = textureLod(atlas_normal, plu, lod).rbg - 0.5;
+	vec3 nru = textureLod(atlas_normal, pru, lod).rbg - 0.5;
+	tnormal = ((1.0 - bf.x) * nru + bf.x * nlu) * (1.0 - bf.z) + ((1.0 - bf.y) * nrd + bf.y * nc) * bf.z;
+	return mix(mix(cru, clu, bf.x), mix(crd, cc, bf.y), bf.z);
+}
+
 bool river_at(ivec2 p) {
 	return texelFetch(rivers, clamp(p, ivec2(0), ivec2(map_size) - ivec2(1)), 0).r * 255.0 < 253.5;
 }
@@ -194,29 +283,29 @@ void fragment() {
 	}
 	vec4 inf = info_of(id);
 
-	vec3 c = color_of(id).rgb;
+	vec4 pc = color_of(id);
+	vec3 c = pc.rgb;
 	bool sea = inf.a > 0.5;
-	if (sea) {
-		if (has_water_colormap) {
-			c = texture(water_colormap, UV).rgb;
+	if (has_atlas && has_normal && (!sea || !coast_lines)) {
+		// gfx/FX/pdxmap.shader, PixelShaderTerrain (sem neve, monção, sombras nem ocupação)
+		vec3 hn = normalize(texture(normal_map, UV).rbg - 0.5);
+		vec3 tn;
+		vec4 td = terrain_sample(UV, tn);
+		vec3 tint = has_colormap ? texture(colormap, UV).rgb : vec3(0.5);
+		if (terrain_view || sea || pc.a < 0.82) {   // só o terreno (o mar fica sob a WaterLayer)
+			vec3 d = get_overlay(td.rgb, tint, 0.75);
+			c = map_lighting(d, calc_normal_for_lighting(hn, tn));
+		} else {                                   // cor do país sobre o terreno em cinza
+			vec3 d = get_overlay(td.rgb, tint, 0.5);
+			c = map_lighting(vec3(dot(d, GREYIFY) * 0.4) + c * 0.45, hn);
 		}
-		if (has_height) {            // mar fundo mais escuro, raso mais claro
-			float d = clamp((SEA_LEVEL - texture(height_map, UV).r) / SEA_LEVEL, 0.0, 1.0);
-			c *= mix(1.18, 0.62, sqrt(d));
+	} else {
+		if (!sea && (terrain_view || pc.a < 0.82)) {
+			c = has_colormap ? texture(colormap, UV).rgb : terrain_color(UV);
 		}
-	} else if (terrain_view) {
-		if (has_colormap) {
-			c = texture(colormap, UV).rgb;
-		} else {
-			c = terrain_color(UV);
+		if (has_normal) {                // relevo iluminado pela luz do EU4
+			c = map_lighting(c, normalize(texture(normal_map, UV).rbg - 0.5));
 		}
-	}
-	if (has_normal) {                // relevo iluminado pela luz do EU4
-		vec3 n = texture(normal_map, UV).rgb * 2.0 - 1.0;
-		n = normalize(vec3(n.x, -n.y, n.z));
-		float l = dot(n, normalize(light_dir));
-		float flat_l = normalize(light_dir).z;
-		c *= clamp(1.0 + (l - flat_l) * (sea ? 0.6 : 1.6), 0.45, 1.45);
 	}
 	if (id == selected_id) {
 		c = mix(c, vec3(1.0), 0.4);

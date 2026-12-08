@@ -454,14 +454,16 @@ def eu4_all_data(root, out):
 
 # texturas do mapa do EU4 gravadas ao lado do province_ids.png (o shader do mapa usa)
 MAP_TEXTURES = ["normal.png", "height.png", "terrain_idx.png", "colormap.png", "colormap_water.png",
-                "terra_incognita.png", "fow_noise.png"]
+                "terra_incognita.png", "fow_noise.png", "colormap_spring.png", "colormap_summer.png",
+                "colormap_autumn.png", "colormap_winter.png", "atlas0.png", "atlas_normal0.png",
+                "water_noise.png", "underwater.png", "reflection_up.png"]
 COLORMAPS = ["colormap_summer", "colormap_spring", "colormap_autumn", "colormap_winter"]
 
 
 def map_textures(root, W, H, out_dir):
     """Texturas do mapa do EU4: normal.png (map/world_normal.bmp, relevo para a luz), height.png
     (map/heightmap.bmp a cada 2 px, profundidade do mar), terrain_idx.png (indice do
-    map/terrain.bmp a cada 2 px; as cores da paleta vao em terrain_palette) e, se a instalacao tem,
+    map/terrain.bmp em cada pixel; as cores da paleta vao em terrain_palette) e, se a instalacao tem,
     colormap.png (map/terrain/colormap_summer.dds ou outra estacao), colormap_water.png,
     terra_incognita.png (map_overlay_tile.dds) e fow_noise.png (Fogofwar.dds, canal R).
     Devolve {"terrain_palette": [[r, g, b] x 256]} (vazio sem o terrain.bmp)."""
@@ -483,7 +485,8 @@ def map_textures(root, W, H, out_dir):
     if os.path.isfile(p):
         tb = Image.open(p)
         if tb.mode == "P" and tb.size == (W, H):
-            Image.fromarray(np.ascontiguousarray(np.asarray(tb, dtype=np.uint8)[::2, ::2]), "L").save(
+            # resolucao inteira: o TerrainIDMap do pdxmap.shader mistura os ladrilhos pixel a pixel
+            Image.fromarray(np.ascontiguousarray(np.asarray(tb, dtype=np.uint8)), "L").save(
                 os.path.join(out_dir, "terrain_idx.png"), optimize=True)
             pal = (tb.getpalette() or []) + [0] * 768
             info["terrain_palette"] = [pal[i * 3:i * 3 + 3] for i in range(256)]
@@ -502,7 +505,53 @@ def map_textures(root, W, H, out_dir):
             if im is not None:
                 im = im.getchannel("R") if dst == "fow_noise.png" else im.convert("RGB")
                 im.save(os.path.join(out_dir, dst), optimize=True)
+    # cada estacao (TerrainColorTint/TerrainColorTintSecond do pdxmap.shader, misturadas pela data);
+    # atlas0/atlas_normal0 = texturas de detalhe do terreno (TerrainDiffuse/TerrainNormal, 4x4 ladrilhos
+    # de 512 px; o alfa do atlas0 entra na mistura entre terrenos); noise-2d.dds = ruido das ondas
+    # (WaterNoise do pdxwater.shader; o waternormal.bmp do EU4 e liso — APROXIMACAO: o motor liga as
+    # texturas e nao diz qual); underwater_terrain.dds = fundo do mar raso; reflection.dds e um
+    # cubemap: so a face +Y (o ceu que a agua reflete vista de cima)
+    for name, dst, mode in [(c, c + ".png", "RGB") for c in COLORMAPS] + [
+            ("atlas0", "atlas0.png", "RGBA"), ("atlas_normal0", "atlas_normal0.png", "RGB"),
+            ("underwater_terrain", "underwater.png", "RGB"), ("noise-2d", "water_noise.png", "RGB")]:
+        if name + ".dds" in files:
+            im = load_rgba(os.path.join(tdir, files[name + ".dds"]), False)
+            if im is not None:
+                im.convert(mode).save(os.path.join(out_dir, dst), optimize=True)
+    if "reflection.dds" in files:
+        with open(os.path.join(tdir, files["reflection.dds"]), "rb") as fh:
+            face = dds_cube_face(fh.read(), 2)
+        if face is not None:
+            import io
+            try:
+                Image.open(io.BytesIO(face)).convert("RGB").save(os.path.join(out_dir, "reflection_up.png"),
+                                                                 optimize=True)
+            except OSError:
+                pass
     return info
+
+
+def dds_cube_face(b, n):
+    """Bytes de um DDS so com a face n (0..5 = +X -X +Y -Y +Z -Z) de um cubemap DXT, ou None."""
+    import struct
+    if len(b) < 128 or b[:4] != b"DDS " or not (struct.unpack("<I", b[112:116])[0] & 0x200):
+        return None
+    h, w = struct.unpack("<II", b[12:20])
+    mips = max(1, struct.unpack("<I", b[28:32])[0])
+    four = b[84:88]
+    if four not in (b"DXT1", b"DXT3", b"DXT5"):
+        return None
+    blk = 8 if four == b"DXT1" else 16
+    size, mw, mh = 0, w, h
+    for _ in range(mips):
+        size += max(1, (mw + 3) // 4) * max(1, (mh + 3) // 4) * blk
+        mw, mh = max(1, mw // 2), max(1, mh // 2)
+    start = 128 + n * size
+    if len(b) < start + size:
+        return None
+    hdr = bytearray(b[:128])
+    hdr[112:116] = struct.pack("<I", 0)
+    return bytes(hdr) + b[start:start + size]
 
 
 def river_lines(riv):
