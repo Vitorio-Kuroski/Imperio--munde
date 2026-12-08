@@ -6,7 +6,7 @@ extends Node2D
 ## a normal por vértice), montada uma vez; `shaders/river.gdshader` dá a largura pelo zoom — o índice do
 ## rivers.bmp (3 = mais fino ... 11 = mais largo, `WIDTH` em pixels do mapa), no mínimo `MIN_PX` na tela — e
 ## a borda suave. Mexer ou aproximar a câmera não redesenha nada (antes: ~250 ms por quadro com 1430
-## linhas). Com elas o shader do mapa não pinta os pixels dos rios.
+## linhas). Com as texturas do EU4 (river_surface/river_bottom.png) a cor é a do gfx/FX/river.shader.
 
 const COLOR := Color(0.24, 0.45, 0.78, 0.9)
 const WIDTH := {3: 0.18, 4: 0.24, 5: 0.3, 6: 0.36, 7: 0.42, 8: 0.48, 9: 0.55, 10: 0.62, 11: 0.7}
@@ -60,8 +60,43 @@ func setup(m: MapView, cam: MapCamera) -> void:
 	mat.shader = load("res://shaders/river.gdshader")
 	mat.set_shader_parameter("river_color", COLOR)
 	mat.set_shader_parameter("min_px", MIN_PX)
+	# gfx/FX/river.shader: fundo (Riverbottom_Diffuse, sob o colormap da estação) e água (RiverSurface_diffuse)
+	# atravessados de um lado ao outro (perfil = média ao longo do rio), luz CalculateLighting do EU4
+	var surf := _profile(m.map_texture("river_surface.png"))
+	var bot := _profile(m.map_texture("river_bottom.png"))
+	if surf and bot:
+		mat.set_shader_parameter("surface_profile", surf)
+		mat.set_shader_parameter("bottom_profile", bot)
+		mat.set_shader_parameter("has_eu4", true)
+		mat.set_shader_parameter("map_size", Vector2(m.map_w, m.map_h))
+		mat.set_shader_parameter("eu4_light", m.eu4_light)
+		if m.season:
+			mat.set_shader_parameter("colormap", m.season.texture())
+		var nt = m.mat.get_shader_parameter("normal_map")
+		if nt:
+			mat.set_shader_parameter("normal_map", nt)
+			mat.set_shader_parameter("has_normal", true)
 	material = mat
 	queue_redraw()
+
+
+## Perfil de uma textura do rio de um lado ao outro (eixo y; média ao longo do x, cor ponderada pelo alfa).
+static func _profile(t: Texture2D) -> Texture2D:
+	if t == null:
+		return null
+	var img := t.get_image()
+	if img.is_compressed():
+		img.decompress()
+	img.convert(Image.FORMAT_RGBAF)
+	var out := Image.create(1, img.get_height(), false, Image.FORMAT_RGBA8)
+	for y in img.get_height():
+		var acc := Color(0, 0, 0, 0)
+		for x in img.get_width():
+			var c := img.get_pixel(x, y)
+			acc += Color(c.r * c.a, c.g * c.a, c.b * c.a, c.a)
+		var a := maxf(acc.a, 1e-6)
+		out.set_pixel(0, y, Color(acc.r / a, acc.g / a, acc.b / a, acc.a / img.get_width()))
+	return ImageTexture.create_from_image(out)
 
 
 ## Média móvel de 3 pontos (as pontas ficam onde estão: ligam com outros rios e com o mar).

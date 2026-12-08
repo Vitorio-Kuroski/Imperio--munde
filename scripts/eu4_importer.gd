@@ -155,7 +155,7 @@ func _rel(p: String) -> String:
 	if rel.begins_with("map/terrain/") and rel.get_extension().to_lower() == "dds" \
 			and (rel.get_file().to_lower().begins_with("colormap_")
 			or rel.get_file().to_lower() in ["map_overlay_tile.dds", "fogofwar.dds", "atlas0.dds", "atlas_normal0.dds",
-			"underwater_terrain.dds", "noise-2d.dds", "reflection.dds", "border0.dds", "border1.dds", "border2.dds"]):
+			"underwater_terrain.dds", "noise-2d.dds", "reflection.dds", "border0.dds", "border1.dds", "border2.dds", "riversurface_diffuse.dds", "riverbottom_diffuse.dds"]):
 		return "map/terrain/" + rel.get_file().to_lower()
 	if rel.begins_with("map/"):
 		# os arquivos do mapa usados e todos os .txt/.map da pasta (posições, ventos, estações...)
@@ -1539,7 +1539,7 @@ const MAP_TEXTURES := ["normal.png", "height.png", "terrain_idx.png", "colormap.
 		"terra_incognita.png", "fow_noise.png", "colormap_spring.png", "colormap_summer.png",
 		"colormap_autumn.png", "colormap_winter.png", "atlas0.png", "atlas_normal0.png",
 		"water_noise.png", "underwater.png", "reflection_up.png", "border0.png", "border1.png",
-		"border2.png"]
+		"border2.png", "river_surface.png", "river_bottom.png"]
 const COLORMAPS := ["colormap_summer", "colormap_spring", "colormap_autumn", "colormap_winter"]
 
 
@@ -1616,6 +1616,9 @@ func _map_textures(w: int, h: int) -> Dictionary:
 	more.append(["noise-2d", "water_noise.png", Image.FORMAT_RGB8])
 	for i in 3:                      # texturas das bordas (BorderDiffuse do gfx/FX/border.shader)
 		more.append(["border%d" % i, "border%d.png" % i, Image.FORMAT_RGBA8])
+	# água e fundo dos rios (DiffuseMap/DiffuseBottomMap do gfx/FX/river.shader)
+	more.append(["riversurface_diffuse", "river_surface.png", Image.FORMAT_RGBA8])
+	more.append(["riverbottom_diffuse", "river_bottom.png", Image.FORMAT_RGBA8])
 	for pr in more:
 		var rel: String = "map/terrain/" + pr[0] + ".dds"
 		if _index.has(rel):
