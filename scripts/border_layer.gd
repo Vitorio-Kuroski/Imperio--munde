@@ -12,10 +12,17 @@ const BORDER_PROFILE := MapView.BORDER_PROFILE
 
 var _mesh: ArrayMesh
 var mat: ShaderMaterial
+var map: MapView
+var _builder: Object                 # ImBorders (guarda as divisas para refazer as faixas)
+var _band_mesh: ArrayMesh            # faixas da cor de cada país (refeitas quando um dono muda)
+var _band_node: MeshInstance2D
+var _version := -1
+const BAND_WIDTH := 1.13             # px do mapa (medido nas capturas do EU4)
 
 
 ## false se não deu (sem a biblioteca ou sem dados).
-func setup(map: MapView) -> bool:
+func setup(m: MapView) -> bool:
+	map = m
 	if not ClassDB.class_exists("ImBorders") or map.id_image == null:
 		return false
 	var img := map.id_image
@@ -32,6 +39,7 @@ func setup(map: MapView) -> bool:
 			sea[pid] = 1 if p["sea"] else 0
 	var t := Time.get_ticks_msec()
 	var b: Object = ClassDB.instantiate("ImBorders")
+	_builder = b
 	var r: Dictionary = b.call("build", data, img.get_width(), img.get_height(), bpp, sea, 0.12)
 	if r.is_empty() or (r["indices"] as PackedInt32Array).is_empty():
 		return false
@@ -62,8 +70,46 @@ func setup(map: MapView) -> bool:
 	mat.set_shader_parameter("visible_part", vis)
 	material = mat
 	print("Fronteiras: %d linhas, %d pontos, %d ms" % [int(r["lines"]), int(r["points"]), Time.get_ticks_msec() - t])
+	# faixas: um nó filho com o próprio shader, desenhado por cima das linhas
+	_band_node = MeshInstance2D.new()
+	var bm := ShaderMaterial.new()
+	bm.shader = load("res://shaders/border_band.gdshader") as Shader
+	bm.set_shader_parameter("palette", map.palette_tex)
+	_band_node.material = bm
+	add_child(_band_node)
+	_rebuild_bands()
 	queue_redraw()
 	return true
+
+
+## Refaz as faixas com os donos atuais (C++: encadeia em volta de cada país).
+func _rebuild_bands() -> void:
+	_version = map.owner_version
+	var owners := PackedInt32Array()
+	owners.resize(map.palette_image.get_width())
+	for p in map.provinces:
+		var pid := int(p["id"])
+		if pid < owners.size() and not p["sea"]:
+			owners[pid] = int(map.country_index.get(str(p["owner"]), 0))
+	var r: Dictionary = _builder.call("bands", owners, BAND_WIDTH)
+	if r.is_empty() or (r["indices"] as PackedInt32Array).is_empty():
+		_band_node.mesh = null
+		return
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = r["vertices"]
+	arr[Mesh.ARRAY_TEX_UV] = r["uvs"]
+	arr[Mesh.ARRAY_INDEX] = r["indices"]
+	_band_mesh = ArrayMesh.new()
+	_band_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], {},
+			Mesh.ARRAY_FORMAT_VERTEX | Mesh.ARRAY_FORMAT_TEX_UV | Mesh.ARRAY_FORMAT_INDEX
+			| Mesh.ARRAY_FLAG_USE_2D_VERTICES)
+	_band_node.mesh = _band_mesh
+
+
+func _process(_d: float) -> void:
+	if map and _builder and map.owner_version != _version:
+		_rebuild_bands()
 
 
 func set_border_mode(bm: int) -> void:

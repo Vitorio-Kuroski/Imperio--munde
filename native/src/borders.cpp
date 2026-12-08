@@ -8,12 +8,14 @@
 
 #include <cmath>
 #include <cstdint>
+#include <algorithm>
 #include <vector>
 
 using namespace godot;
 
 void ImBorders::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("build", "ids", "w", "h", "bpp", "is_sea", "tolerance"), &ImBorders::build);
+	ClassDB::bind_method(D_METHOD("bands", "owners", "width"), &ImBorders::bands);
 }
 
 namespace {
@@ -190,12 +192,29 @@ Dictionary ImBorders::build(const PackedByteArray &ids, int w, int h, int bpp, c
 		}
 	};
 
-	auto emit = [&](std::vector<int> &cs, bool closed, int left, int right) {
+	lines_.clear();
+	auto emit = [&](std::vector<int> &cs, bool closed, int left, int right, bool draw) {
 		// cantos -> pontos médios dos degraus (pontas fixas)
 		const size_t nc = cs.size() / 2;
 		// divisas de 1 degrau (encontros de 3–4 províncias na diagonal) viram um risco reto atravessado na
 		// curva: fora (o EU4 não as mostra)
+		if (nc < 2) {
+			return;
+		}
+		Line ln;
+		ln.left = left;
+		ln.right = right;
+		ln.closed = closed;
+		ln.sx = cs[0];
+		ln.sy = cs[1];
+		ln.ex = cs[2 * nc - 2];
+		ln.ey = cs[2 * nc - 1];
 		if (nc < (closed ? 4u : 3u)) {
+			for (size_t i = 0; i < nc; i++) {
+				ln.xy.push_back(cs[2 * i]);
+				ln.xy.push_back(cs[2 * i + 1]);
+			}
+			lines_.push_back(std::move(ln));
 			return;
 		}
 		std::vector<P> p;
@@ -231,6 +250,14 @@ Dictionary ImBorders::build(const PackedByteArray &ids, int w, int h, int bpp, c
 		}
 		const size_t n = q.size();
 		if (n < 2) {
+			return;
+		}
+		for (size_t i = 0; i < n; i++) {
+			ln.xy.push_back(q[i].x);
+			ln.xy.push_back(q[i].y);
+		}
+		lines_.push_back(std::move(ln));
+		if (!draw) {
 			return;
 		}
 		// normal da esquerda por ponto (média dos trechos vizinhos, com o canto em esquadro limitado)
@@ -351,9 +378,6 @@ Dictionary ImBorders::build(const PackedByteArray &ids, int w, int h, int bpp, c
 						walk(x, y, bk, x, y, bwd, c2);
 					}
 				}
-				if (sl != sr) {
-					continue; // costa: a borda da água
-				}
 				std::vector<int> cs;
 				cs.reserve(fwd.size() + bwd.size() + 2);
 				for (size_t i = bwd.size(); i >= 2; i -= 2) {
@@ -367,7 +391,7 @@ Dictionary ImBorders::build(const PackedByteArray &ids, int w, int h, int bpp, c
 					cs.pop_back(); // o canto inicial repetido no fim
 					cs.pop_back();
 				}
-				emit(cs, closed, left, right);
+				emit(cs, closed, left, right, sl == sr); // costa: só para as faixas (a borda é a da água)
 			}
 		}
 	}
@@ -377,5 +401,201 @@ Dictionary ImBorders::build(const PackedByteArray &ids, int w, int h, int bpp, c
 	out["indices"] = idx;
 	out["lines"] = nlines;
 	out["points"] = npoints;
+	return out;
+}
+
+Dictionary ImBorders::bands(const PackedInt32Array &owners, float width) {
+	Dictionary out;
+	const int32_t *own = owners.ptr();
+	const int64_t nown = owners.size();
+	auto owner_of = [&](int pid) { return pid >= 0 && pid < nown ? own[pid] : 0; };
+
+	// meias-divisas: a divisa percorrida com o país à esquerda (rev = de trás para a frente)
+	struct Half {
+		int line;
+		bool rev;
+		int owner;
+		int pid;
+	};
+	std::vector<Half> hs;
+	for (int i = 0; i < (int)lines_.size(); i++) {
+		const Line &l = lines_[i];
+		const int ol = owner_of(l.left), orr = owner_of(l.right);
+		if (ol == orr) {
+			continue;
+		}
+		if (ol > 0) {
+			hs.push_back({ i, false, ol, l.left });
+		}
+		if (orr > 0) {
+			hs.push_back({ i, true, orr, l.right });
+		}
+	}
+	auto key = [](int64_t x, int64_t y, int owner) { return ((x * 1048576 + y) << 20) ^ (int64_t)owner; };
+	// meias-divisas abertas por (canto de saída, país)
+	std::vector<std::pair<int64_t, int>> starts;
+	starts.reserve(hs.size());
+	for (int i = 0; i < (int)hs.size(); i++) {
+		const Line &l = lines_[hs[i].line];
+		if (l.closed) {
+			continue;
+		}
+		const int64_t x = hs[i].rev ? l.ex : l.sx, y = hs[i].rev ? l.ey : l.sy;
+		starts.push_back({ key(x, y, hs[i].owner), i });
+	}
+	std::sort(starts.begin(), starts.end());
+	std::vector<uint8_t> used(hs.size(), 0);
+	auto next_of = [&](int64_t k) -> int {
+		auto it = std::lower_bound(starts.begin(), starts.end(), std::make_pair(k, -1));
+		for (; it != starts.end() && it->first == k; ++it) {
+			if (!used[it->second]) {
+				return it->second;
+			}
+		}
+		return -1;
+	};
+	auto append = [&](const Half &h, std::vector<P> &pts) {
+		const std::vector<double> &xy = lines_[h.line].xy;
+		const size_t n = xy.size() / 2;
+		for (size_t j = 0; j < n; j++) {
+			const size_t i = h.rev ? n - 1 - j : j;
+			const P p{ xy[2 * i], xy[2 * i + 1] };
+			if (!pts.empty() && std::abs(pts.back().x - p.x) < 1e-6 && std::abs(pts.back().y - p.y) < 1e-6) {
+				continue;
+			}
+			pts.push_back(p);
+		}
+	};
+
+	PackedVector2Array verts, uvs;
+	PackedInt32Array idx;
+	// meias-divisas abertas por (canto de chegada, país): para voltar ao começo da cadeia
+	std::vector<std::pair<int64_t, int>> ends;
+	ends.reserve(hs.size());
+	for (int i = 0; i < (int)hs.size(); i++) {
+		const Line &l = lines_[hs[i].line];
+		if (l.closed) {
+			continue;
+		}
+		const int64_t x = hs[i].rev ? l.sx : l.ex, y = hs[i].rev ? l.sy : l.ey;
+		ends.push_back({ key(x, y, hs[i].owner), i });
+	}
+	std::sort(ends.begin(), ends.end());
+	auto prev_of = [&](int64_t k) -> int {
+		auto it = std::lower_bound(ends.begin(), ends.end(), std::make_pair(k, -1));
+		for (; it != ends.end() && it->first == k; ++it) {
+			if (!used[it->second]) {
+				return it->second;
+			}
+		}
+		return -1;
+	};
+	std::vector<P> pts;
+	for (int s0 = 0; s0 < (int)hs.size(); s0++) {
+		if (used[s0]) {
+			continue;
+		}
+		// volta até o começo da cadeia (num contorno fechado para no próprio s0)
+		int s = s0;
+		if (!lines_[hs[s0].line].closed) {
+			for (int guard = 0; guard < 100000; guard++) {
+				const Line &l = lines_[hs[s].line];
+				const int64_t bx = hs[s].rev ? l.ex : l.sx, by = hs[s].rev ? l.ey : l.sy;
+				const int pv = prev_of(key(bx, by, hs[s].owner));
+				if (pv < 0 || pv == s0) {
+					break;
+				}
+				s = pv;
+			}
+		}
+		used[s] = 1;
+		pts.clear();
+		append(hs[s], pts);
+		bool closed = lines_[hs[s].line].closed;
+		if (!closed) {
+			// segue em frente pelas junções enquanto houver divisa do mesmo país saindo dali
+			const Line &l0 = lines_[hs[s].line];
+			const int64_t sx = hs[s].rev ? l0.ex : l0.sx, sy = hs[s].rev ? l0.ey : l0.sy;
+			int cur = s;
+			while (true) {
+				const Line &l = lines_[hs[cur].line];
+				const int64_t ex = hs[cur].rev ? l.sx : l.ex, ey = hs[cur].rev ? l.sy : l.ey;
+				if (ex == sx && ey == sy) {
+					closed = true;
+					break;
+				}
+				const int nx = next_of(key(ex, ey, hs[s].owner));
+				if (nx < 0) {
+					break;
+				}
+				used[nx] = 1;
+				append(hs[nx], pts);
+				cur = nx;
+			}
+		}
+		if (closed && pts.size() > 2 && std::abs(pts.front().x - pts.back().x) < 1e-6 &&
+				std::abs(pts.front().y - pts.back().y) < 1e-6) {
+			pts.pop_back();
+		}
+		const size_t n = pts.size();
+		if (n < 2) {
+			continue;
+		}
+		auto seg_n = [&](size_t a, size_t b) {
+			const double dx = pts[b].x - pts[a].x, dy = pts[b].y - pts[a].y;
+			const double l = std::sqrt(dx * dx + dy * dy);
+			if (l < 1e-9) {
+				return P{ 0.0, 0.0 };
+			}
+			return P{ dy / l, -dx / l };
+		};
+		const int64_t base = verts.size();
+		const float pid = (float)hs[s].pid;
+		for (size_t i = 0; i < n; i++) {
+			P n1{ 0, 0 }, n2{ 0, 0 };
+			bool h1 = false, h2 = false;
+			if (i > 0 || closed) {
+				n1 = seg_n(i > 0 ? i - 1 : n - 1, i);
+				h1 = true;
+			}
+			if (i + 1 < n || closed) {
+				n2 = seg_n(i, i + 1 < n ? i + 1 : 0);
+				h2 = true;
+			}
+			P m = h1 ? n1 : n2;
+			if (h1 && h2) {
+				m = { n1.x + n2.x, n1.y + n2.y };
+				const double l = std::sqrt(m.x * m.x + m.y * m.y);
+				if (l < 1e-9) {
+					m = n2;
+				} else {
+					m.x /= l;
+					m.y /= l;
+					double c = m.x * n2.x + m.y * n2.y;
+					c = c < 0.35 ? 0.35 : c;
+					m.x /= c;
+					m.y /= c;
+				}
+			}
+			const Vector2 p((float)pts[i].x, (float)pts[i].y);
+			verts.push_back(p);
+			verts.push_back(p + Vector2((float)m.x, (float)m.y) * width);
+			uvs.push_back(Vector2(pid, 0.0f));
+			uvs.push_back(Vector2(pid, width));
+		}
+		const size_t segs = closed ? n : n - 1;
+		for (size_t i = 0; i < segs; i++) {
+			const int64_t a = base + 2 * i, b = base + 2 * ((i + 1) % n);
+			idx.push_back(a);
+			idx.push_back(a + 1);
+			idx.push_back(b + 1);
+			idx.push_back(a);
+			idx.push_back(b + 1);
+			idx.push_back(b);
+		}
+	}
+	out["vertices"] = verts;
+	out["uvs"] = uvs;
+	out["indices"] = idx;
 	return out;
 }
