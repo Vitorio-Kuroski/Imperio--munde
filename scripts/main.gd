@@ -269,6 +269,7 @@ func _setup() -> void:
 	navy.leaders = leaders
 	navy.war = war
 	navy.prestige = prestige
+	navy.army = army
 	navy.battle_ended.connect(func(pid: int, w: String, l: String):
 		if player_tag in [w, l]:
 			_toast(Loc.s("Batalha naval em %s: %s venceu %s", "Naval battle at %s: %s defeated %s") % [
@@ -1491,6 +1492,13 @@ func _order_fleet_move() -> void:
 	var pid := map.province_at_mouse()
 	if pid < 0:
 		return
+	var f: Dictionary = navy.fleets[selected_fleet]
+	if not map.provinces[pid]["sea"] and not navy.cargo(f).is_empty() and f["path"].is_empty():
+		var why := navy.why_not_disembark(selected_fleet, pid)
+		if why == "":
+			navy.disembark(selected_fleet, pid)
+			_toast(Loc.s("Exército desembarcado em %s", "Army landed in %s") % map.provinces[pid]["name"])
+			return
 	if not navy.move(selected_fleet, pid):
 		_toast(Loc.s("A frota não chega a %s (só pelo mar conhecido e portos seus, de aliados e súditos)",
 				"The fleet cannot reach %s (only known seas and your, allied and subject ports)") % map.provinces[pid]["name"])
@@ -1682,7 +1690,16 @@ func _unhandled_input(event: InputEvent) -> void:
 			if event.button_index == MOUSE_BUTTON_LEFT and player_tag != "":
 				var fh := navy_layer.fleet_at(navy_layer.get_local_mouse_position()) if navy_layer else -1
 				var hit := army_layer.army_at(army_layer.get_local_mouse_position())
-				if fh >= 0 and hit < 0:
+				if fh >= 0 and hit < 0 and _my_army_selected() and navy.fleets[fh]["tag"] == player_tag:
+					_press_army = true
+					var why := navy.why_not_embark(fh, selected_army)
+					if why == "":
+						navy.embark(fh, selected_army)
+						_select_army(-1)
+						_toast(Loc.s("Exército embarcado", "Army embarked"))
+					else:
+						_toast(why)
+				elif fh >= 0 and hit < 0:
 					_press_army = true
 					_select_fleet(-1 if fh == selected_fleet else fh)
 				elif hit >= 0:

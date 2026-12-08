@@ -49,6 +49,7 @@ var _sl := {}
 var _fl_version := -1
 var _names := {}                      # tag -> contador de frotas
 var prestige: Prestige                # main.gd define (prestígio da batalha naval)
+var army: Army                        # main.gd define (exércitos transportados)
 var battles := {}                     # pid -> {day, dice: {tag: dado}} (combate naval em andamento)
 
 
@@ -266,7 +267,107 @@ func fleets_at(pid: int) -> Array:
 
 
 func strength_text(f: Dictionary) -> String:
-	return str(f["ships"].size())
+	var c := cargo_regs(f)
+	return str(f["ships"].size()) + (" +%d" % c if c > 0 else "")
+
+
+# ------------------------------------------------------------------ transporte
+## Transporte de exércitos (APROXIMAÇÃO das regras do motor): cada transporte leva 1 regimento
+## (`capacity`); o exército embarca na frota parada no mesmo porto (`embark`: o exército fica com
+## "aboard" = id da frota e anda com ela, fora de combate, cerco, atrito e IA) e desembarca numa
+## província de terra vizinha da frota onde possa entrar (`disembark`, também em terra inimiga — o
+## desembarque anfíbio; SEA_LANDING_PENALTY não é aplicado). Frota afundada leva o exército junto.
+func capacity(f: Dictionary) -> int:
+	var n := 0
+	for s in f["ships"]:
+		if s["type"] == "transport":
+			n += 1
+	return n
+
+
+func cargo(f: Dictionary) -> Array:
+	var out := []
+	if army:
+		for a in army.armies.values():
+			if int(a.get("aboard", -1)) == int(f["id"]):
+				out.append(a)
+	return out
+
+
+func cargo_regs(f: Dictionary) -> int:
+	var n := 0
+	for a in cargo(f):
+		n += a["regs"].size()
+	return n
+
+
+func why_not_embark(fid: int, aid: int) -> String:
+	var f: Dictionary = fleets.get(fid, {})
+	var a: Dictionary = army.armies.get(aid, {}) if army else {}
+	if f.is_empty() or a.is_empty() or f["tag"] != a["tag"]:
+		return "?"
+	if a.has("aboard"):
+		return Loc.s("O exército já está embarcado", "The army is already embarked")
+	if int(f["loc"]) != int(a["loc"]) or not f["path"].is_empty() or not a["path"].is_empty():
+		return Loc.s("A frota e o exército precisam estar parados no mesmo porto", "Fleet and army must be idle in the same port")
+	if cargo_regs(f) + a["regs"].size() > capacity(f):
+		return Loc.s("Transportes insuficientes (%d livres, %d regimentos)", "Not enough transports (%d free, %d regiments)") % [
+				capacity(f) - cargo_regs(f), a["regs"].size()]
+	return ""
+
+
+func embark(fid: int, aid: int) -> bool:
+	if why_not_embark(fid, aid) != "":
+		return false
+	army.armies[aid]["aboard"] = fid
+	army.moved.emit()
+	moved.emit()
+	return true
+
+
+## Desembarca todos os exércitos da frota na província de terra `pid`, vizinha da frota.
+func why_not_disembark(fid: int, pid: int) -> String:
+	var f: Dictionary = fleets.get(fid, {})
+	if f.is_empty() or cargo(f).is_empty():
+		return Loc.s("A frota não leva exércitos", "The fleet carries no army")
+	var p: Dictionary = map.provinces[pid]
+	if p["sea"]:
+		return "?"
+	var here := int(f["loc"])
+	if here != pid and not (pid in p.get("neighbors", []).map(func(x): return int(x))) \
+			and not (here in p.get("neighbors", []).map(func(x): return int(x))):
+		return Loc.s("A frota precisa estar no mar vizinho dessa província", "The fleet must be in a sea next to that province")
+	if not army.can_enter(f["tag"], pid):
+		return Loc.s("O exército não pode entrar em %s", "The army cannot enter %s") % p["name"]
+	return ""
+
+
+func disembark(fid: int, pid: int) -> bool:
+	if why_not_disembark(fid, pid) != "":
+		return false
+	for a in cargo(fleets[fid]):
+		a.erase("aboard")
+		a["loc"] = pid
+		a["path"] = []
+		a["days"] = 0
+		a["since"] = army._day
+		if discovery:
+			discovery.discover(a["tag"], pid)
+	army.moved.emit()
+	moved.emit()
+	return true
+
+
+func _sync_cargo() -> void:
+	if army == null:
+		return
+	for a in army.armies.values():
+		if a.has("aboard"):
+			var f: Dictionary = fleets.get(int(a["aboard"]), {})
+			if f.is_empty():
+				army.disband(int(a["id"]))      # a frota afundou com o exército
+			else:
+				a["loc"] = int(f["loc"])
 
 
 # ------------------------------------------------------------------ construir
@@ -414,6 +515,7 @@ func _on_day() -> void:
 				else:
 					f["need"] = hop_days(f, int(f["loc"]), int(f["path"][0]))
 	_naval_combat()
+	_sync_cargo()
 	var done := []
 	for pid in queue:
 		for q in queue[pid]:

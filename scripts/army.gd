@@ -653,7 +653,7 @@ func _pay_force_march(a: Dictionary) -> void:
 
 func move(id: int, to: int) -> bool:
 	var a: Dictionary = armies.get(id, {})
-	if a.is_empty() or a.get("retreat", false) or (combat and combat.in_battle(id)):
+	if a.is_empty() or a.get("retreat", false) or (combat and combat.in_battle(id)) or a.has("aboard"):
 		return false
 	if to == int(a["loc"]):
 		a["path"] = []
@@ -815,6 +815,8 @@ func retreat(id: int) -> void:
 ## Paz: exércitos que ficaram em terra onde não podem entrar voltam para a capital.
 func send_home_after_peace() -> void:
 	for a in armies.values():
+		if a.has("aboard"):
+			continue
 		var tag: String = a["tag"]
 		if can_enter(tag, int(a["loc"])):
 			if not a["path"].is_empty() and not can_enter(tag, int(a["path"][a["path"].size() - 1])):
@@ -860,10 +862,14 @@ func _attrition_for(pid: int, tag: String, n: int) -> float:
 func _attrition() -> void:
 	var regs_at := {}                 # regimentos por província (todos os exércitos ali contam)
 	for a in armies.values():
+		if a.has("aboard"):
+			continue
 		var pid := int(a["loc"])
 		regs_at[pid] = int(regs_at.get(pid, 0)) + a["regs"].size()
 	var done := {}
 	for a in armies.values():
+		if a.has("aboard"):
+			continue                  # embarcado (APROXIMAÇÃO: sem atrito no mar)
 		var key := "%d|%s" % [int(a["loc"]), a["tag"]]
 		if not done.has(key):
 			done[key] = _attrition_for(int(a["loc"]), a["tag"], regs_at[int(a["loc"])])

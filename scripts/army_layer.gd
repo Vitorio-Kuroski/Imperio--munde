@@ -85,6 +85,8 @@ func _draw() -> void:
 	var stacks := {}
 	var share := discovery.sharers(army.power.player) if discovery and discovery.enabled and army.power else {}
 	for a in army.armies.values():
+		if a.has("aboard"):
+			continue                  # embarcado: aparece no marcador da frota
 		if not share.is_empty() and not share.has(a["tag"]) and not discovery.visible_to_player(int(a["loc"])) 				and (a["path"].is_empty() or not discovery.visible_to_player(int(a["path"][0]))):
 			continue                  # sob a névoa de guerra
 		var key := int(a["loc"]) if a["path"].is_empty() else -int(a["id"])

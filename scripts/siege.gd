@@ -201,7 +201,7 @@ func _on_day() -> void:
 	var by_loc := {}
 	var fighting := war.tags_at_war()
 	for a in army.armies.values():
-		if not fighting.has(a["tag"]):
+		if not fighting.has(a["tag"]) or a.has("aboard"):
 			continue
 		if not a["path"].is_empty() or a.get("retreat", false) or army.combat and army.combat.in_battle(int(a["id"])):
 			continue
