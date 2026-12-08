@@ -166,7 +166,7 @@ func deal_ae(deal: Dictionary) -> Dictionary:
 		var pcul: String = p.get("culture", "")
 		var prel: String = p.get("religion", "")
 		for o in caps:                     # distância da capital de cada país até a província
-			var dm := pow(dist_base, pc.distance_to(caps[o]) / 100.0)
+			var dm := pow(dist_base, map.wrap_distance(pc, caps[o]) / 100.0)
 			if dm < 0.01:
 				continue
 			var oc: Dictionary = map.countries.get(o, {})

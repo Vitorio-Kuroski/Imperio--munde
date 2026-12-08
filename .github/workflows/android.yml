@@ -9,11 +9,38 @@ on:
 jobs:
   android:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       GODOT_VERSION: "4.7.2"
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      # Parte em C++ (GDExtension, native/): compilada para Android arm64. O godot-cpp compilado fica em
+      # cache pelo commit do submódulo (a 1ª vez leva vários minutos).
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Cache do godot-cpp compilado
+        uses: actions/cache@v4
+        with:
+          path: |
+            native/godot-cpp/bin
+            native/godot-cpp/gen
+            native/godot-cpp/src/**/*.o
+            native/.sconsign.dblite
+          key: godot-cpp-android-arm64-${{ hashFiles('.gitmodules') }}-${{ hashFiles('native/godot-cpp/SConstruct') }}
+
+      - name: Compila a parte em C++ para Android
+        run: |
+          pip install scons
+          sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          ndk_version="$(basename "$ANDROID_NDK_LATEST_HOME")"
+          cd native
+          scons platform=android arch=arm64 target=template_debug ndk_version="$ndk_version" ANDROID_HOME="$sdk" -j4
+          ls -la ../bin
 
       - uses: actions/setup-java@v4
         with:

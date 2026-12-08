@@ -328,11 +328,25 @@ func _province_names() -> void:
 
 
 # ------------------------------------------------------------------ desenho
+static func _meets(views: Array[Rect2], r: Rect2) -> bool:
+	for v in views:
+		if v.intersects(r):
+			return true
+	return false
+
+
+static func _has(views: Array[Rect2], p: Vector2) -> bool:
+	for v in views:
+		if v.has_point(p):
+			return true
+	return false
+
+
 func _draw() -> void:
 	if map == null or camera == null:
 		return
 	var h := camera.height
-	var view := Rect2(camera.screen_to_world(Vector2.ZERO), get_viewport_rect().size / camera.zoom.x)
+	var views := camera.views()          # perto da emenda do mundo, os dois lados
 	var z := camera.zoom.x
 	var ca := clampf((h - COUNTRY_FROM) / FADE, 0.0, 1.0)
 	var pd := float(Eu4Data.define("NGraphics", "PROVINCE_NAME_DRAW_DISTANCE", 500.0))
@@ -341,7 +355,7 @@ func _draw() -> void:
 		var col := Color(color, 0.85 * ca)
 		for c in countries:
 			var px: float = c["size"] * z
-			if px < MIN_SCREEN_PX or px > MAX_SCREEN_PX or not view.intersects(c["rect"]):
+			if px < MIN_SCREEN_PX or px > MAX_SCREEN_PX or not _meets(views, c["rect"]):
 				continue
 			var k: float = c["size"] / font_size
 			for ch in c["chars"]:
@@ -351,7 +365,7 @@ func _draw() -> void:
 		var col := Color(color, 0.9 * pa)
 		for p in provinces:
 			var px: float = p["size"] * z
-			if px < MIN_SCREEN_PX or not view.has_point(p["pos"]):
+			if px < MIN_SCREEN_PX or not _has(views, p["pos"]):
 				continue
 			var k: float = p["size"] / font_size
 			draw_set_transform(p["pos"], p["angle"], Vector2(k, k))

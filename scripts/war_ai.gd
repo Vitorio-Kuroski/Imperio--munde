@@ -177,7 +177,7 @@ func _think(a: Dictionary) -> void:
 func _go(a: Dictionary, targets: Array, here: Vector2) -> bool:
 	if targets.is_empty():
 		return false
-	targets.sort_custom(func(x, y): return _center(x).distance_squared_to(here) < _center(y).distance_squared_to(here))
+	targets.sort_custom(func(x, y): return map.wrap_distance(_center(x), here) < map.wrap_distance(_center(y), here))
 	for i in mini(CANDIDATES, targets.size()):
 		var pid: int = targets[i]
 		if pid == int(a["loc"]):

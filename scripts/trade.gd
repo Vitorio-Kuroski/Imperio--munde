@@ -401,7 +401,7 @@ func _present(tag: String, i: int, today: int, new_arrival: Dictionary) -> bool:
 		var loc := int(map.trade_nodes.get(nodes[i], {}).get("location", -1))
 		var days := 0
 		if cap > 0 and cap < map.provinces.size() and loc > 0 and loc < map.provinces.size():
-			days = ceili(map.province_center(cap).distance_to(map.province_center(loc))
+			days = ceili(map.wrap_distance(map.province_center(cap), map.province_center(loc))
 					/ maxf(1.0, float(Eu4Data.define("NEconomy", "MERCHANT_SPEED", 20.0))))
 		new_arrival[key] = today + days
 	return today >= int(new_arrival[key])
@@ -422,7 +422,7 @@ func _in_range(i: int, provs: Array, r: float) -> bool:
 	var c := _center(loc)
 	var r2 := r * r
 	for pid in provs:
-		if _center(pid).distance_squared_to(c) <= r2:
+		if map.wrap_distance(_center(pid), c) <= r:
 			return true
 	return false
 

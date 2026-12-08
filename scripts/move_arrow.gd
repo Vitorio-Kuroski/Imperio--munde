@@ -107,7 +107,12 @@ func _draw() -> void:
 		left.append(_pts[i] + nrm)
 		right.append(_pts[i] - nrm)
 	var white := PackedColorArray([Color.WHITE, Color.WHITE, Color.WHITE, Color.WHITE])
-	for i in n - 1:
-		draw_polygon(PackedVector2Array([left[i], left[i + 1], right[i + 1], right[i]]), white,
-				PackedVector2Array([Vector2(0, _dist[i]), Vector2(0, _dist[i + 1]), Vector2(1, _dist[i + 1]),
-				Vector2(1, _dist[i])]))
+	# pela emenda do mundo o pedaço que sai do mapa é desenhado de novo do outro lado (MapView.copy_offsets)
+	var offs: Array[Vector2] = _map.copy_offsets(_pts) if _map else [Vector2.ZERO]
+	for off in offs:
+		draw_set_transform(off, 0.0, Vector2.ONE)
+		for i in n - 1:
+			draw_polygon(PackedVector2Array([left[i], left[i + 1], right[i + 1], right[i]]), white,
+					PackedVector2Array([Vector2(0, _dist[i]), Vector2(0, _dist[i + 1]), Vector2(1, _dist[i + 1]),
+					Vector2(1, _dist[i])]))
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)

@@ -53,6 +53,8 @@ var _army_names := {}             # tag -> army_names de common/countries do EU4
 var _rules := {}
 var _terrain := {}                # id do terreno -> custo de movimento
 var _astar := AStar2D.new()
+var _native: RefCounted = null      # ImPathfinder (C++, native/) se a biblioteca existe; senão o AStar2D
+var _native_owners := -1            # owner_version dos donos passados ao ImPathfinder
 var _forts: Array = []              # províncias com forte das construções (zona de controle)
 var _fort_version := -1
 var war: War                      # main.gd define (guerras: entrar em terra inimiga)
@@ -439,7 +441,7 @@ func _center(pid: int) -> Vector2:
 
 
 func _build_graph() -> void:
-	_astar.clear()
+	_astar = map.new_astar()          # com o mundo dando a volta, mede pela emenda
 	for p in map.provinces:
 		if not p["sea"]:
 			_astar.add_point(int(p["id"]), _center(int(p["id"])), _terrain.get(p.get("terrain", ""), 1.0))
@@ -454,6 +456,57 @@ func _build_graph() -> void:
 		var b := int(adj.get("to", -1))
 		if _astar.has_point(a) and _astar.has_point(b) and not _astar.are_points_connected(a, b):
 			_astar.connect_points(a, b)
+	_native = native_pathfinder(map, _astar)
+
+
+## Busca de caminho em C++ (`ImPathfinder`, native/src/pathfinder.cpp) com os mesmos pontos, pesos e
+## ligações do AStar2D `astar`; null sem a biblioteca (outro PC, editor sem compilar): fica o GDScript.
+static func native_pathfinder(m: MapView, astar: AStar2D) -> RefCounted:
+	if not ClassDB.class_exists("ImPathfinder"):
+		return null
+	var n := m.provinces.size()
+	var pos := PackedVector2Array()
+	pos.resize(n)
+	var w := PackedFloat32Array()
+	w.resize(n)
+	var is_point := PackedByteArray()
+	is_point.resize(n)
+	var offsets := PackedInt32Array()
+	offsets.resize(n + 1)
+	var links := PackedInt32Array()
+	for pid in n:
+		offsets[pid] = links.size()
+		if astar.has_point(pid):
+			pos[pid] = astar.get_point_position(pid)
+			w[pid] = astar.get_point_weight_scale(pid)
+			is_point[pid] = 1
+			for c in astar.get_point_connections(pid):
+				links.append(c)
+	offsets[n] = links.size()
+	var pf: RefCounted = ClassDB.instantiate("ImPathfinder")
+	pf.call("set_graph", pos, w, is_point, offsets, links, float(m.map_w) if m.wraps else 0.0)
+	return pf
+
+
+## Máscara por índice de país (MapView.country_index; 0 = sem dono) dos `tags`.
+static func country_mask(m: MapView, tags) -> PackedByteArray:
+	var mask := PackedByteArray()
+	mask.resize(m.country_index.size() + 2)
+	for t in tags:
+		var i := 0 if t == "" else int(m.country_index.get(t, -1))
+		if i >= 0 and i < mask.size():
+			mask[i] = 1
+	return mask
+
+
+## Donos das províncias por índice de país (refeito quando um dono muda).
+static func owner_indices(m: MapView) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	out.resize(m.provinces.size())
+	for p in m.provinces:
+		var o: String = p["owner"]
+		out[int(p["id"])] = 0 if o == "" else int(m.country_index.get(o, 0))
+	return out
 
 
 ## Donos de províncias onde o país pode entrar: ele, aliados, súditos, suserano e os outros
@@ -554,6 +607,21 @@ func find_path(tag: String, from: int, to: int, prev := -1, zoc := true, army_id
 	if not _astar.has_point(from) or not _astar.has_point(to) or not can_enter(tag, to, army_id):
 		return []
 	var conq := leaders != null and leaders.explores(army_id)   # conquistador: entra na Terra Incógnita
+	if _native:                        # C++: decide onde pode entrar sem desligar ponto por ponto
+		if _native_owners != map.owner_version:
+			_native_owners = map.owner_version
+			_native.call("set_owners", owner_indices(map))
+		var zmask := PackedByteArray()
+		if zoc:
+			var z := hostile_zoc(tag)
+			if not z.is_empty():
+				zmask.resize(map.provinces.size())
+				for x in z:
+					zmask[int(x)] = 1
+		var kn := discovery.known_of(tag) if discovery and discovery.available() else PackedByteArray()
+		var enemies := war.enemies_of(tag) if war else []
+		return Array(_native.call("find_path", from, to, country_mask(map, allowed_owners(tag).keys()),
+				country_mask(map, enemies), kn, conq, zmask, prev))
 	var cut := []
 	if zoc:
 		var z := hostile_zoc(tag)
@@ -582,9 +650,7 @@ func find_path(tag: String, from: int, to: int, prev := -1, zoc := true, army_id
 
 
 func hop_days(tag: String, from: int, to: int, id := -1) -> int:
-	var d := _center(from).distance_to(_center(to))
-	if d > map.map_w * 0.5:            # volta ao mundo (borda do mapa)
-		d = map.map_w - d
+	var d := map.wrap_distance(_center(from), _center(to))     # pela emenda, se for mais perto
 	var fm := float(Eu4Data.define("NMilitary", "FORCE_MARCH_FACTOR", 0.5)) \
 			if id >= 0 and bool(armies.get(id, {}).get("force_march", false)) else 0.0
 	var speed := _rule("infantry_speed", 0.7) * PX_PER_SPEED * maxf(0.1, 1.0 + power.modifier(tag, "movement_speed")

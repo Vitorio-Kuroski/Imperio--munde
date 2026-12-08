@@ -71,11 +71,14 @@ func setup(m: MapView) -> void:
 				if int(pid) < map.provinces.size():
 					ids.append(int(pid))
 			ids.append(loc_of[o["to"]])
-			# quebra a rota onde ela atravessaria o mapa inteiro (volta ao mundo pelo Pacífico)
+			# pela emenda do mundo (Pacífico) a rota segue contínua para fora da borda e é desenhada de novo
+			# do outro lado (`_offs`); num mapa que não dá a volta ela se quebra ali
 			var piece := PackedVector2Array()
 			var piece_ids := []
 			for pid in ids:
 				var p := _center(pid)
+				if piece.size() > 0:
+					p = map.near_copy(p, piece[piece.size() - 1])
 				if piece.size() > 0 and absf(p.x - piece[piece.size() - 1].x) > map.map_w * 0.5:
 					if piece.size() > 1:
 						_add_route(piece, piece_ids, false)
@@ -119,7 +122,7 @@ func _apply_mode() -> void:
 
 func _add_route(piece: PackedVector2Array, ids: Array, arrow: bool) -> void:
 	var sm := _smooth(piece)
-	_routes.append([sm, arrow])
+	_routes.append([sm, arrow, map.copy_offsets(sm)])
 	# província de cada ponto suavizado: 8 por trecho (ver _smooth), a mais perto das duas pontas
 	var per := []
 	if piece.size() < 3:
@@ -203,7 +206,8 @@ func _draw_ribbon(rb: Node2D, i: int) -> void:
 	if map.mat:
 		mat.set_shader_parameter("light_dir", map.mat.get_shader_parameter("light_dir"))
 	if _meshes[i]:
-		rb.draw_mesh(_meshes[i], null)
+		for off in _routes[i][2]:          # a parte fora do mapa de novo do outro lado da emenda
+			rb.draw_mesh(_meshes[i], null, Transform2D(0.0, off))
 
 
 func _on_view_changed() -> void:
@@ -267,10 +271,13 @@ func _draw() -> void:
 		return
 	for r in ([] if _tex else _routes):
 		var pts: PackedVector2Array = r[0]
-		draw_polyline(pts, dark, (LINE_PX + 2.0) * px, true)
-		draw_polyline(pts, light, LINE_PX * px, true)
-		if r[1]:
-			_arrow(pts, px, dark, light)
+		for off in r[2]:
+			draw_set_transform(off, 0.0, Vector2.ONE)
+			draw_polyline(pts, dark, (LINE_PX + 2.0) * px, true)
+			draw_polyline(pts, light, LINE_PX * px, true)
+			if r[1]:
+				_arrow(pts, px, dark, light)
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	for n in _nodes:
 		draw_circle(n[0], (NODE_PX + 1.5) * px, dark)
 		draw_circle(n[0], NODE_PX * px, n[1])

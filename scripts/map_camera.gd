@@ -14,7 +14,8 @@ extends Camera2D
 ##  - Botões de zoom do minimapa: em direção ao centro da tela, suave.
 ##  - `focus(ponto, fração)`: centraliza num ponto com a altura = fração da máxima
 ##    (PROVINCE_FOCUS_ZOOM_HEIGHT 0,25 do EU4 = início do jogo na capital).
-##  - A posição fica sempre dentro do mapa (`clamp_to_map`).
+##  - A posição fica sempre dentro do mapa (`clamp_to_map`); com `wrap_x` (mundo que dá a volta,
+##    como no EU4) a horizontal volta pelo outro lado e `views()` dá os trechos do mapa na tela.
 
 const VIEW_PER_HEIGHT := 0.7
 const WHEEL_STEP := 1.25
@@ -26,6 +27,7 @@ var max_height := 3000.0
 var height := 3000.0
 var target_height := 3000.0
 var map_size := Vector2.ZERO
+var wrap_x := false               # main.gd define (MapView.wraps)
 var _anchor := Vector2.ZERO       # ponto da tela que fica parado durante o zoom
 
 
@@ -89,8 +91,30 @@ func _apply(h: float) -> void:
 
 
 func clamp_to_map() -> void:
-	if map_size != Vector2.ZERO:
+	if map_size == Vector2.ZERO:
+		return
+	if wrap_x:
+		position = Vector2(fposmod(position.x, map_size.x), clampf(position.y, 0.0, map_size.y))
+	else:
 		position = position.clamp(Vector2.ZERO, map_size)
+
+
+## Retângulo do mundo que a tela mostra (sem dar a volta; pode passar das bordas do mapa).
+func view_rect() -> Rect2:
+	return Rect2(screen_to_world(Vector2.ZERO), get_viewport_rect().size / zoom.x)
+
+
+## Trechos do mapa na tela, já dentro do mapa: o da câmera e, perto da emenda, o mesmo retângulo
+## deslocado de uma largura do mapa (o que a cópia do `MapWrap` mostra). Para cortar o que se desenha.
+func views() -> Array[Rect2]:
+	var v := view_rect()
+	var out: Array[Rect2] = [v]
+	if wrap_x and map_size.x > 0.0:
+		if v.position.x < 0.0:
+			out.append(Rect2(v.position + Vector2(map_size.x, 0.0), v.size))
+		if v.end.x > map_size.x:
+			out.append(Rect2(v.position - Vector2(map_size.x, 0.0), v.size))
+	return out
 
 
 func _process(delta: float) -> void:

@@ -120,6 +120,7 @@ var gfx_info := {}                 # gfx/gfx.json: cursors {nome: [x, y]}, mapit
 var source := ""                   # de onde veio o mapa (caminho do map.json)
 var map_dir := ""                  # pasta do province_ids.png e das texturas do mapa
 var discovery: Discovery           # main.gd define (Terra Incógnita do jogador)
+var wraps := false                 # o mundo dá a volta na horizontal (EU4 e mapa-múndi; não o da Europa)
 
 
 ## [map.json, province_ids.png] do mapa que será carregado (a mesma prioridade de `load_map`).
@@ -150,6 +151,7 @@ func load_map(map_scale: float) -> void:
 		_apply_loc(data)
 	map_w = int(data["width"])
 	map_h = int(data["height"])
+	wraps = json_path != "res://data/map.json"
 	provinces = data["provinces"]
 	var n := 1
 	for c in data["countries"]:
@@ -235,6 +237,8 @@ func load_map(map_scale: float) -> void:
 	else:
 		ids_tex = load(ids_path) as Texture2D
 		id_image = ids_tex.get_image()
+	if wraps:
+		_link_seam()
 
 	# linhas 0-4 = províncias, linha 5 = paleta do terrain.bmp (por isso largura ≥ 256)
 	palette_image = Image.create(maxi(provinces.size(), 256), 6, false, Image.FORMAT_RGBA8)
@@ -720,13 +724,109 @@ func select(pid: int) -> void:
 
 ## Retorna o id da província sob a posição do mouse (ou -1).
 func province_at_mouse() -> int:
-	var p := get_local_mouse_position()
+	var p := wrap_point(get_local_mouse_position())
 	var x := int(p.x)
 	var y := int(p.y)
 	if x < 0 or y < 0 or x >= map_w or y >= map_h:
 		return -1
 	var c := id_image.get_pixel(x, y)
 	return c.r8 + c.g8 * 256
+
+
+## Ponto do mapa (coordenadas locais) trazido para dentro do mapa na horizontal quando o mundo dá a
+## volta: do lado de lá da emenda a tela mostra a cópia do outro lado (`MapWrap`).
+func wrap_point(p: Vector2) -> Vector2:
+	if wraps and map_w > 0:
+		p.x = fposmod(p.x, float(map_w))
+	return p
+
+
+## O mundo dá a volta: a primeira e a última coluna do province_ids se tocam, então as províncias de
+## cada linha das duas bordas ficam vizinhas (os importadores só olham pixels vizinhos na imagem).
+## Assim exércitos e frotas atravessam a emenda (o Pacífico entre Kamchatka e o Alasca no EU4).
+func _link_seam() -> void:
+	if id_image == null or map_w < 2:
+		return
+	var last := map_w - 1
+	var linked := 0
+	for y in map_h:
+		var ca := id_image.get_pixel(0, y)
+		var cb := id_image.get_pixel(last, y)
+		var a := ca.r8 + ca.g8 * 256
+		var b := cb.r8 + cb.g8 * 256
+		if a == b or a <= 0 or b <= 0 or a >= provinces.size() or b >= provinces.size():
+			continue
+		if _add_neighbor(a, b):
+			linked += 1
+		_add_neighbor(b, a)
+	if linked > 0:
+		print("Bordas do mundo ligadas: %d pares de províncias" % linked)
+
+
+func _add_neighbor(a: int, b: int) -> bool:
+	var nb: Array = provinces[a].get("neighbors", [])
+	for x in nb:
+		if int(x) == b:
+			return false
+	nb.append(b)
+	provinces[a]["neighbors"] = nb
+	return true
+
+
+## Distância entre dois pontos do mapa pelo lado mais curto (pela emenda, se o mundo dá a volta).
+func wrap_distance(a: Vector2, b: Vector2) -> float:
+	var dx := absf(a.x - b.x)
+	if wraps and dx > map_w * 0.5:
+		dx = map_w - dx
+	return Vector2(dx, a.y - b.y).length()
+
+
+## `p` deslocado de uma largura do mapa para ficar do lado de `ref` (para desenhar e interpolar um
+## trecho que atravessa a emenda sem cruzar o mapa inteiro).
+func near_copy(p: Vector2, ref: Vector2) -> Vector2:
+	if wraps:
+		if p.x - ref.x > map_w * 0.5:
+			p.x -= map_w
+		elif ref.x - p.x > map_w * 0.5:
+			p.x += map_w
+	return p
+
+
+## Caminho contínuo: cada ponto do lado do anterior (pode passar das bordas do mapa).
+func unwrap_path(pts: PackedVector2Array) -> PackedVector2Array:
+	var out := pts.duplicate()
+	for i in range(1, out.size()):
+		out[i] = near_copy(out[i], out[i - 1])
+	return out
+
+
+## Deslocamentos com que um desenho de pontos `pts` (já contínuo) deve ser repetido: 0 e, se passa
+## de uma borda, ∓ a largura do mapa — o pedaço de fora do mapa fica sob a cópia do `MapWrap`, que só
+## mostra o que está dentro do mapa deslocado.
+func copy_offsets(pts: PackedVector2Array) -> Array[Vector2]:
+	var out: Array[Vector2] = [Vector2.ZERO]
+	if not wraps or pts.is_empty():
+		return out
+	var lo := INF
+	var hi := -INF
+	for p in pts:
+		lo = minf(lo, p.x)
+		hi = maxf(hi, p.x)
+	if hi > map_w:
+		out.append(Vector2(-map_w, 0.0))
+	if lo < 0.0:
+		out.append(Vector2(map_w, 0.0))
+	return out
+
+
+## AStar2D para caminhos pelos centros das províncias: com o mundo dando a volta, o custo e a
+## estimativa medem pela emenda (`WrapAStar`).
+func new_astar() -> AStar2D:
+	if wraps:
+		var a := WrapAStar.new()
+		a.width = float(map_w)
+		return a
+	return AStar2D.new()
 
 
 func province_center(pid: int) -> Vector2:

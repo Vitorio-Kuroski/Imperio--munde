@@ -8,3 +8,13 @@ assets/eu4/
 tools/data/raw/
 /build/
 *.import
+
+# GDExtension (C++): binários compilados e restos do SCons
+bin/*.dll
+bin/*.so
+bin/*.dylib
+native/src/*.o
+native/src/*.os
+native/src/*.obj
+native/.sconsign*.dblite
+bin/*.a

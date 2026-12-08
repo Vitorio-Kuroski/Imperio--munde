@@ -87,7 +87,7 @@ func candidates(tag: String) -> Array:
 		var near := []
 		for e in _alive:
 			if e[0] != tag:
-				var d: float = (e[1] as Vector2).distance_to(me)
+				var d: float = map.wrap_distance(e[1] as Vector2, me)
 				if d <= dist:
 					near.append([d, e[0]])
 		near.sort_custom(func(x, y): return x[0] < y[0])

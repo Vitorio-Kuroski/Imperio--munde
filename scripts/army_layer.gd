@@ -65,10 +65,16 @@ func _center(pid: int) -> Vector2:
 func _pos(a: Dictionary) -> Vector2:
 	var p := _center(int(a["loc"]))
 	if not a["path"].is_empty() and int(a["need"]) > 0:
-		var q := _center(int(a["path"][0]))
-		if absf(q.x - p.x) < map.map_w * 0.5:
-			p = p.lerp(q, clampf(float(a["days"]) / float(a["need"]), 0.0, 1.0))
-	return p
+		var q := map.near_copy(_center(int(a["path"][0])), p)      # pela emenda, se atravessa
+		p = p.lerp(q, clampf(float(a["days"]) / float(a["need"]), 0.0, 1.0))
+	return map.wrap_point(p)
+
+
+static func _seen(views: Array[Rect2], r: Rect2) -> bool:
+	for v in views:
+		if v.intersects(r):
+			return true
+	return false
 
 
 func _draw() -> void:
@@ -80,7 +86,12 @@ func _draw() -> void:
 	var box := BOX * s
 	var vis := get_viewport_rect()
 	var cam := get_viewport().get_camera_2d()
-	var view := Rect2(cam.get_screen_center_position() - vis.size * 0.5 * s, vis.size * s).grow(box.x) if cam else Rect2()
+	var views: Array[Rect2] = []        # trechos do mapa na tela (perto da emenda, os dois lados)
+	if cam is MapCamera:
+		for v in (cam as MapCamera).views():
+			views.append(v.grow(box.x))
+	elif cam:
+		views.append(Rect2(cam.get_screen_center_position() - vis.size * 0.5 * s, vis.size * s).grow(box.x))
 	# empilha por província
 	var stacks := {}
 	var share := discovery.sharers(army.power.player) if discovery and discovery.enabled and army.power else {}
@@ -100,12 +111,10 @@ func _draw() -> void:
 	if not sel.is_empty() and not sel["path"].is_empty():
 		var pts := PackedVector2Array([_pos(sel)])
 		var full := PackedVector2Array([_center(int(sel["loc"]))])    # para a seta: desde a origem
-		for pid in sel["path"]:
+		for pid in sel["path"]:            # contínuo: pela emenda o caminho sai da borda do mapa
 			var c := _center(int(pid))
-			if absf(c.x - pts[pts.size() - 1].x) > map.map_w * 0.5:
-				break
-			pts.append(c)
-			full.append(c)
+			pts.append(map.near_copy(c, pts[pts.size() - 1]))
+			full.append(map.near_copy(c, full[full.size() - 1]))
 		if arrow and arrow.usable:
 			var kind := "retreat" if sel.get("retreat", false) else "move"
 			if kind == "move" and war:
@@ -116,28 +125,31 @@ func _draw() -> void:
 						if war.hostile(sel["tag"], b["tag"]):
 							kind = "attack"
 			arrow.show_path(full, float(sel["days"]) / maxf(1.0, float(sel["need"])), kind)
-		else:
-			draw_polyline(pts, Color(0.1, 0.1, 0.1, 0.7), 4.0 * s, true)
-			draw_polyline(pts, Color(0.35, 0.85, 0.35), 2.2 * s, true)
-		if pts.size() >= 2:
-			var e := pts[pts.size() - 1]
+		# o pedaço que passa da borda do mapa é desenhado de novo do outro lado (ver MapView.copy_offsets)
+		for off in map.copy_offsets(pts):
 			if not (arrow and arrow.usable):
-				var dir := (e - pts[pts.size() - 2]).normalized()
-				var n := Vector2(-dir.y, dir.x)
-				draw_colored_polygon(PackedVector2Array([e + dir * 4 * s, e - dir * 7 * s + n * 5 * s, e - dir * 7 * s - n * 5 * s]),
-						Color(0.35, 0.85, 0.35))
-			draw_set_transform(e + Vector2(6, -6) * s, 0.0, Vector2(s, s))
-			draw_string_outline(_font, Vector2.ZERO, Loc.s("%d dias", "%d days") % army.eta(sel), HORIZONTAL_ALIGNMENT_LEFT,
-					-1, 14, 4, Color(0, 0, 0, 0.8))
-			draw_string(_font, Vector2.ZERO, Loc.s("%d dias", "%d days") % army.eta(sel), HORIZONTAL_ALIGNMENT_LEFT,
-					-1, 14, Color.WHITE)
+				draw_set_transform(off, 0.0, Vector2.ONE)
+				draw_polyline(pts, Color(0.1, 0.1, 0.1, 0.7), 4.0 * s, true)
+				draw_polyline(pts, Color(0.35, 0.85, 0.35), 2.2 * s, true)
+			if pts.size() >= 2:
+				var e := pts[pts.size() - 1]
+				if not (arrow and arrow.usable):
+					var dir := (e - pts[pts.size() - 2]).normalized()
+					var n := Vector2(-dir.y, dir.x)
+					draw_colored_polygon(PackedVector2Array([e + dir * 4 * s, e - dir * 7 * s + n * 5 * s, e - dir * 7 * s - n * 5 * s]),
+							Color(0.35, 0.85, 0.35))
+				draw_set_transform(off + e + Vector2(6, -6) * s, 0.0, Vector2(s, s))
+				draw_string_outline(_font, Vector2.ZERO, Loc.s("%d dias", "%d days") % army.eta(sel), HORIZONTAL_ALIGNMENT_LEFT,
+						-1, 14, 4, Color(0, 0, 0, 0.8))
+				draw_string(_font, Vector2.ZERO, Loc.s("%d dias", "%d days") % army.eta(sel), HORIZONTAL_ALIGNMENT_LEFT,
+						-1, 14, Color.WHITE)
 			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	# províncias ocupadas: bandeira de quem controla
 	if war:
 		for pid in war.controller:
 			var c := _center(int(pid))
 			var fr := Rect2(c + Vector2(-9, -20) * s, Vector2(18, 12) * s)
-			if cam and not view.intersects(fr):
+			if cam and not _seen(views, fr):
 				continue
 			var fl := map.flag_texture(war.controller[pid])
 			draw_rect(fr.grow(1.0 * s), Color(0.9, 0.2, 0.15))
@@ -149,7 +161,7 @@ func _draw() -> void:
 		for i in list.size():
 			var a: Dictionary = list[i]
 			var r := Rect2(base + Vector2(0, (box.y + GAP * s) * i), box)
-			if cam and not view.intersects(r):
+			if cam and not _seen(views, r):
 				continue
 			_rects[int(a["id"])] = r
 			_counter(a, r, s, int(a["id"]) == selected)

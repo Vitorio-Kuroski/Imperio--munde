@@ -44,6 +44,8 @@ var queue := {}                       # pid -> [{tag, type, left}]
 var sailors := {}                     # tag -> marinheiros atuais
 var _next := 1
 var _astar := AStar2D.new()
+var _native: RefCounted = null        # ImPathfinder (C++) se a biblioteca existe (ver Army.native_pathfinder)
+var _native_owners := -1              # owner_version dos donos passados ao ImPathfinder
 var _fl := {}
 var _sl := {}
 var _fl_version := -1
@@ -79,7 +81,8 @@ func is_port(pid: int) -> bool:
 
 
 func _build_graph() -> void:
-	_astar.clear()
+	_astar = map.new_astar()          # com o mundo dando a volta, mede pela emenda
+	_native_owners = -1
 	for p in map.provinces:
 		if p["sea"] or bool(p.get("coastal", false)):
 			_astar.add_point(int(p["id"]), _center(int(p["id"])))
@@ -93,6 +96,7 @@ func _build_graph() -> void:
 				continue
 			if p["sea"] or map.provinces[b]["sea"]:          # porto ↔ mar e mar ↔ mar (não porto ↔ porto)
 				_astar.connect_points(a, b)
+	_native = Army.native_pathfinder(map, _astar)
 
 
 # ------------------------------------------------------------------ limites e marinheiros
@@ -226,7 +230,7 @@ func home_port(tag: String) -> int:
 	for p in map.provinces_of(tag):
 		var pid := int(p["id"])
 		if is_port(pid):
-			var d := _center(pid).distance_to(_center(cap)) if cap >= 0 else 0.0
+			var d := map.wrap_distance(_center(pid), _center(cap)) if cap >= 0 else 0.0
 			if d < bd:
 				bd = d
 				best = pid
@@ -534,14 +538,33 @@ func can_enter(tag: String, pid: int, fid := -1) -> bool:
 func find_path(tag: String, from: int, to: int, fid := -1) -> Array:
 	if not _astar.has_point(from) or not _astar.has_point(to) or not can_enter(tag, to, fid):
 		return []
-	var off := []
-	for id in _astar.get_point_ids():
-		if id != from and id != to and not can_enter(tag, id, fid):
-			_astar.set_point_disabled(id, true)
-			off.append(id)
-	var path := _astar.get_id_path(from, to)
-	for id in off:
-		_astar.set_point_disabled(id, false)
+	var path: PackedInt64Array
+	if _native:                        # C++: decide onde pode entrar sem desligar ponto por ponto
+		if _native_owners != map.owner_version:
+			_native_owners = map.owner_version
+			var own := Army.owner_indices(map)
+			var sea := map.country_index.size() + 1          # índice próprio do mar: sempre pode
+			for p in map.provinces:
+				if p["sea"]:
+					own[int(p["id"])] = sea
+			_native.call("set_owners", own)
+		var ok := Army.country_mask(map, allowed_port_owners(tag).keys())
+		ok[map.country_index.size() + 1] = 1
+		var kn := discovery.known_of(tag) if discovery and discovery.available() else PackedByteArray()
+		var nat: PackedInt32Array = _native.call("find_path", from, to, ok, PackedByteArray(), kn, _explores(fid),
+				PackedByteArray(), -1)
+		path = PackedInt64Array([from])
+		for x in nat:
+			path.append(x)
+	else:
+		var off := []
+		for id in _astar.get_point_ids():
+			if id != from and id != to and not can_enter(tag, id, fid):
+				_astar.set_point_disabled(id, true)
+				off.append(id)
+		path = _astar.get_id_path(from, to)
+		for id in off:
+			_astar.set_point_disabled(id, false)
 	var out := []
 	for i in range(1, path.size()):
 		var pid := int(path[i])
@@ -561,9 +584,7 @@ func speed(f: Dictionary) -> float:
 
 
 func hop_days(f: Dictionary, from: int, to: int) -> int:
-	var d := _center(from).distance_to(_center(to))
-	if d > map.map_w * 0.5:
-		d = map.map_w - d
+	var d := map.wrap_distance(_center(from), _center(to))     # pela emenda, se for mais perto
 	return maxi(1, roundi(d / maxf(0.1, speed(f))))
 
 
@@ -866,7 +887,7 @@ func retreat(id: int) -> void:
 		for p in map.provinces_of(o):
 			var pid := int(p["id"])
 			if is_port(pid):
-				var d := _center(pid).distance_to(c0)
+				var d := map.wrap_distance(_center(pid), c0)
 				if d < bd and not find_path(f["tag"], int(f["loc"]), pid, id).is_empty():
 					bd = d
 					best = pid
@@ -923,7 +944,7 @@ func ai_invade(a: Dictionary) -> bool:
 		for p in map.provinces_of(e):
 			if not bool(p.get("coastal", false)) or not war.hostile(tag, war.controller_of(int(p["id"]))):
 				continue
-			var d := here.distance_to(_center(int(p["id"])))
+			var d := map.wrap_distance(here, _center(int(p["id"])))
 			if d >= best:
 				continue
 			for n in p.get("neighbors", []):
@@ -1009,7 +1030,7 @@ func _ai_day() -> void:
 			if not war.hostile(tag, g["tag"]) or g["ships"].size() * AI_ODDS < 1 \
 					or f["ships"].size() * AI_ODDS < g["ships"].size():
 				continue
-			var d := here.distance_to(_center(int(g["loc"])))
+			var d := map.wrap_distance(here, _center(int(g["loc"])))
 			if d < best and d <= AI_RANGE and map.provinces[int(g["loc"])]["sea"]:
 				best = d
 				target = int(g["loc"])
@@ -1019,7 +1040,7 @@ func _ai_day() -> void:
 				for p in map.provinces_of(e):
 					if not bool(p.get("coastal", false)):
 						continue
-					var d := here.distance_to(_center(int(p["id"])))
+					var d := map.wrap_distance(here, _center(int(p["id"])))
 					if d >= best or d > AI_RANGE:
 						continue
 					for n in p.get("neighbors", []):

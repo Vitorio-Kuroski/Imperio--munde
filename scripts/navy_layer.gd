@@ -53,10 +53,9 @@ func _center(pid: int) -> Vector2:
 func _pos(f: Dictionary) -> Vector2:
 	var p := _center(int(f["loc"]))
 	if not f["path"].is_empty() and int(f["need"]) > 0:
-		var q := _center(int(f["path"][0]))
-		if absf(q.x - p.x) < map.map_w * 0.5:
-			p = p.lerp(q, clampf(float(f["days"]) / float(f["need"]), 0.0, 1.0))
-	return p
+		var q := map.near_copy(_center(int(f["path"][0])), p)      # pela emenda, se atravessa
+		p = p.lerp(q, clampf(float(f["days"]) / float(f["need"]), 0.0, 1.0))
+	return map.wrap_point(p)
 
 
 func _draw() -> void:
@@ -79,18 +78,17 @@ func _draw() -> void:
 	var sel: Dictionary = navy.fleets.get(selected, {})
 	if not sel.is_empty() and not sel["path"].is_empty():
 		var pts := PackedVector2Array([_pos(sel)])
-		for pid in sel["path"]:
-			var c := _center(int(pid))
-			if absf(c.x - pts[pts.size() - 1].x) > map.map_w * 0.5:
-				break
-			pts.append(c)
-		draw_polyline(pts, Color(0.05, 0.1, 0.2, 0.7), 4.0 * s, true)
-		draw_polyline(pts, Color(0.45, 0.75, 1.0), 2.2 * s, true)
+		for pid in sel["path"]:            # contínuo: pela emenda o caminho sai da borda do mapa
+			pts.append(map.near_copy(_center(int(pid)), pts[pts.size() - 1]))
 		var e := pts[pts.size() - 1]
-		draw_set_transform(e + Vector2(6, -6) * s, 0.0, Vector2(s, s))
 		var txt := Loc.s("%d dias", "%d days") % navy.eta(sel)
-		draw_string_outline(_font, Vector2.ZERO, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, 4, Color(0, 0, 0, 0.8))
-		draw_string(_font, Vector2.ZERO, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color.WHITE)
+		for off in map.copy_offsets(pts):    # o pedaço fora do mapa de novo do outro lado
+			draw_set_transform(off, 0.0, Vector2.ONE)
+			draw_polyline(pts, Color(0.05, 0.1, 0.2, 0.7), 4.0 * s, true)
+			draw_polyline(pts, Color(0.45, 0.75, 1.0), 2.2 * s, true)
+			draw_set_transform(off + e + Vector2(6, -6) * s, 0.0, Vector2(s, s))
+			draw_string_outline(_font, Vector2.ZERO, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, 4, Color(0, 0, 0, 0.8))
+			draw_string(_font, Vector2.ZERO, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color.WHITE)
 		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	for key in stacks:
 		var list: Array = stacks[key]

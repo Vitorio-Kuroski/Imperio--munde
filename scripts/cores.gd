@@ -218,7 +218,7 @@ func capital_cost(tag: String, pid: int) -> int:
 	if cap >= 0 and cap < map.provinces.size():
 		var a: Array = map.provinces[cap]["center"]
 		var b: Array = map.provinces[pid]["center"]
-		dist = Vector2(a[0], a[1]).distance_to(Vector2(b[0], b[1]))
+		dist = map.wrap_distance(Vector2(a[0], a[1]), Vector2(b[0], b[1]))
 	dist = minf(dist, _d("PS_MOVE_CAPITAL_DISTANCE_CAP", 300.0))
 	var base := _d("PS_MOVE_CAPITAL", 200.0) + _d("PS_MOVE_CAPITAL_EXTRA", 20.0) * floorf(dist / maxf(1.0, _d("PS_MOVE_CAPITAL_DISTANCE", 10.0)))
 	return int(round(base * maxf(0.0, 1.0 + power.power_cost(tag, "move_capital_cost_modifier"))))

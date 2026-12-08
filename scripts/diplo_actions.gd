@@ -162,7 +162,7 @@ func _distance(a: String, b: String) -> float:
 		return 0.0
 	var ca: Array = map.provinces[pa]["center"]
 	var cb: Array = map.provinces[pb]["center"]
-	return Vector2(float(ca[0]), float(ca[1])).distance_to(Vector2(float(cb[0]), float(cb[1])))
+	return map.wrap_distance(Vector2(float(ca[0]), float(ca[1])), Vector2(float(cb[0]), float(cb[1])))
 
 
 ## Pontos a favor e contra `target` aceitar a proposta de `actor`: [[motivo, valor]].
