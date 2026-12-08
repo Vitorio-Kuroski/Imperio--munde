@@ -70,8 +70,8 @@ só o que não está nele (quem é o usuário, regras de trabalho, como testar e
   a data).
 
 ## Estado do repositório (08/12/2026, fim do dia)
-- **13 commits locais ainda NÃO enviados** (de `2bcb9ba` a `4f21289`; `git status -sb` mostra
-  "ahead 13"). O usuário ainda não respondeu se pode fazer o push — pergunte antes. Depois do push,
+- **Commits locais ainda NÃO enviados**: todos desde `2bcb9ba` (`git status -sb` mostra quantos:
+  "ahead N"; eram 15 no fim de 08/12). O usuário ainda não respondeu se pode fazer o push — pergunte antes. Depois do push,
   confira o workflow "APK Android" (ele compila o C++ para Android: agora há `native/src/borders.cpp`
   além do pathfinder).
 - Ao clonar em outro lugar, rode `git submodule update --init` (o godot-cpp). Os binários do C++
