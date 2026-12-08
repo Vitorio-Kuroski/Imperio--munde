@@ -75,7 +75,25 @@ func local_mod(pid: int, key: String) -> float:
 func slots(pid: int) -> int:
 	var p: Dictionary = map.provinces[pid]
 	return mini(MAX_SLOTS, int(floor(BASE_SLOTS + SLOTS_PER_DEV * float(p["development"]) \
-			+ local_mod(pid, "allowed_num_of_buildings"))))
+			+ local_mod(pid, "allowed_num_of_buildings") + terrain_slots(pid))))
+
+
+var _terrain_slots = null          # nome eu4 do terreno -> allowed_num_of_buildings (map/terrain.txt)
+
+## Vagas extras do terreno (no EU4 farmlands, grasslands e drylands dão +1: map/terrain.txt).
+func terrain_slots(pid: int) -> float:
+	if _terrain_slots == null:
+		_terrain_slots = {}
+		var tree = Eu4Data.folder("map").get("terrain", [])
+		for top in (tree if tree is Array else []):
+			if top is Array and top.size() == 2 and top[0] == "categories" and top[1] is Array:
+				for cat in top[1]:
+					if cat is Array and cat.size() == 2 and cat[1] is Array:
+						for kv in cat[1]:
+							if kv is Array and kv.size() == 2 and kv[0] == "allowed_num_of_buildings":
+								_terrain_slots[str(cat[0])] = float(kv[1])
+	var t: Dictionary = map.terrains.get(map.provinces[pid].get("terrain", ""), {})
+	return float(_terrain_slots.get(str(t.get("eu4", "")), 0.0))
 
 
 ## Vagas ocupadas: cada construção ocupa uma (as que se substituem já saíram da lista);
