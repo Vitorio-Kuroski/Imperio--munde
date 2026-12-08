@@ -894,8 +894,64 @@ const AI_ODDS := 1.2
 var _ai_tick := 0
 
 
+## IA de terra sem caminho até o inimigo (`WarAI`): o exército num porto embarca na frota da IA parada ali
+## com transportes livres e ela leva ao mar vizinho do porto inimigo mais perto que alcança; ao chegar
+## desembarca (`_ai_land`, "landing" = província). APROXIMAÇÃO dos planos do motor.
+func ai_invade(a: Dictionary) -> bool:
+	var tag: String = a["tag"]
+	if a.has("aboard") or not is_port(int(a["loc"])) or war == null:
+		return false
+	var f: Dictionary = {}
+	for g in fleets_at(int(a["loc"])):
+		if g["tag"] == tag and g["path"].is_empty() and not g.has("landing") and capacity(g) - cargo_regs(g) > 0:
+			f = g
+			break
+	if f.is_empty():
+		return false
+	var free := capacity(f) - cargo_regs(f)
+	while a["regs"].size() > free:      # separa a parte que cabe nos transportes
+		var b := army.split(int(a["id"]))
+		if b.is_empty():
+			return false
+		if b["regs"].size() <= free or b["regs"].size() < a["regs"].size():
+			a = b
+	var here := _center(int(a["loc"]))
+	var best := INF
+	var land := -1
+	var sea := -1
+	for e in war.enemies_of(tag):
+		for p in map.provinces_of(e):
+			if not bool(p.get("coastal", false)) or not war.hostile(tag, war.controller_of(int(p["id"]))):
+				continue
+			var d := here.distance_to(_center(int(p["id"])))
+			if d >= best:
+				continue
+			for n in p.get("neighbors", []):
+				if map.provinces[int(n)]["sea"] and not find_path(tag, int(f["loc"]), int(n), int(f["id"])).is_empty():
+					best = d
+					land = int(p["id"])
+					sea = int(n)
+					break
+	if land < 0 or not embark(int(f["id"]), int(a["id"])):
+		return false
+	f["landing"] = land
+	move(int(f["id"]), sea)
+	return true
+
+
+func _ai_land() -> void:
+	for f in fleets.values():
+		if not f.has("landing") or not f["path"].is_empty():
+			continue
+		var land := int(f["landing"])
+		f.erase("landing")
+		if why_not_disembark(int(f["id"]), land) == "":
+			disembark(int(f["id"]), land)
+
+
 func _ai_day() -> void:
 	_ai_tick += 1
+	_ai_land()
 	var player := power.player
 	# construir
 	for tag in map.countries:
@@ -917,7 +973,8 @@ func _ai_day() -> void:
 		return
 	var slot := _ai_tick % AI_EVERY
 	for f in fleets.values():
-		if f["tag"] == player or int(f["id"]) % AI_EVERY != slot or not f["path"].is_empty() or f.get("retreat", false):
+		if f["tag"] == player or int(f["id"]) % AI_EVERY != slot or not f["path"].is_empty() or f.get("retreat", false) \
+				or f.has("landing"):
 			continue
 		if battles.has(int(f["loc"])):
 			continue
@@ -938,6 +995,13 @@ func _ai_day() -> void:
 			continue
 		if not cargo(f).is_empty():
 			continue                  # transportando: o jogador/IA de terra decide
+		if capacity(f) > 0 and not map.provinces[int(f["loc"])]["sea"] and army != null:
+			var waiting := false      # exército da IA parado no porto: a frota espera para levá-lo
+			for a in army.armies_at(int(f["loc"])):
+				if a["tag"] == tag and a["path"].is_empty() and not a.has("aboard"):
+					waiting = true
+			if waiting:
+				continue
 		var here := _center(int(f["loc"]))
 		var target := -1
 		var best := INF

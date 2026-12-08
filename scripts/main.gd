@@ -271,6 +271,7 @@ func _setup() -> void:
 	navy.prestige = prestige
 	navy.army = army
 	siege.navy = navy
+	war_ai.navy = navy
 	power.navy = navy
 	trade.navy = navy
 	navy.battle_ended.connect(func(pid: int, w: String, l: String):

@@ -22,6 +22,7 @@ var power: MonarchPower
 var army: Army
 var war: War
 var liberty: Liberty
+var navy: Navy                     # main.gd define (desembarque pelo mar)
 var _tick := 0
 
 
@@ -168,7 +169,8 @@ func _think(a: Dictionary) -> void:
 			if army.siege and mine < 3.0 * army.siege.garrison(pid):
 				continue
 			targets.append(pid)
-	_go(a, targets, here)
+	if not _go(a, targets, here) and navy:
+		navy.ai_invade(a)                   # sem caminho por terra: pelo mar, se há frota no porto
 
 
 ## Manda o exército para o alvo mais perto que tem caminho; devolve se mandou.
