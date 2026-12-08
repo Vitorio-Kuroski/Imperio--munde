@@ -13,7 +13,7 @@ uniform sampler2D water_noise : filter_linear_mipmap, repeat_enable;
 uniform bool has_noise = false;
 uniform sampler2D underwater : filter_linear_mipmap, repeat_enable;
 uniform bool has_underwater = false;
-uniform sampler2D reflection : filter_linear, repeat_disable;
+uniform sampler2D reflection : filter_linear_mipmap, repeat_disable;   // com mipmaps (o EU4 borra as ondas no reflexo)
 uniform bool has_reflection = false;
 uniform sampler2D normal_map : filter_linear, repeat_disable;
 uniform bool has_normal = false;

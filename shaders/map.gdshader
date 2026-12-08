@@ -10,9 +10,11 @@ shader_type canvas_item;
 //             Linha 4 = R+G: índice da área, B+A: índice da região.
 //             Linha 5 = cores da paleta do terrain.bmp (x = índice 0..255; a textura tem largura ≥ 256).
 //             Linhas 6, 7, 8 = perfil (de um lado ao outro, 64 amostras) das texturas border0/1/2.dds.
+//             Linha 9 = R: inverno da província (map/climate.txt: MILD/NORMAL/SEVERE_WINTER_VALUE ÷ 255).
 //             No renderizador de compatibilidade (celular) só cabem 8 texturas próprias por shader:
 //             por isso a paleta do terreno vive aqui e não numa textura separada.
-//  - rivers:  índice da paleta do rivers.bmp do EU4 (< 254 = rio), opcional.
+//  - snow_noise: fow_noise.png (Fogofwar.dds, o FoWDiffuse do EU4) para a neve (ApplySnow). Os rios são
+//    desenhados pela RiverLayer (linhas).
 //  - texturas do mapa do EU4 (opcionais, ver MapView._load_map_textures): normal_map (world_normal.bmp,
 //    metade da resolução) ilumina o relevo com a luz do EU4; terrain_idx (terrain.bmp) + atlas/atlas_normal
 //    (atlas0.dds/atlas_normal0.dds) desenham o terreno como o PixelShaderTerrain do gfx/FX/pdxmap.shader;
@@ -24,9 +26,9 @@ shader_type canvas_item;
 
 uniform sampler2D ids : filter_nearest, repeat_disable;
 uniform sampler2D palette : filter_nearest, repeat_disable;
-uniform sampler2D rivers : filter_nearest, repeat_disable;
-uniform bool has_rivers = false;
-const vec3 RIVER_COLOR = vec3(0.20, 0.40, 0.72);
+uniform sampler2D snow_noise : filter_linear_mipmap, repeat_enable;
+uniform bool has_snow = false;
+uniform float snow_amount = 0.0;             // peso do inverno na data (SeasonColormap.snow)
 uniform vec2 map_size = vec2(2048.0, 2411.0);
 uniform int selected_id = -1;
 uniform sampler2D normal_map : filter_linear, repeat_disable;
@@ -240,8 +242,20 @@ vec4 terrain_sample(vec2 uv, out vec3 tnormal) {
 	return mix(mix(cru, clu, bf.x), mix(crd, cc, bf.y), bf.z);
 }
 
-bool river_at(ivec2 p) {
-	return texelFetch(rivers, clamp(p, ivec2(0), ivec2(map_size) - ivec2(1)), 0).r * 255.0 < 253.5;
+// standardfuncsgfx.fxh ApplySnow (o terreno sob o mapa em 2D fica acima de SNOW_START_HEIGHT: vSnowFade = 1;
+// APROXIMAÇÃO: sem o reforço nas cristas acima de SNOW_RIDGE_START_HEIGHT, que pede a altitude)
+vec3 apply_snow(vec3 c, vec2 pos, inout vec3 n, float is_snow) {
+	float nfade = clamp(clamp(n.y - 0.7, 0.0, 1.0) * 10.0, 0.0, 1.0);
+	float noise = texture(snow_noise, (pos + 0.5) / 100.0).r;
+	float tex = texture(snow_noise, (pos + 0.5) / 10.0).r;
+	noise = clamp(noise, 0.0, 1.0);
+	float sn = clamp(clamp(noise - (1.0 - is_snow), 0.0, 1.0) * 5.0, 0.0, 1.0);
+	float frost = clamp(clamp(noise + 0.5, 0.0, 1.0) - (1.0 - is_snow), 0.0, 1.0);
+	float k = clamp(sn + frost, 0.0, 1.0) * nfade * clamp(is_snow * 2.25, 0.0, 1.0);
+	c = mix(c, vec3(0.7) * (0.9 + 0.1 * tex), k);
+	n.y += clamp(sn + frost, 0.0, 1.0) * nfade;
+	n = normalize(n);
+	return c;
 }
 
 // O mapa é uma imagem de pixels (provinces.bmp); para não virar quadrados no zoom, cada ponto pega a
@@ -297,7 +311,13 @@ void fragment() {
 		vec3 tint = has_colormap ? texture(colormap, UV).rgb : vec3(0.5);
 		if (terrain_view || sea || pc.a < 0.82) {   // só o terreno (o mar fica sob a WaterLayer)
 			vec3 d = get_overlay(td.rgb, tint, 0.75);
-			c = map_lighting(d, calc_normal_for_lighting(hn, tn));
+			vec3 ln = calc_normal_for_lighting(hn, tn);
+			if (has_snow && !sea) {
+				float is_snow = texelFetch(palette, ivec2(id, 9), 0).r * snow_amount;
+				vec2 wpos = vec2(UV.x * map_size.x, (1.0 - UV.y) * map_size.y);
+				d = apply_snow(d, wpos, ln, is_snow);
+			}
+			c = map_lighting(d, ln);
 		} else {                                   // cor do país sobre o terreno em cinza
 			vec3 d = get_overlay(td.rgb, tint, 0.5);
 			c = map_lighting(vec3(dot(d, GREYIFY) * 0.4) + c * 0.45, hn);
@@ -312,11 +332,6 @@ void fragment() {
 	}
 	if (id == selected_id) {
 		c = mix(c, vec3(1.0), 0.4);
-	}
-	if (has_rivers && !sea) {          // rio suavizado pelos 4 pixels vizinhos
-		float rw = (river_at(i0) ? wt[0] : 0.0) + (river_at(i0 + ivec2(1, 0)) ? wt[1] : 0.0)
-				+ (river_at(i0 + ivec2(0, 1)) ? wt[2] : 0.0) + (river_at(i0 + ivec2(1, 1)) ? wt[3] : 0.0);
-		c = mix(c, RIVER_COLOR, 0.85 * smoothstep(0.42, 0.62, rw));
 	}
 	float m = sum[best] - wb;          // 0 em cima da fronteira
 	float dm = max(fwidth(m), 1e-5);

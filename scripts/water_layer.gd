@@ -21,7 +21,7 @@ func setup(map: MapView) -> bool:
 	for pr in [["colormap_water.png", "water_colormap", "has_water_colormap", false],
 			["water_noise.png", "water_noise", "has_noise", true],
 			["underwater.png", "underwater", "has_underwater", true],
-			["reflection_up.png", "reflection", "has_reflection", false],
+			["reflection_up.png", "reflection", "has_reflection", true],
 			["normal.png", "normal_map", "has_normal", false]]:
 		var t := map.map_texture(pr[0])
 		if pr[3]:

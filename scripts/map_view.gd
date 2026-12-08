@@ -241,7 +241,7 @@ func load_map(map_scale: float) -> void:
 		_link_seam()
 
 	# linhas 0-4 = províncias, linha 5 = paleta do terrain.bmp (por isso largura ≥ 256)
-	palette_image = Image.create(maxi(provinces.size(), 256), 9, false, Image.FORMAT_RGBA8)
+	palette_image = Image.create(maxi(provinces.size(), 256), 10, false, Image.FORMAT_RGBA8)
 	for p in provinces:
 		_write_palette(int(p["id"]))
 	palette_tex = ImageTexture.create_from_image(palette_image)
@@ -249,18 +249,7 @@ func load_map(map_scale: float) -> void:
 	mat = ShaderMaterial.new()
 	mat.shader = load("res://shaders/map.gdshader") as Shader
 	mat.set_shader_parameter("ids", ids_tex)
-	# rios (rivers.png ao lado do province_ids.png: índice da paleta do rivers.bmp do EU4)
-	var rivers_path := ids_path.get_base_dir() + "/rivers.png"
-	var rivers_tex: Texture2D = null
-	if rivers_path.begins_with("user://"):
-		if FileAccess.file_exists(rivers_path):
-			rivers_tex = ImageTexture.create_from_image(Image.load_from_file(rivers_path))
-	elif ResourceLoader.exists(rivers_path):
-		rivers_tex = load(rivers_path) as Texture2D
-	river_lines = data.get("rivers", [])
-	if rivers_tex and river_lines.is_empty():      # sem as linhas (importação antiga): os pixels
-		mat.set_shader_parameter("rivers", rivers_tex)
-		mat.set_shader_parameter("has_rivers", true)
+	river_lines = data.get("rivers", [])          # rios em linhas (RiverLayer)
 	# bandeiras (flags.png ao lado do province_ids.png: atlas com FLAG_SIZE px por país)
 	var flags_path := ids_path.get_base_dir() + "/flags.png"
 	if flags_path.begins_with("user://"):
@@ -736,6 +725,23 @@ func _load_map_textures(info: Dictionary) -> void:
 		palette_tex.update(palette_image)
 		mat.set_shader_parameter("has_border_tex", true)
 		mat.set_shader_parameter("border_width", float(Eu4Data.define("NGraphics", "BORDER_WIDTH", 1.5)))
+	# neve (ApplySnow): inverno de cada província (map/climate.txt) na linha 9 da paleta, ruído Fogofwar.dds
+	var snow := mipmapped(ld.call("fow_noise.png"))
+	var clim = Eu4Data.folder("map").get("climate", [])
+	if snow and clim is Array and not clim.is_empty():
+		var vals := {"mild_winter": float(Eu4Data.define("NGraphics", "MILD_WINTER_VALUE", 90)),
+				"normal_winter": float(Eu4Data.define("NGraphics", "NORMAL_WINTER_VALUE", 145)),
+				"severe_winter": float(Eu4Data.define("NGraphics", "SEVERE_WINTER_VALUE", 255))}
+		for kv in clim:
+			if kv is Array and kv.size() == 2 and vals.has(str(kv[0])) and kv[1] is Array:
+				var v: float = vals[str(kv[0])] / 255.0
+				for e in kv[1]:
+					var pid := int(str(e[1]) if e is Array else str(e))
+					if pid > 0 and pid < palette_image.get_width():
+						palette_image.set_pixel(pid, 9, Color(v, 0, 0, 1))
+		palette_tex.update(palette_image)
+		mat.set_shader_parameter("snow_noise", snow)
+		mat.set_shader_parameter("has_snow", true)
 	# luz do EU4 (NGraphics LIGHT_DIRECTION: para onde a luz vai, x leste, y cima, z norte)
 	var lx := float(Eu4Data.define("NGraphics", "LIGHT_DIRECTION_X", -1.0))
 	var ly := float(Eu4Data.define("NGraphics", "LIGHT_DIRECTION_Y", -1.0))

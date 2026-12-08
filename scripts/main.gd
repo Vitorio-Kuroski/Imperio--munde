@@ -363,6 +363,10 @@ func _setup() -> void:
 	var map_wrap := MapWrap.new()      # o mundo dá a volta: a cópia do outro lado da emenda (antes da interface)
 	add_child(map_wrap)
 	map_wrap.setup(map, camera)
+	if map.season:                     # estações do EU4 na tela do mundo (restorescene.shader), sob a interface
+		var season_post := SeasonPost.new()
+		add_child(season_post)
+		season_post.setup(map, camera)
 
 	power.invalidate_all()
 	_build_ui()

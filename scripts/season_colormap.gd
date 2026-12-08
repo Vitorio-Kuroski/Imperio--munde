@@ -5,7 +5,8 @@ extends Node
 ## colormap_<estação>.dds, entre o fim de uma e o início da seguinte os dois são misturados pela data
 ## (TerrainColorTint/TerrainColorTintSecond e o SeasonLerp do gfx/FX/pdxmap.shader). A mistura é
 ## assada numa textura só (SubViewport, refeita quando muda): o shader do mapa não tem vaga para duas.
-## Os hsv_*/colorbalance_* do seasons.txt são das árvores (que o jogo não desenha).
+## Os hsv_*/colorbalance_* do seasons.txt valem para a tela inteira no pós-efeito (SeasonPost,
+## gfx/FX/restorescene.shader), misturados pela mesma data: `post` dá os valores atuais.
 
 const ORDER := ["winter", "spring", "summer", "autumn"]
 const FALLBACK := {"winter": [[12, 1], [2, 28]], "spring": [[4, 1], [5, 1]],
@@ -17,18 +18,36 @@ var _vp: SubViewport
 var _mat: ShaderMaterial
 var _key := ""                        # "a|b|t" assado agora
 var _single: Texture2D                # só um colormap (importação antiga): sem mistura
+var _post := {}                       # estação -> {"hsv_north": Vector3, ...} do seasons.txt
+var post := {}                        # valores atuais (misturados pela data) para o SeasonPost
+var snow := 0.0                       # peso do inverno na data (0 fora, 1 no inverno, misturado na transição)
+var map_ref: MapView
+const POST_KEYS := ["hsv_north", "hsv_center", "hsv_south", "colorbalance_north", "colorbalance_center",
+		"colorbalance_south"]
+const POST_DEFAULT := {"hsv_north": Vector3(0, 0.85, 1), "hsv_center": Vector3(0, 0.85, 1),
+		"hsv_south": Vector3(0, 0.85, 1), "colorbalance_north": Vector3.ONE,
+		"colorbalance_center": Vector3.ONE, "colorbalance_south": Vector3.ONE}
 
 
 ## Lê os colormaps ao lado do mapa; false se não há nenhum.
 func setup(map: MapView) -> bool:
+	map_ref = map
 	for s in ORDER:
 		var t := map.map_texture("colormap_%s.png" % s)
 		if t:
 			_tex[s] = t
+	var data = Eu4Data.folder("map").get("seasons", [])
+	for s in ORDER:
+		var vals := POST_DEFAULT.duplicate()
+		for kv in (data if data is Array else []):
+			if kv is Array and kv.size() == 2 and str(kv[0]) == s and kv[1] is Array:
+				for e in kv[1]:
+					if e is Array and e.size() == 2 and str(e[0]) in POST_KEYS and e[1] is Array and e[1].size() >= 3:
+						vals[str(e[0])] = Vector3(float(e[1][0][1]), float(e[1][1][1]), float(e[1][2][1]))
+		_post[s] = vals
 	if _tex.is_empty():
 		_single = map.map_texture("colormap.png")
 		return _single != null
-	var data = Eu4Data.folder("map").get("seasons", [])
 	for s in ORDER:
 		var a: Array = FALLBACK[s][0]
 		var b: Array = FALLBACK[s][1]
@@ -104,6 +123,14 @@ func set_date(month: int, day: int) -> void:
 	if a == "":
 		a = _tex.keys()[0]
 		b = a
+	snow = (1.0 - t if a == "winter" else 0.0) + (t if b == "winter" else 0.0)
+	if a == "winter" and b == "winter":
+		snow = 1.0
+	if map_ref and map_ref.mat:
+		map_ref.mat.set_shader_parameter("snow_amount", snow)
+	post = {}
+	for k in POST_KEYS:
+		post[k] = (_post[a][k] as Vector3).lerp(_post[b][k], t)
 	var key := "%s|%s|%.3f" % [a, b, t]
 	if key == _key:
 		return
