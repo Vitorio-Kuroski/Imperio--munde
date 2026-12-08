@@ -29,5 +29,14 @@ func setup(map: MapView) -> bool:
 		if t:
 			m.set_shader_parameter(pr[1], t)
 			m.set_shader_parameter(pr[2], true)
+	m.set_shader_parameter("palette", map.palette_tex)
+	m.set_shader_parameter("border_width", float(Eu4Data.define("NGraphics", "BORDER_WIDTH", 1.5)))
 	material = m
 	return true
+
+
+## Os ids do mapa (o tamanho da camada e as divisas no mar), quando o MapView os tem.
+func set_ids(ids: Texture2D, borders: bool) -> void:
+	texture = ids
+	(material as ShaderMaterial).set_shader_parameter("ids", ids)
+	(material as ShaderMaterial).set_shader_parameter("has_sea_borders", borders)

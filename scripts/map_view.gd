@@ -279,7 +279,7 @@ func load_map(map_scale: float) -> void:
 
 	texture = ids_tex
 	if water:
-		water.texture = ids_tex
+		water.set_ids(ids_tex, bool(mat.get_shader_parameter("has_border_tex")))
 	centered = false
 	scale = Vector2(map_scale, map_scale)
 

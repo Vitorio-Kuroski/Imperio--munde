@@ -18,6 +18,11 @@ uniform bool has_reflection = false;
 uniform sampler2D normal_map : filter_linear, repeat_disable;
 uniform bool has_normal = false;
 uniform vec2 map_size = vec2(5632.0, 2048.0);
+// divisas entre as províncias de mar (as bordas do EU4 passam por cima da água): ids e paleta do mapa
+uniform sampler2D ids : filter_nearest, repeat_disable;
+uniform sampler2D palette : filter_nearest, repeat_disable;
+uniform bool has_sea_borders = false;
+uniform float border_width = 1.5;
 uniform vec3 eu4_light = vec3(-0.667, -0.667, 0.333);
 
 const float WATER_HEIGHT = 19.0;
@@ -42,6 +47,70 @@ vec3 calc_water_normal(vec2 uv, float speed, float time) {
 	vec3 n1 = texture(water_noise, uv1 * 12.0 + t1 * 3.0).rgb - 0.5;
 	vec3 n2 = texture(water_noise, uv2 * 12.0 + t2 * 3.0).rgb - 0.5;
 	return normalize(n1 + n2 + vec3(0.0, 0.0, 1.5)).xzy;
+}
+
+int id_at(ivec2 p) {
+	p = clamp(p, ivec2(0), ivec2(map_size) - ivec2(1));
+	vec4 c = texelFetch(ids, p, 0);
+	return int(c.r * 255.0 + 0.5) + int(c.g * 255.0 + 0.5) * 256;
+}
+
+bool is_sea(int id) {
+	return texelFetch(palette, ivec2(id, 1), 0).a > 0.5;
+}
+
+// a divisa entre duas províncias de mar com o perfil do border1.dds (linha 7 da paleta), como as de terra
+// do map.gdshader; devolve [cor, alfa]
+vec4 sea_border(vec2 uv) {
+	vec2 f = uv * map_size - 0.5;
+	ivec2 i0 = ivec2(floor(f));
+	vec2 w = fract(f);
+	int ids4[4];
+	ids4[0] = id_at(i0);
+	ids4[1] = id_at(i0 + ivec2(1, 0));
+	ids4[2] = id_at(i0 + ivec2(0, 1));
+	ids4[3] = id_at(i0 + ivec2(1, 1));
+	float wt[4];
+	wt[0] = (1.0 - w.x) * (1.0 - w.y);
+	wt[1] = w.x * (1.0 - w.y);
+	wt[2] = (1.0 - w.x) * w.y;
+	wt[3] = w.x * w.y;
+	float sum[4];
+	int best = 0;
+	for (int k = 0; k < 4; k++) {
+		sum[k] = 0.0;
+		for (int j = 0; j < 4; j++) {
+			if (ids4[j] == ids4[k]) {
+				sum[k] += wt[j];
+			}
+		}
+		if (sum[k] > sum[best]) {
+			best = k;
+		}
+	}
+	int id = ids4[best];
+	int other = -1;
+	float wb = 0.0;
+	for (int k = 0; k < 4; k++) {
+		if (ids4[k] != id && sum[k] > wb) {
+			wb = sum[k];
+			other = ids4[k];
+		}
+	}
+	if (other < 0 || !is_sea(id) || !is_sea(other)) {
+		return vec4(0.0);
+	}
+	float ppt = 1.0 / max(fwidth(f.x), 1e-5);
+	float bw = max(2.0 * border_width * ppt, 6.0);
+	float side = id < other ? -1.0 : 1.0;
+	float t = 0.5 + side * (sum[best] - wb) * 0.5 * ppt / bw;
+	if (t < 0.0 || t > 1.0) {
+		return vec4(0.0);
+	}
+	float x = t * 63.0;
+	vec4 p0 = texelFetch(palette, ivec2(int(floor(x)), 7), 0);
+	vec4 p1 = texelFetch(palette, ivec2(min(int(floor(x)) + 1, 63), 7), 0);
+	return mix(p0, p1, fract(x));
 }
 
 void fragment() {
@@ -76,5 +145,10 @@ void fragment() {
 	vec3 hv = normalize(-eu4_light - eye);
 	float spec = clamp(pow(clamp(dot(hv, n), 0.0, 1.0), map_size.x * 0.9) * 3.0, 0.0, 1.0);
 	vec3 o = refr * (1.0 - fres) + refl * fres;
-	COLOR = vec4(clamp(o + spec, 0.0, 1.0), 1.0 - wh);
+	o = clamp(o + spec, 0.0, 1.0);
+	if (has_sea_borders) {
+		vec4 b = sea_border(UV);
+		o = mix(o, b.rgb, b.a);
+	}
+	COLOR = vec4(o, 1.0 - wh);
 }

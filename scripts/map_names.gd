@@ -310,10 +310,15 @@ func _province_names() -> void:
 					r.append(float(str(y[1])))
 		if p.size() >= 6:
 			pos[int(kv[0])] = [Vector2(p[4], map.map_h - p[5]), -r[2] if r.size() >= 3 else 0.0]
-	for p in map.provinces:
-		if p["sea"]:
-			continue
+	var lakes := {}                         # lagos (default.map lakes): o EU4 não escreve o nome
+	for kv in Eu4Data.folder("map").get("default", []):
+		if kv is Array and kv.size() == 2 and str(kv[0]) == "lakes" and kv[1] is Array:
+			for e in kv[1]:
+				lakes[int(str(e[1]) if e is Array else str(e))] = true
+	for p in map.provinces:                 # também as de mar ("Gulf of Bothnia"), como o EU4
 		var pid := int(p["id"])
+		if lakes.has(pid):
+			continue
 		var text := str(p.get("name", ""))
 		if text == "":
 			continue
