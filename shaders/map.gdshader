@@ -10,6 +10,7 @@ shader_type canvas_item;
 //             Linha 4 = R+G: índice da área, B+A: índice da região.
 //             Linha 5 = cores da paleta do terrain.bmp (x = índice 0..255; a textura tem largura ≥ 256).
 //             Linhas 6, 7, 8 = perfil (de um lado ao outro, 64 amostras) das texturas border0/1/2.dds.
+//             Linha 10 = cor do país dono (a = 1 se tem dono): as faixas das fronteiras de perto.
 //             Linha 9 = R: inverno da província (map/climate.txt: MILD/NORMAL/SEVERE_WINTER_VALUE ÷ 255).
 //             No renderizador de compatibilidade (celular) só cabem 8 texturas próprias por shader:
 //             por isso a paleta do terreno vive aqui e não numa textura separada.
@@ -346,6 +347,27 @@ void fragment() {
 			// 2 × BORDER_WIDTH px do mapa — APROXIMAÇÃO: a malha e a largura de cada tipo são do motor;
 			// border0 = entre países, border2 = entre áreas/regiões/culturas..., border1 = entre províncias.
 			// De longe, no mínimo uns px na tela para a linha não sumir.
+			// fronteira entre países de perto (medida nas capturas do EU4, ~15 px de tela por px do mapa):
+			// de dentro para fora, linha escura no meio (0,2 px do mapa de cada lado), faixa na cor do país
+			// dono (até 1,0 px), fio escuro (até 1,13 px). APROXIMAÇÃO: no EU4 é a malha border*.dds com
+			// COLOR_TINT = cores dos países, que o motor monta; aqui a linha só alcança meio px do mapa de cada
+			// lado (os 4 pixels vizinhos), então o perfil medido é encolhido por 0,5 ÷ 1,13 (BAND_SCALE);
+			// de longe fica a textura border0.
+			float dmap0 = (sum[best] - wb) * 0.5;               // distância à linha em px do mapa
+			vec4 own = texelFetch(palette, ivec2(id, 10), 0);
+			if (e >= 0.7 && border_mode == 0 && 0.35 * ppt >= 3.0) {
+				const float BAND_SCALE = 0.5 / 1.13;
+				float aa = 0.5 / ppt / BAND_SCALE;               // meio px da tela, na escala do perfil
+				dmap0 /= BAND_SCALE;
+				vec3 dark = vec3(0.05, 0.05, 0.07);
+				if (dmap0 < 0.2 + aa) {
+					c = mix(dark, c, smoothstep(0.2 - aa, 0.2 + aa, dmap0));
+				} else if (own.a > 0.5 && dmap0 < 1.13 + aa) {
+					vec3 band = map_lighting(own.rgb, vec3(0.0, 1.0, 0.0));
+					vec3 b2 = mix(band, dark, smoothstep(1.0 - aa, 1.0 + aa, dmap0));
+					c = mix(b2, c, smoothstep(1.13 - aa, 1.13 + aa, dmap0));
+				}
+			} else {
 			int row = e >= 0.7 ? 6 : (e >= 0.4 ? 8 : 7);
 			float minpx = e >= 0.7 ? 5.0 : (e >= 0.4 ? 4.0 : 6.0);
 			float bw = max(2.0 * border_width * ppt, minpx);
@@ -360,6 +382,7 @@ void fragment() {
 				vec4 p1 = texelFetch(palette, ivec2(min(int(floor(x)) + 1, 63), row), 0);
 				vec4 bc = mix(p0, p1, fract(x));
 				c = mix(c, bc.rgb, bc.a);
+			}
 			}
 		} else {
 			c = mix(c, vec3(0.04), e * (1.0 - smoothstep(width * 0.5 - 0.5, width * 0.5 + 0.5, dist)));

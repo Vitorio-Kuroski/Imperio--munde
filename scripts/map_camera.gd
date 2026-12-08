@@ -5,9 +5,9 @@ extends Camera2D
 ##    defines.lua do EU4 (bloco NFrontend; sem os dados, os mesmos valores); na altura h a tela mostra
 ##    h × VIEW_PER_HEIGHT px do mapa na vertical (o campo de visão do EU4: na altura máxima cabe o
 ##    mapa inteiro de 2048 px; mapas mais altos aumentam o máximo para caberem).
-##  - Mais perto que MAX_PIXEL_ZOOM (8 pontos da tela por pixel do mapa) a imagem das províncias vira
-##    blocos (o EU4 desenha o relevo em 3D; aqui o mapa é a imagem de pixels), então a altura mínima
-##    é a maior entre CAMERA_MIN_HEIGHT e a que dá esse zoom (`min_h`).
+##  - Altura mínima = CAMERA_MIN_HEIGHT do EU4 (`min_h`): as fronteiras saem suavizadas e o terreno
+##    tem o detalhe do atlas, então de perto o mapa não vira blocos (antes havia um limite de 8 pontos
+##    da tela por pixel do mapa).
 ##  - Roda do mouse: aproxima/afasta em direção ao ponteiro (o ponto do mapa sob o mouse fica
 ##    parado), com animação suave; cada passo multiplica a altura por WHEEL_STEP.
 ##  - Pinça (celular): em direção ao meio dos dedos, sem animação.
@@ -20,7 +20,6 @@ extends Camera2D
 const VIEW_PER_HEIGHT := 0.7
 const WHEEL_STEP := 1.25
 const SMOOTH := 14.0              # velocidade da animação (1/s)
-const MAX_PIXEL_ZOOM := 8.0
 
 var min_height := 50.0
 var max_height := 3000.0
@@ -48,9 +47,9 @@ func _zoom_for(h: float) -> float:
 	return get_viewport_rect().size.y / (h * VIEW_PER_HEIGHT)
 
 
-## Altura mínima de verdade (ver MAX_PIXEL_ZOOM).
+## Altura mínima de verdade (CAMERA_MIN_HEIGHT, sem passar da máxima).
 func min_h() -> float:
-	return minf(max_height, maxf(min_height, get_viewport_rect().size.y / (MAX_PIXEL_ZOOM * VIEW_PER_HEIGHT)))
+	return minf(max_height, min_height)
 
 
 func set_height(h: float) -> void:

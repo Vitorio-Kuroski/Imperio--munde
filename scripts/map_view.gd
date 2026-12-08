@@ -241,7 +241,7 @@ func load_map(map_scale: float) -> void:
 		_link_seam()
 
 	# linhas 0-4 = províncias, linha 5 = paleta do terrain.bmp (por isso largura ≥ 256)
-	palette_image = Image.create(maxi(provinces.size(), 256), 10, false, Image.FORMAT_RGBA8)
+	palette_image = Image.create(maxi(provinces.size(), 256), 11, false, Image.FORMAT_RGBA8)
 	for p in provinces:
 		_write_palette(int(p["id"]))
 	palette_tex = ImageTexture.create_from_image(palette_image)
@@ -595,6 +595,12 @@ func _write_palette(pid: int) -> void:
 	var reg_idx: int = region_index.get(p.get("region", ""), 0)
 	palette_image.set_pixel(pid, 4, Color((area_idx & 255) / 255.0, (area_idx >> 8) / 255.0,
 			(reg_idx & 255) / 255.0, (reg_idx >> 8) / 255.0))
+	# linha 10: a cor do país dono em qualquer modo (as faixas das fronteiras do EU4 de perto); a = tem dono
+	var oc := Color(0, 0, 0, 0)
+	if not p["sea"] and countries.has(str(p["owner"])):
+		var cc: Array = countries[str(p["owner"])]["color"]
+		oc = Color8(int(cc[0]), int(cc[1]), int(cc[2]))
+	palette_image.set_pixel(pid, 10, oc)
 	palette_image.set_pixel(pid, 1, Color((owner_idx & 255) / 255.0, (cult_idx & 255) / 255.0,
 			(cult_idx >> 8) / 255.0, 1.0 if p["sea"] else 0.0))
 
