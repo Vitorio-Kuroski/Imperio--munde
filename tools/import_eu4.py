@@ -456,7 +456,8 @@ def eu4_all_data(root, out):
 MAP_TEXTURES = ["normal.png", "height.png", "terrain_idx.png", "colormap.png", "colormap_water.png",
                 "terra_incognita.png", "fow_noise.png", "colormap_spring.png", "colormap_summer.png",
                 "colormap_autumn.png", "colormap_winter.png", "atlas0.png", "atlas_normal0.png",
-                "water_noise.png", "underwater.png", "reflection_up.png"]
+                "water_noise.png", "underwater.png", "reflection_up.png", "border0.png", "border1.png",
+                "border2.png"]
 COLORMAPS = ["colormap_summer", "colormap_spring", "colormap_autumn", "colormap_winter"]
 
 
@@ -510,10 +511,12 @@ def map_textures(root, W, H, out_dir):
     # de 512 px; o alfa do atlas0 entra na mistura entre terrenos); noise-2d.dds = ruido das ondas
     # (WaterNoise do pdxwater.shader; o waternormal.bmp do EU4 e liso — APROXIMACAO: o motor liga as
     # texturas e nao diz qual); underwater_terrain.dds = fundo do mar raso; reflection.dds e um
-    # cubemap: so a face +Y (o ceu que a agua reflete vista de cima)
+    # cubemap: so a face +Y (o ceu que a agua reflete vista de cima); border0/1/2.dds = texturas das
+    # bordas (BorderDiffuse do gfx/FX/border.shader)
     for name, dst, mode in [(c, c + ".png", "RGB") for c in COLORMAPS] + [
             ("atlas0", "atlas0.png", "RGBA"), ("atlas_normal0", "atlas_normal0.png", "RGB"),
-            ("underwater_terrain", "underwater.png", "RGB"), ("noise-2d", "water_noise.png", "RGB")]:
+            ("underwater_terrain", "underwater.png", "RGB"), ("noise-2d", "water_noise.png", "RGB"),
+            ("border0", "border0.png", "RGBA"), ("border1", "border1.png", "RGBA"), ("border2", "border2.png", "RGBA")]:
         if name + ".dds" in files:
             im = load_rgba(os.path.join(tdir, files[name + ".dds"]), False)
             if im is not None:

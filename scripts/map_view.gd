@@ -241,7 +241,7 @@ func load_map(map_scale: float) -> void:
 		_link_seam()
 
 	# linhas 0-4 = províncias, linha 5 = paleta do terrain.bmp (por isso largura ≥ 256)
-	palette_image = Image.create(maxi(provinces.size(), 256), 6, false, Image.FORMAT_RGBA8)
+	palette_image = Image.create(maxi(provinces.size(), 256), 9, false, Image.FORMAT_RGBA8)
 	for p in provinces:
 		_write_palette(int(p["id"]))
 	palette_tex = ImageTexture.create_from_image(palette_image)
@@ -645,6 +645,7 @@ func set_religion_of(pid: int, rid: String) -> void:
 
 
 ## Troca o modo de mapa (reescreve a paleta inteira uma vez; as bordas de país continuam).
+const BORDER_PROFILE := 64           # amostras do perfil de cada textura de borda (linhas 6–8 da paleta)
 var season: SeasonColormap           # colormap da estação (terreno)
 var water: WaterLayer                # o mar do EU4
 var eu4_light := Vector3(-0.667, -0.667, 0.333)
@@ -708,6 +709,33 @@ func _load_map_textures(info: Dictionary) -> void:
 			mat.set_shader_parameter("atlas", at)
 			mat.set_shader_parameter("atlas_normal", an)
 			mat.set_shader_parameter("has_atlas", true)
+	# bordas do EU4 (border0/1/2.dds): o perfil de cada textura de um lado ao outro da linha (média ao
+	# longo dela) nas linhas 6, 7 e 8 da paleta (o shader do mapa não tem vaga para mais texturas)
+	var nb := 0
+	for i in 3:
+		var bt: Texture2D = ld.call("border%d.png" % i)
+		if bt == null:
+			continue
+		var img := bt.get_image()
+		if img.is_compressed():
+			img.decompress()
+		img.convert(Image.FORMAT_RGBAF)
+		var bw := img.get_width()
+		var bh := img.get_height()
+		for k in BORDER_PROFILE:
+			var yy := clampi(int((float(k) + 0.5) / BORDER_PROFILE * bh), 0, bh - 1)
+			var acc := Color(0, 0, 0, 0)
+			for xx in bw:
+				var c := img.get_pixel(xx, yy)
+				acc += Color(c.r * c.a, c.g * c.a, c.b * c.a, c.a)
+			var a := acc.a / bw
+			var col := Color(acc.r / maxf(acc.a, 1e-6), acc.g / maxf(acc.a, 1e-6), acc.b / maxf(acc.a, 1e-6), a)
+			palette_image.set_pixel(k, 6 + i, col)
+		nb += 1
+	if nb == 3:
+		palette_tex.update(palette_image)
+		mat.set_shader_parameter("has_border_tex", true)
+		mat.set_shader_parameter("border_width", float(Eu4Data.define("NGraphics", "BORDER_WIDTH", 1.5)))
 	# luz do EU4 (NGraphics LIGHT_DIRECTION: para onde a luz vai, x leste, y cima, z norte)
 	var lx := float(Eu4Data.define("NGraphics", "LIGHT_DIRECTION_X", -1.0))
 	var ly := float(Eu4Data.define("NGraphics", "LIGHT_DIRECTION_Y", -1.0))

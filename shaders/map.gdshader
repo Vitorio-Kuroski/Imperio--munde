@@ -9,6 +9,7 @@ shader_type canvas_item;
 //             Linha 3 = R+G: índice do produto, B+A: índice do nó de comércio (byte baixo/alto, 0 = nenhum).
 //             Linha 4 = R+G: índice da área, B+A: índice da região.
 //             Linha 5 = cores da paleta do terrain.bmp (x = índice 0..255; a textura tem largura ≥ 256).
+//             Linhas 6, 7, 8 = perfil (de um lado ao outro, 64 amostras) das texturas border0/1/2.dds.
 //             No renderizador de compatibilidade (celular) só cabem 8 texturas próprias por shader:
 //             por isso a paleta do terreno vive aqui e não numa textura separada.
 //  - rivers:  índice da paleta do rivers.bmp do EU4 (< 254 = rio), opcional.
@@ -37,7 +38,9 @@ uniform sampler2D atlas : filter_linear_mipmap, repeat_enable;
 uniform sampler2D atlas_normal : filter_linear_mipmap, repeat_enable;
 uniform bool has_atlas = false;
 uniform bool terrain_view = false;
-uniform bool coast_lines = true;             // sem a WaterLayer, uma linha marca a costa
+uniform bool coast_lines = true;
+uniform bool has_border_tex = false;
+uniform float border_width = 1.5;            // NGraphics BORDER_WIDTH (px do mapa)             // sem a WaterLayer, uma linha marca a costa
 // luz do EU4 em coordenadas do mundo do EU4 (x leste, y cima, z norte): para onde a luz vai
 uniform vec3 eu4_light = vec3(-0.667, -0.667, 0.333);
 uniform int border_mode = 0;   // bordas fortes entre: 0 = países, 1 = culturas, 2 = religiões, 3 = produtos, 4 = nós de comércio,
@@ -323,7 +326,29 @@ void fragment() {
 		float ppt = 1.0 / max(fwidth(f.x), 1e-5);
 		float width = e >= 0.7 ? max(2.0, 0.45 * ppt) : (e >= 0.4 ? max(1.4, 0.3 * ppt) : max(1.0, 0.18 * ppt));
 		float dist = m / dm;           // distância até a linha, em px da tela
-		c = mix(c, vec3(0.04), e * (1.0 - smoothstep(width * 0.5 - 0.5, width * 0.5 + 0.5, dist)));
+		if (has_border_tex) {
+			// borda do EU4 (gfx/FX/border.shader): a textura atravessada de um lado ao outro, larga
+			// 2 × BORDER_WIDTH px do mapa — APROXIMAÇÃO: a malha e a largura de cada tipo são do motor;
+			// border0 = entre países, border2 = entre áreas/regiões/culturas..., border1 = entre províncias.
+			// De longe, no mínimo uns px na tela para a linha não sumir.
+			int row = e >= 0.7 ? 6 : (e >= 0.4 ? 8 : 7);
+			float minpx = e >= 0.7 ? 5.0 : (e >= 0.4 ? 4.0 : 6.0);
+			float bw = max(2.0 * border_width * ppt, minpx);
+			float side = id < other ? -1.0 : 1.0;
+			// a diferença dos pesos bilineares muda 2 por px do mapa através da linha: distância sem o
+			// fwidth (que salta onde o peso muda de repente e deixava fiapos retos)
+			float dmap = m * 0.5 * ppt;
+			float t = 0.5 + side * dmap / bw;
+			if (t >= 0.0 && t <= 1.0) {
+				float x = t * 63.0;
+				vec4 p0 = texelFetch(palette, ivec2(int(floor(x)), row), 0);
+				vec4 p1 = texelFetch(palette, ivec2(min(int(floor(x)) + 1, 63), row), 0);
+				vec4 bc = mix(p0, p1, fract(x));
+				c = mix(c, bc.rgb, bc.a);
+			}
+		} else {
+			c = mix(c, vec3(0.04), e * (1.0 - smoothstep(width * 0.5 - 0.5, width * 0.5 + 0.5, dist)));
+		}
 	}
 	COLOR = vec4(c, 1.0);
 }
