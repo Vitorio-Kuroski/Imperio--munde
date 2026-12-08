@@ -27,6 +27,19 @@ carregamento e pelo menu principal do EU4 (**Single Player** → escolha de paí
 **Continue Game** carrega o último jogo salvo). No celular há o APK gerado pelo GitHub Actions
 (workflow "APK Android", a cada push).
 
+### Parte em C++ (opcional)
+Algumas partes pesadas (hoje a busca de caminho de exércitos e frotas) têm uma versão em C++ pela
+GDExtension (`native/`, compilada para `bin/`). Sem a biblioteca compilada o jogo usa a versão em
+GDScript, mais lenta. Para compilar no Windows: MinGW-w64 (WinLibs) e SCons (`pip install scons`), e o
+submódulo `native/godot-cpp` (`git submodule update --init`):
+```
+$env:PATH = "C:\Users\vitor\tools\mingw64\bin;$env:PATH"
+cd native
+python -m SCons platform=windows use_mingw=yes target=template_debug -j2
+```
+A primeira vez leva uns 18 minutos (compila o godot-cpp); depois, segundos. O APK do GitHub Actions
+compila a versão Android sozinho.
+
 ## Controles
 | Ação | Tecla / mouse |
 |---|---|
@@ -167,11 +180,16 @@ autonomia, agitação e rebeldes, sucessão (herdeiros, consortes, regências, e
 (alianças, casamentos, rivais, espiões, súditos e desejo de liberdade), exércitos, generais e
 conquistadores, frota (combate naval, transporte, bloqueio, almirantes e exploradores), guerra
 (casus belli, combate, cercos, tratados de paz, expansão agressiva e coalizões), IA (guerra, paz,
-diplomacia, construção, espionagem, frota), Terra Incógnita e névoa de guerra, salvar e carregar.
+diplomacia, construção, espionagem, frota), Terra Incógnita e névoa de guerra, salvar e carregar,
+eventos do EU4 (pulsos, tempo médio e gatilhos como novo governante, início da partida e cercos) e um
+mundo que dá a volta (passando da borda leste do mapa aparece a oeste; exércitos e frotas atravessam o
+Pacífico).
 Os detalhes, as regras do EU4 usadas e as aproximações estão no [`CLAUDE.md`](CLAUDE.md).
 
 ## Próximos passos
-Painel do EU4 da frota, alcance de visão exato e a IA respeitando a névoa, escolha de mercadores e da
+Missões do EU4: antes, as condições e efeitos que elas mais usam (`python tools/missoes_faltam.py
+"<pasta do EU4 importado>" .` conta o que falta nas 4809 missões). Também: desempenho do fim do mês,
+painel do EU4 da frota, alcance de visão exato e a IA respeitando a névoa, escolha de mercadores e da
 capital comercial, estados e colônias, eventos para a IA por MTTH/pulso, e o resto do visual do mapa
 do EU4 (água animada, colormaps por estação, texturas de detalhe do terreno, bordas). Ver
 [`docs/CONTINUAR.md`](docs/CONTINUAR.md).

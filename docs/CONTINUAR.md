@@ -48,7 +48,14 @@ só o que não está nele (quem é o usuário, regras de trabalho, como testar e
   `border*.dds`, `waternormal.bmp`...) e os shaders em `gfx/FX/` (`pdxmap.shader`,
   `pdxwater.shader`, `standardfuncsgfx.fxh`).
 
+- C++ (GDExtension): MinGW-w64 (WinLibs, GCC 16.2) em `C:\Users\vitor\tools\mingw64` e SCons pelo pip;
+  como compilar está no `CLAUDE.md` ("Parte em C++"). O disco C: tem pouco espaço livre (~4 GB).
+- Git sem nome/e-mail configurados neste PC: os commits usam
+  `git -c user.name="Claude" -c user.email="noreply@anthropic.com" commit ...` (como os anteriores).
+
 ## Como testar
+- Medir o tempo de cada sistema por mês: copie `C:\Users\vitor\godot\_t_medir.gd` para `scripts/_t.gd` e rode
+  `Godot_v4.7.2-stable_win64_console.exe --headless --path . -s res://scripts/_t.gd -- FRA`.
 - Checar erros de script: `godot --headless --editor --path . --quit-after 50`.
 - Importador Python: `python tools/import_eu4.py "<pasta do EU4>"`.
 - Importador do jogo sem interface: um `scripts/_test_import.gd` (extends SceneTree) que cria
@@ -62,15 +69,48 @@ só o que não está nele (quem é o usuário, regras de trabalho, como testar e
 - Avançar o tempo nos testes com `main.clock._advance_day()` (emitir `month_passed` à mão não muda
   a data).
 
-## O que foi feito por último (já commitado)
-Frota: navios, limite naval, marinheiros, construir, navegar, exploradores, combate naval, transporte
-de exércitos, almirantes, bloqueio e os efeitos dele, IA da frota e IA que transporta exércitos por
-mar. Antes: eventos do EU4, salvar/carregar, tela de carregamento, minimapa, IA (guerra, paz,
-diplomacia, construção, espionagem, conquistadores), rebeldes, espionagem, desejo de liberdade,
-sucessão, estamentos e o fim do mês mais leve. Detalhes no `CLAUDE.md`.
+## Estado do repositório (08/12/2026)
+Tudo commitado e enviado: `8d9c46b` (mundo que dá a volta + C++), `4cc6e91` (eventos e condições para
+as missões) e o commit da documentação depois deles. Ao clonar em outro lugar, rode
+`git submodule update --init` (o godot-cpp). Os binários do C++ (`bin/*.dll`, `*.so`, `*.a`) não vão
+para o git: compile de novo (ver "Parte em C++" no `CLAUDE.md`); sem eles o jogo usa o GDScript.
+- Confira o workflow "APK Android" do último push: foi a 1ª vez que ele compila o C++ para Android
+  (NDK do runner, `ndk_version` = pasta de `$ANDROID_NDK_LATEST_HOME`); se falhou, o APK não saiu.
+- Os arquivos soltos do usuário na raiz (`icone_*.png/.dds`, `previa_*.png`, `relatorio_*.png`) nunca
+  entram nos commits.
 
-## Em aberto
-1. **Aba Decisões: quebra de linha da dica** (`Eu4Tooltip._render`, commit "Aba Decisões: dicas como
+## O que foi feito na sessão de 08/12/2026 (detalhes no `CLAUDE.md`)
+1. **Mundo que dá a volta** (`scripts/map_wrap.gd`, `MapCamera.wrap_x`/`views`, `MapView.wrap_point`):
+   cópia do mundo numa SubViewport perto da emenda; **bordas ligadas** (`MapView._link_seam`, 21 pares
+   no Pacífico), distâncias pela emenda (`MapView.wrap_distance`, `scripts/wrap_astar.gd`), caminhos,
+   setas e rotas de comércio desenhados pela emenda (`unwrap_path`/`copy_offsets`).
+2. **C++ pela GDExtension** (`native/`, ver "Parte em C++" no `CLAUDE.md`): `ImPathfinder`, a busca de
+   caminho de exércitos e frotas (resultados idênticos ao AStar2D; frotas 47× mais rápidas; mês da
+   França 4,7 → 3,4 s). Medido depois: a busca em C++ leva só ~0,7 ms/mês — **dividir entre núcleos
+   não vale a pena**; o que pesa agora é GDScript: eventos ~700 ms/mês, barra superior refeita todo dia
+   ~400 ms, preparação de cada busca (`hostile_zoc`, máscaras) ~105 ms, economia ~300 ms.
+3. **Eventos** (o usuário notou que aconteciam poucos: França tinha 2 em 2 anos; agora 8 em 4):
+   gatilhos do common/on_actions (`Events.on_action`: on_startup, sucessão pelo sinal
+   `Succession.action`, cercos), ~30 condições novas, `add_opinion`, marcas de província, dia do pulso.
+4. **Preparação das missões** (o usuário pediu para NÃO fazer as missões ainda: dependem de sistemas que
+   faltam). `tools/missoes_faltam.py` conta nas 4809 missões o que o jogo não avalia e a ordem que mais
+   destrava: avaliáveis 10% → 31%. Feito: `scripts/eu4_script.gd` (prontos com `$parâmetros`,
+   `[[x] ]`, script em texto), variáveis e `while`, escopo de área/região nas condições, súditos não
+   soberanos (`CasusBelli.holders`: `is_voluntary = no`, conforme o wiki "Subject type modding"),
+   frota/exército/rivais nas condições, `has_government_attribute` (estava na lista de sempre falso).
+
+## Em aberto (na ordem que o usuário vinha seguindo)
+1. **Continuar a lista das missões** — próximo: `add_province_modifier` (509 missões; common/event_modifiers,
+   somado às províncias como os `modifiers` do histórico — ver `MapView.province_modifier`), depois
+   add_casus_belli, add_trade_modifier, total_development, is_strongest_trade_power, trade_share,
+   add_power_projection (sistema novo), define_advisor, all_owned_province/all_province, add_estate_loyalty,
+   religious_unity... Rode `python tools/missoes_faltam.py "C:\Users\vitor\AppData\Roaming\Godot\app_userdata\Imperium Mundi\eu4" .`
+   antes e depois de cada item. Regra do usuário: tirar as regras dos arquivos/wiki do EU4, não inventar
+   (o critério de "não soberano" só ficou certo depois de ler o wiki que ele mandou).
+2. **Desempenho em GDScript** (o usuário escolheu C++, mas o ganho maior agora é de algoritmo):
+   barra superior refeita só quando muda; `hostile_zoc`/máscaras em cache por país e dia; eventos.
+   Medidor: `C:\Users\vitor\godot\_t_medir.gd`.
+3. **Aba Decisões: quebra de linha da dica** (`Eu4Tooltip._render`, commit "Aba Decisões: dicas como
    no EU4 (em andamento)"). O RichTextLabel quebra a linha antes de cada trecho colorido que segue um
    texto terminado em espaço ("Administrative Technology at least" / "18", "Owns core province:" /
    "Stockholm") e o texto passa da borda direita. O texto que chega está certo. Ideias: montar um
@@ -81,14 +121,14 @@ sucessão, estamentos e o fim do mês mais leve. Detalhes no `CLAUDE.md`.
    capturas do EU4 para comparar: c1.png, c2.png). Aproximações conhecidas: ordem das linhas de
    requisitos e de modificadores segue o arquivo (o EU4 reordena); cor bom/ruim e lista de absolutos
    vêm de listas do projeto.
-2. **Visual do mapa do EU4**:
+4. **Visual do mapa do EU4**:
    - água: o `pdxwater.shader` é 3D; no 2D o jogo usa o `colormap_water` + profundidade. Falta uma
      aproximação melhor (ondas animadas com `waternormal.bmp`, `water_border.dds` na costa);
    - colormaps por estação (`map/seasons.txt`; hoje só o de verão) e texturas de detalhe do terreno
      (`atlas0.dds` 2048² em ladrilhos + `atlas_normal0.dds`, ver `sample_terrain`/`calculate_index`
      no `pdxmap.shader`). Cuidado com o limite de 8 texturas;
    - bordas do EU4 (`border0..7.dds`, `border*corner.dds`): hoje são linhas do shader.
-3. **Ainda não existem** (ver também "Ainda NÃO existem" no `CLAUDE.md`): painel do EU4 da frota,
+5. **Ainda não existem** (ver também "Ainda NÃO existem" no `CLAUDE.md`): painel do EU4 da frota,
    alcance de visão exato e a IA respeitando a névoa (`FOG_OF_WAR_FORGET_CHANCE`), escolha de
    mercadores e da capital comercial, navios leves no comércio, estados e colônias, ícones dos traços
    dos generais, eventos para a IA por MTTH/pulso, IA que toma decisões e adota políticas, agendas e
