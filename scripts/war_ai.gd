@@ -36,10 +36,13 @@ func setup(m: MapView, c: GameClock, pw: MonarchPower, a: Army, w: War) -> void:
 
 func _on_day() -> void:
 	_tick += 1
-	if _tick % EVERY_DAYS != 0 or (war.wars.is_empty() and war.rebel_wars.is_empty()):
+	if war.wars.is_empty() and war.rebel_wars.is_empty():
 		return
+	# cada exército pensa a cada EVERY_DAYS dias, no seu dia (id % EVERY_DAYS): o trabalho se espalha
+	# pelos dias em vez de juntar todos os exércitos num dia só (travada a cada 5 dias)
+	var slot := _tick % EVERY_DAYS
 	for a in army.armies.values():        # missão de caçar rebeldes (também do jogador)
-		if a.get("hunt_rebels", false) and war.rebel_wars.has(a["tag"]):
+		if a.get("hunt_rebels", false) and war.rebel_wars.has(a["tag"]) and int(a["id"]) % EVERY_DAYS == slot:
 			_hunt(a)
 	var tags := {}
 	for t in war.rebel_wars:              # donos com rebeldes caçam os exércitos deles
@@ -51,9 +54,11 @@ func _on_day() -> void:
 				tags[t] = true
 	for t in tags:
 		for a in army.armies_of(t):
-			_think(a)
+			if int(a["id"]) % EVERY_DAYS == slot:
+				_think(a)
 	for a in army.armies_of(War.REBELS):
-		_think_rebel(a)
+		if int(a["id"]) % EVERY_DAYS == slot:
+			_think_rebel(a)
 
 
 ## Caçar rebeldes: o exército rebelde do país mais perto em terra dele, senão a província ocupada por

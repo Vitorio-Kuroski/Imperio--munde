@@ -91,6 +91,7 @@ func setup(m: MapView, c: GameClock, pw: MonarchPower, cb: CasusBelli, eco: Econ
 		_loy_mods[id] = lm
 	_start()
 	clock.month_passed.connect(_on_month)
+	clock.day_passed.connect(_on_day)
 
 
 func enabled() -> bool:
@@ -512,12 +513,24 @@ func effects(tag: String) -> Dictionary:
 ## Por mês a lealdade anda para o equilíbrio. As condições (influência e equilíbrio) são caras
 ## (~0,6 s para todos): o jogador é refeito todo mês e cada país da IA uma vez por ano, um doze
 ## avos por mês (`_slot`).
+## Recálculo da IA (condições caras): cada país uma vez por ano, no mês `_slot` e no seu dia
+## (`GameClock.spread_day`), em vez de todos no primeiro dia do mês.
+func _on_day() -> void:
+	for t in of:
+		if t == power.player or _slot(t) != _month % 12 or GameClock.spread_day(t, "est") != clock.day:
+			continue
+		for id in of[t]:
+			_base_cache.erase("%s|%s" % [t, id])
+			_eq_cache.erase("%s|%s" % [t, id])
+		_eff[t] = _compute(t)
+
+
 func _on_month() -> void:
 	_month += 1
 	var lo_rate := float(Eu4Data.define("NCountry", "ESTATE_LOYALTY_DECAY_BASE_MIN", 2.0))
 	var hi_rate := float(Eu4Data.define("NCountry", "ESTATE_LOYALTY_DECAY_BASE_MAX", 5.0))
 	for t in of:
-		var fresh: bool = t == power.player or _slot(t) == _month % 12
+		var fresh: bool = t == power.player
 		if fresh:
 			for id in of[t]:
 				_base_cache.erase("%s|%s" % [t, id])

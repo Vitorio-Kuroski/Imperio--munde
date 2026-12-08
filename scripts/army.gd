@@ -685,6 +685,7 @@ func eta(a: Dictionary) -> int:
 
 func _on_day() -> void:
 	_day += 1
+	_ai_budget()
 	var any := false
 	for a in armies.values():
 		if a["path"].is_empty():
@@ -739,7 +740,6 @@ func _on_day() -> void:
 
 func _on_month() -> void:
 	_dirty = true                     # custos dependem de efeitos que mudam (ideias, tecnologia)
-	_ai_budget()
 	_attrition()
 	_recover_morale()
 	_ai_recruit()
@@ -911,13 +911,21 @@ func morale(a: Dictionary) -> float:
 func _ai_recruit() -> void:
 	if war == null:
 		return
+	# contagens feitas uma vez: recruit() marca _dirty e regiments() refaria tudo a cada país (0,7 s/mês)
+	_stat("")
+	var counts := {}
+	for t in _stats:
+		counts[t] = int(_stats[t][0])
+	for pid in queue:
+		for q in queue[pid]:
+			counts[q["tag"]] = int(counts.get(q["tag"], 0)) + 1
 	var done := {}
 	for w in war.wars.values():
 		for tag in w["attackers"] + w["defenders"]:
 			if tag == power.player or done.has(tag):
 				continue
 			done[tag] = true
-			if regiments(tag) >= force_limit(tag) or economy.money(tag) < reg_cost(tag, "infantry") * 3.0:
+			if int(counts.get(tag, 0)) >= force_limit(tag) or economy.money(tag) < reg_cost(tag, "infantry") * 3.0:
 				continue
 			var pid := _safe_province(tag)
 			if pid >= 0:
@@ -926,11 +934,12 @@ func _ai_recruit() -> void:
 
 ## IA: em paz a barra de manutenção fica no que a renda paga (como a IA do EU4, que baixa a
 ## manutenção fora da guerra), entre o mínimo e 100%.
+## Uma vez por mês por país, no dia dele (`GameClock.spread_day`), em vez de todos no 1º dia do mês.
 func _ai_budget() -> void:
 	var done := {}
 	for a in armies.values():
 		var tag: String = a["tag"]
-		if tag == power.player or done.has(tag):
+		if tag == power.player or done.has(tag) or GameClock.spread_day(tag, "bud") != clock.day:
 			continue
 		done[tag] = true
 		var full := maintenance(tag, true)

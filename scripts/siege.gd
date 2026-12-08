@@ -46,7 +46,7 @@ func setup(m: MapView, c: GameClock, a: Army, w: War) -> void:
 	_rng.randomize()
 	army.siege = self
 	clock.day_passed.connect(_on_day)
-	clock.month_passed.connect(_ai_forts)
+	clock.day_passed.connect(_ai_forts)          # cada país no seu dia (GameClock.spread_day)
 
 
 func _rule(k: String, d: float) -> float:
@@ -125,7 +125,8 @@ func _ai_forts() -> void:
 	var dist := int(Eu4Data.define("NAI", "FORT_MOTHBALL_SAFETY_DISTANCE", 5))
 	var at_war: Dictionary = war.tags_at_war() if war else {}
 	for tag in map.countries:
-		if tag == (power.player if power else "") or (absi(hash(tag)) % 12 + 1) != clock.month:
+		if tag == (power.player if power else "") or (absi(hash(tag)) % 12 + 1) != clock.month \
+				or GameClock.spread_day(tag, "fort") != clock.day:
 			continue
 		if at_war.has(tag):
 			set_all_mothballed(tag, false)

@@ -46,6 +46,12 @@ func _advance_day() -> void:
 	changed.emit()
 
 
+## Dia do mês (1–28) em que o país `tag` faz o trabalho anual/mensal de uma IA (`salt` separa as IAs):
+## espalha o trabalho pelos dias em vez de juntar tudo no primeiro dia do mês (a pausa do fim do mês).
+static func spread_day(tag: String, salt: String) -> int:
+	return absi(hash(tag + salt + "#d")) % 28 + 1
+
+
 func toggle_pause() -> void:
 	paused = not paused
 	changed.emit()

@@ -36,7 +36,7 @@ func setup(m: MapView, c: GameClock, pw: MonarchPower, eco: Economy, cons: Const
 	_orig.resize(map.provinces.size())
 	for p in map.provinces:
 		_orig[int(p["id"])] = int(p.get("development", 0))
-	clock.month_passed.connect(_on_month)
+	clock.day_passed.connect(_on_month)          # cada país no seu dia (GameClock.spread_day)
 
 
 func _ai(k: String, def: float) -> float:
@@ -49,7 +49,8 @@ func _on_month() -> void:
 	var m := clock.month - 1
 	var mine := []
 	for tag in map.countries:
-		if tag != power.player and absi(hash(tag + "bld")) % 12 == m and map.owns_any(tag):
+		if tag != power.player and absi(hash(tag + "bld")) % 12 == m and GameClock.spread_day(tag, "bld") == clock.day \
+				and map.owns_any(tag):
 			mine.append(tag)
 	# obras de todos antes dos desenvolvimentos: desenvolver muda `owner_version` e a renda seria refeita
 	for tag in mine:

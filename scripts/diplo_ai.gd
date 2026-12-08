@@ -39,7 +39,7 @@ func setup(m: MapView, c: GameClock, pw: MonarchPower, d: Diplomacy, da: DiploAc
 	cbs = cb
 	war = w
 	_rng.seed = 14441113
-	clock.month_passed.connect(_on_month)
+	clock.day_passed.connect(_on_month)          # cada país no seu dia (GameClock.spread_day)
 
 
 func _ai(k: String, def: float) -> float:
@@ -125,11 +125,16 @@ func _on_month() -> void:
 	if diplo == null or not diplo.enabled():
 		return
 	var m := clock.month - 1
-	_refresh_alive()
+	var todo := []
 	for tag in map.countries:
-		if tag == power.player or absi(hash(tag + "dip")) % 12 != m or not map.owns_any(tag) \
-				or not diplomacy.overlord(tag).is_empty():
+		if tag == power.player or absi(hash(tag + "dip")) % 12 != m or GameClock.spread_day(tag, "dip") != clock.day \
+				or not map.owns_any(tag) or not diplomacy.overlord(tag).is_empty():
 			continue
+		todo.append(tag)
+	if todo.is_empty():
+		return
+	_refresh_alive()
+	for tag in todo:
 		_think(tag)
 
 
