@@ -546,6 +546,7 @@ func _on_day() -> void:
 					f["need"] = hop_days(f, int(f["loc"]), int(f["path"][0]))
 	_naval_combat()
 	_sync_cargo()
+	_ai_day()
 	var done := []
 	for pid in queue:
 		for q in queue[pid]:
@@ -794,3 +795,93 @@ func retreat(id: int) -> void:
 		return
 	move(id, best)
 	f["retreat"] = true
+
+
+# ------------------------------------------------------------------ IA
+## IA da frota (APROXIMAÇÃO das prioridades do EU4; NAI só dá limites como MIN_SHIPS_FOR_ADMIRAL):
+##  - Construir: uma vez por mês, no dia do país (`GameClock.spread_day`), em paz e com saldo positivo,
+##    se tem menos de AI_FLEET_SHARE (90%) do limite naval: um navio no porto da capital (pesado a cada 4,
+##    senão leve) se o tesouro paga AI_BUILD_RESERVE (3) vezes o custo.
+##  - Em guerra, cada frota a cada AI_EVERY (5) dias, no seu dia (id % 5): avariada (força média < 50%) volta
+##    ao porto; senão ataca a frota inimiga mais perto (até AI_RANGE px) com até AI_ODDS (1,2) vezes os navios
+##    dela; senão bloqueia o porto inimigo mais perto (vai ao mar vizinho dele).
+##  - Em paz, a frota fora do porto volta para casa.
+const AI_FLEET_SHARE := 0.9
+const AI_BUILD_RESERVE := 3.0
+const AI_EVERY := 5
+const AI_RANGE := 600.0
+const AI_ODDS := 1.2
+var _ai_tick := 0
+
+
+func _ai_day() -> void:
+	_ai_tick += 1
+	var player := power.player
+	# construir
+	for tag in map.countries:
+		if tag == player or GameClock.spread_day(tag, "navy") != clock.day or not map.owns_any(tag):
+			continue
+		if (war and war.at_war(tag)) or economy.balance(tag) <= 0.0:
+			continue
+		var fl := force_limit(tag)
+		if fl < 1.0 or ships(tag) >= floori(fl * AI_FLEET_SHARE):
+			continue
+		var port := home_port(tag)
+		if port < 0:
+			continue
+		var t := "heavy_ship" if ships(tag) % 4 == 0 and units(tag).has("heavy_ship") else "light_ship"
+		if economy.money(tag) >= ship_cost(tag, t) * AI_BUILD_RESERVE:
+			build(tag, port, t)
+	# mover
+	if war == null:
+		return
+	var slot := _ai_tick % AI_EVERY
+	for f in fleets.values():
+		if f["tag"] == player or int(f["id"]) % AI_EVERY != slot or not f["path"].is_empty() or f.get("retreat", false):
+			continue
+		if battles.has(int(f["loc"])):
+			continue
+		var tag: String = f["tag"]
+		if not war.at_war(tag):
+			if map.provinces[int(f["loc"])]["sea"]:
+				var hp := home_port(tag)
+				if hp >= 0:
+					move(int(f["id"]), hp)
+			continue
+		var avg := 0.0
+		for sh in f["ships"]:
+			avg += float(sh["str"])
+		avg /= maxf(1.0, float(f["ships"].size()))
+		if avg < 0.5:
+			if map.provinces[int(f["loc"])]["sea"]:
+				retreat(int(f["id"]))
+			continue
+		if not cargo(f).is_empty():
+			continue                  # transportando: o jogador/IA de terra decide
+		var here := _center(int(f["loc"]))
+		var target := -1
+		var best := INF
+		for g in fleets.values():
+			if not war.hostile(tag, g["tag"]) or g["ships"].size() * AI_ODDS < 1 \
+					or f["ships"].size() * AI_ODDS < g["ships"].size():
+				continue
+			var d := here.distance_to(_center(int(g["loc"])))
+			if d < best and d <= AI_RANGE and map.provinces[int(g["loc"])]["sea"]:
+				best = d
+				target = int(g["loc"])
+		if target < 0:
+			# bloqueio: mar vizinho do porto inimigo mais perto
+			for e in war.enemies_of(tag):
+				for p in map.provinces_of(e):
+					if not bool(p.get("coastal", false)):
+						continue
+					var d := here.distance_to(_center(int(p["id"])))
+					if d >= best or d > AI_RANGE:
+						continue
+					for n in p.get("neighbors", []):
+						if map.provinces[int(n)]["sea"]:
+							best = d
+							target = int(n)
+							break
+		if target >= 0 and target != int(f["loc"]):
+			move(int(f["id"]), target)
