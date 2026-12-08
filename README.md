@@ -28,9 +28,9 @@ carregamento e pelo menu principal do EU4 (**Single Player** → escolha de paí
 (workflow "APK Android", a cada push).
 
 ### Parte em C++ (opcional)
-Algumas partes pesadas (hoje a busca de caminho de exércitos e frotas) têm uma versão em C++ pela
-GDExtension (`native/`, compilada para `bin/`). Sem a biblioteca compilada o jogo usa a versão em
-GDScript, mais lenta. Para compilar no Windows: MinGW-w64 (WinLibs) e SCons (`pip install scons`), e o
+Algumas partes pesadas (a busca de caminho de exércitos e frotas e as fronteiras em curvas lisas do
+mapa) têm uma versão em C++ pela GDExtension (`native/`, compilada para `bin/`). Sem a biblioteca
+compilada o jogo usa a versão em GDScript, mais lenta (e as fronteiras desenhadas pelos pixels). Para compilar no Windows: MinGW-w64 (WinLibs) e SCons (`pip install scons`), e o
 submódulo `native/godot-cpp` (`git submodule update --init`):
 ```
 $env:PATH = "C:\Users\vitor\tools\mingw64\bin;$env:PATH"
@@ -60,7 +60,8 @@ compila a versão Android sozinho.
 ## Estrutura
 - `scripts/main.gd` — câmera, interface, escolha de país e entrada.
 - `scripts/map_view.gd` — carrega o mapa, gerencia a paleta e a seleção.
-- `shaders/map.gdshader` — pinta províncias e bordas na GPU (costa e fronteiras fortes, divisas internas leves).
+- `shaders/map.gdshader` — pinta províncias e o terreno na GPU como o `pdxmap.shader` do EU4; a água, as
+  fronteiras (C++), os rios, as estações e a névoa são camadas próprias (ver o `CLAUDE.md`).
 - `scripts/game_clock.gd` — data (11 nov 1444), pausa, velocidades e sinais de dia/mês/ano.
 - `data/map.json` — províncias, países, centros e vizinhanças.
 - `assets/province_ids.png` — id de cada província (R = byte baixo, G = byte alto). É o que o jogo lê.
