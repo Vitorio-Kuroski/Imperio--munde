@@ -2,22 +2,26 @@ class_name RiverLayer
 extends Node2D
 ## Rios desenhados como curvas finas, como no EU4 (filho do MapView, sobre as províncias): as linhas
 ## que os importadores tiram do rivers.bmp (`map.rivers`: [largura, x0, y0, ...] em pixels) são
-## suavizadas (médias móveis e um passo de Chaikin, sem mexer nas pontas) e desenhadas com
-## antisserrilhado; a largura vem do índice do rivers.bmp (3 = mais fino ... 11 = mais largo, `WIDTH`
-## em pixels do mapa), no mínimo `MIN_PX` na tela. Com elas o shader não pinta os pixels dos rios.
+## suavizadas (médias móveis e um passo de Chaikin, sem mexer nas pontas) e viram uma malha só (fita com
+## a normal por vértice), montada uma vez; `shaders/river.gdshader` dá a largura pelo zoom — o índice do
+## rivers.bmp (3 = mais fino ... 11 = mais largo, `WIDTH` em pixels do mapa), no mínimo `MIN_PX` na tela — e
+## a borda suave. Mexer ou aproximar a câmera não redesenha nada (antes: ~250 ms por quadro com 1430
+## linhas). Com elas o shader do mapa não pinta os pixels dos rios.
 
 const COLOR := Color(0.24, 0.45, 0.78, 0.9)
 const WIDTH := {3: 0.18, 4: 0.24, 5: 0.3, 6: 0.36, 7: 0.42, 8: 0.48, 9: 0.55, 10: 0.62, 11: 0.7}
 const MIN_PX := 1.0
 
 var camera: MapCamera
-var lines := []                    # [{pts: PackedVector2Array, w: float, rect: Rect2}]
-var _last_xform := Transform2D()
+var _mesh: ArrayMesh
 
 
 func setup(m: MapView, cam: MapCamera) -> void:
 	camera = cam
-	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	var verts := PackedVector2Array()
+	var normals := PackedVector2Array()
+	var cols := PackedColorArray()
+	var idx := PackedInt32Array()
 	for l in m.river_lines:
 		var raw := PackedVector2Array()
 		for i in range(1, l.size() - 1, 2):
@@ -25,10 +29,39 @@ func setup(m: MapView, cam: MapCamera) -> void:
 		if raw.size() < 2:
 			continue
 		var pts := _chaikin(_smooth(_smooth(raw)))
-		var r := Rect2(pts[0], Vector2.ZERO)
-		for p in pts:
-			r = r.expand(p)
-		lines.append({"pts": pts, "w": float(WIDTH.get(int(l[0]), 0.18)), "rect": r.grow(2.0)})
+		var w := float(WIDTH.get(int(l[0]), 0.18))        # cabe em 0–1 (a cor do vértice pode ter 8 bits)
+		var base := verts.size()
+		for i in pts.size():
+			var d := Vector2.ZERO
+			if i > 0:
+				d += (pts[i] - pts[i - 1]).normalized()
+			if i < pts.size() - 1:
+				d += (pts[i + 1] - pts[i]).normalized()
+			var n := Vector2(-d.y, d.x).normalized() if d != Vector2.ZERO else Vector2.UP
+			for side in [0.0, 1.0]:
+				verts.append(pts[i])
+				normals.append(n)
+				cols.append(Color(w, side, 0.0, 1.0))
+			if i > 0:
+				var a := base + (i - 1) * 2
+				idx.append_array([a, a + 1, a + 2, a + 1, a + 3, a + 2])
+	if verts.is_empty():
+		return
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = verts
+	arr[Mesh.ARRAY_TEX_UV] = normals
+	arr[Mesh.ARRAY_COLOR] = cols
+	arr[Mesh.ARRAY_INDEX] = idx
+	_mesh = ArrayMesh.new()
+	_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], {},
+			Mesh.ARRAY_FORMAT_VERTEX | Mesh.ARRAY_FORMAT_TEX_UV | Mesh.ARRAY_FORMAT_COLOR | Mesh.ARRAY_FLAG_USE_2D_VERTICES)
+	var mat := ShaderMaterial.new()
+	mat.shader = load("res://shaders/river.gdshader")
+	mat.set_shader_parameter("river_color", COLOR)
+	mat.set_shader_parameter("min_px", MIN_PX)
+	material = mat
+	queue_redraw()
 
 
 ## Média móvel de 3 pontos (as pontas ficam onde estão: ligam com outros rios e com o mar).
@@ -53,18 +86,6 @@ static func _chaikin(p: PackedVector2Array) -> PackedVector2Array:
 	return out
 
 
-func _process(_d: float) -> void:
-	var xf := get_canvas_transform()
-	if xf != _last_xform:
-		_last_xform = xf
-		queue_redraw()
-
-
 func _draw() -> void:
-	if camera == null:
-		return
-	var z := camera.zoom.x
-	var view := Rect2(camera.screen_to_world(Vector2.ZERO), get_viewport_rect().size / z)
-	for l in lines:
-		if view.intersects(l["rect"]):
-			draw_polyline(l["pts"], COLOR, maxf(float(l["w"]), MIN_PX / z), true)
+	if _mesh:
+		draw_mesh(_mesh, null)

@@ -47,6 +47,8 @@ func setup(m: MapView) -> void:
 	for r in _ribbons:
 		r.queue_free()
 	_ribbons.clear()
+	_meshes.clear()
+	_alpha_keys.clear()
 	var items: Array = map.gfx_info.get("mapitems", [])
 	_tex = map.gfx_texture("mapitems/trade_route_arrow.png") if "trade_route_arrow" in items else null
 	_normal = map.gfx_texture("mapitems/trade_route_arrow_normal.png") if "trade_route_arrow_normal" in items else null
@@ -141,43 +143,75 @@ func _alphas(i: int) -> PackedFloat32Array:
 	return out
 
 
-func _draw_ribbon(rb: Node2D, i: int) -> void:
+## Fita da rota `i` como malha pronta (ArrayMesh com dois triângulos por trecho, sem triangular polígono a
+## polígono — antes cada quadro novo da rota custava até ~1 s com centenas de rotas e dava "triangulation
+## failed"); refeita só quando o alfa da Terra Incógnita da rota muda (`_on_view_changed`).
+var _meshes := {}          # i -> ArrayMesh
+var _alpha_keys := {}      # i -> alfas usados na malha
+
+
+func _build_mesh(i: int) -> ArrayMesh:
 	var pts: PackedVector2Array = _routes[i][0]
 	var n := pts.size()
 	if n < 2:
-		return
+		return null
 	var al := _alphas(i)
+	_alpha_keys[i] = al
 	var half := ROUTE_INFO_Y * 2.5
 	var dist := PackedFloat32Array([0.0])
 	for k in range(1, n):
 		dist.append(dist[k - 1] + pts[k].distance_to(pts[k - 1]))
-	var mat := rb.material as ShaderMaterial
-	mat.set_shader_parameter("total_len", dist[n - 1])
-	if map.mat:
-		mat.set_shader_parameter("light_dir", map.mat.get_shader_parameter("light_dir"))
-	var left := PackedVector2Array()
-	var right := PackedVector2Array()
+	var verts := PackedVector2Array()
+	var uvs := PackedVector2Array()
+	var cols := PackedColorArray()
+	var idx := PackedInt32Array()
 	for k in n:
 		var d := Vector2.ZERO
 		if k > 0:
 			d += (pts[k] - pts[k - 1]).normalized()
 		if k < n - 1:
 			d += (pts[k + 1] - pts[k]).normalized()
-		var nrm := Vector2(-d.y, d.x).normalized() * half
-		left.append(pts[k] + nrm)
-		right.append(pts[k] - nrm)
-	for k in n - 1:
-		var a0 := Color(1, 1, 1, al[k] if k < al.size() else 1.0)
-		var a1 := Color(1, 1, 1, al[k + 1] if k + 1 < al.size() else 1.0)
-		rb.draw_polygon(PackedVector2Array([left[k], left[k + 1], right[k + 1], right[k]]),
-				PackedColorArray([a0, a1, a1, a0]),
-				PackedVector2Array([Vector2(dist[k], 0), Vector2(dist[k + 1], 0), Vector2(dist[k + 1], 1),
-				Vector2(dist[k], 1)]))
+		var nrm := Vector2(-d.y, d.x).normalized() * half if d != Vector2.ZERO else Vector2(0, half)
+		var c := Color(1, 1, 1, al[k] if k < al.size() else 1.0)
+		verts.append(pts[k] + nrm)
+		uvs.append(Vector2(dist[k], 0))
+		cols.append(c)
+		verts.append(pts[k] - nrm)
+		uvs.append(Vector2(dist[k], 1))
+		cols.append(c)
+		if k > 0:
+			var a := (k - 1) * 2
+			idx.append_array([a, a + 2, a + 3, a, a + 3, a + 1])
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = verts
+	arr[Mesh.ARRAY_TEX_UV] = uvs
+	arr[Mesh.ARRAY_COLOR] = cols
+	arr[Mesh.ARRAY_INDEX] = idx
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], {},
+			Mesh.ARRAY_FORMAT_VERTEX | Mesh.ARRAY_FORMAT_TEX_UV | Mesh.ARRAY_FORMAT_COLOR | Mesh.ARRAY_FLAG_USE_2D_VERTICES)
+	var mat := _ribbons[i].material as ShaderMaterial
+	mat.set_shader_parameter("total_len", dist[n - 1])
+	return mesh
+
+
+func _draw_ribbon(rb: Node2D, i: int) -> void:
+	if not _meshes.has(i):
+		_meshes[i] = _build_mesh(i)
+	var mat := rb.material as ShaderMaterial
+	if map.mat:
+		mat.set_shader_parameter("light_dir", map.mat.get_shader_parameter("light_dir"))
+	if _meshes[i]:
+		rb.draw_mesh(_meshes[i], null)
 
 
 func _on_view_changed() -> void:
-	for rb in _ribbons:
-		rb.queue_redraw()
+	for i in _ribbons.size():
+		if _meshes.has(i) and _alphas(i) == _alpha_keys.get(i, PackedFloat32Array()):
+			continue                  # a Terra Incógnita da rota não mudou
+		_meshes.erase(i)
+		_ribbons[i].queue_redraw()
 
 
 func _center(pid: int) -> Vector2:
