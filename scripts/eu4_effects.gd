@@ -51,6 +51,7 @@ var rebel_context := {}           # Rebels define ao rodar demands_enforced_effe
 var day := 0                      # dias desde o início (para as durações)
 var flags := {}                   # tag -> {flag: dia}
 var global_flags := {}            # flag -> dia
+var prov_mods_until := {}          # pid -> {nome: dia em que acaba} (add_province_modifier com duration)
 var province_flags := {}          # pid -> {flag: dia} (set_province_flag; condições has/had_province_flag)
 var variables := {}               # "TAG" ou "p<pid>" -> {nome: valor} (set/change/subtract_variable; check_variable)
 const WHILE_MAX := 1000           # limite de voltas do `while` (o do motor do EU4 também para)
@@ -182,6 +183,15 @@ func add_timed_modifier(tag: String, name: String, days: int) -> void:
 
 
 func _expire() -> void:
+	for pid in prov_mods_until.keys():
+		for n in prov_mods_until[pid].keys():
+			if int(prov_mods_until[pid][n]) <= day:
+				prov_mods_until[pid].erase(n)
+				var mods: Array = map.provinces[int(pid)].get("modifiers", [])
+				mods.erase(n)
+				map.owner_version += 1
+		if prov_mods_until[pid].is_empty():
+			prov_mods_until.erase(pid)
 	for tag in country_mods:
 		for n in country_mods[tag].keys():
 			if not has_modifier(tag, n):
@@ -615,6 +625,39 @@ func _province_effect(k: String, v: Variant, pid: int, scope: Dictionary, prev: 
 			province_flags[pid][str(v)] = day
 		"clr_province_flag":
 			province_flags.get(pid, {}).erase(str(v))
+		"add_province_modifier", "add_permanent_province_modifier":
+			# { name = x duration = dias } (−1 ou sem duration = para sempre); o nome entra em p["modifiers"],
+			# onde ficam os do histórico (somados por MapView.building_mod em impostos, produção, comércio...)
+			if not (v is Array):
+				return false
+			var name := ""
+			var dur := -1
+			for kv in v:
+				match str(kv[0]):
+					"name":
+						name = str(kv[1])
+					"duration":
+						dur = int(_num(kv[1]))
+			if name == "":
+				return false
+			var mods: Array = p.get("modifiers", [])
+			if not (name in mods):
+				mods.append(name)
+			p["modifiers"] = mods
+			if dur >= 0 and k == "add_province_modifier":
+				if not prov_mods_until.has(pid):
+					prov_mods_until[pid] = {}
+				prov_mods_until[pid][name] = day + dur
+			elif prov_mods_until.has(pid):
+				prov_mods_until[pid].erase(name)
+			map.owner_version += 1          # economia/comércio refazem as contas
+		"remove_province_modifier":
+			var mods2: Array = p.get("modifiers", [])
+			if str(v) in mods2:
+				mods2.erase(str(v))
+				map.owner_version += 1
+			if prov_mods_until.has(pid):
+				prov_mods_until[pid].erase(str(v))
 		"add_core":
 			var t := _who(v, scope, prev, root, from)
 			if t != "":
@@ -959,7 +1002,7 @@ func _line(k: String, v: Variant, scope: Dictionary, root: String, from: String)
 			return Loc.t("MISSIONS_SWAPPED", "Novas missões")
 		"custom_tooltip":
 			return Loc.scope_names(Loc.raw(s, "").replace("[Root.GetName]", _cname(tag)))
-		"add_country_modifier", "add_ruler_modifier":
+		"add_country_modifier", "add_ruler_modifier", "add_province_modifier", "add_permanent_province_modifier":
 			var name := ""
 			var dur := -1
 			for kv in v if v is Array else []:
@@ -971,13 +1014,16 @@ func _line(k: String, v: Variant, scope: Dictionary, root: String, from: String)
 			if dur >= 0 and clock:
 				var dd := eu4_date_after(clock.year, clock.month, clock.day, dur)
 				time = Loc.rich("MODIFIER_ADDED_TIME_DATE", {"DATE": Loc.date(dd[0], dd[1], dd[2])}, "até $DATE|Y$")
-			var txt := Loc.rich("MODIFIER_ADDED", {"WHERE": _cname(tag), "WHAT": Loc.t(name, Eu4Importer.pretty_key(name)),
+			var where := str(map.provinces[int(scope["pid"])]["name"]) if scope.has("pid") and int(scope["pid"]) >= 0 else _cname(tag)
+			if k == "add_permanent_province_modifier":
+				time = Loc.t("MODIFIER_ADDED_TIME_FOREVER", "até o fim do jogo")
+			var txt := Loc.rich("MODIFIER_ADDED", {"WHERE": where, "WHAT": Loc.t(name, Eu4Importer.pretty_key(name)),
 					"TIME": time, "EFFECT": "\n".join(modifier_lines(name))},
 					"$WHERE$ recebe '$WHAT|Y$' $TIME$, com os efeitos:\n$EFFECT$")
 			if _mod_religious(name):
 				txt += "\n" + Loc.raw("ONLY_RELIGIOUS_MODIFIER", "§YEste modificador some quando a religião do Estado muda.§!")
 			return txt + "\n"           # MODIFIER_ADDED termina com uma linha em branco
-		"remove_country_modifier":
+		"remove_country_modifier", "remove_province_modifier":
 			return Loc.t("DONT_HAVE_THE_MODIFIER", "Perde o modificador ") + Eu4Triggers.y(Loc.t(s, Eu4Importer.pretty_key(s)))
 		"add_accepted_culture":
 			return Loc.rich("ADD_ACCEPTED_CULTURE", {"NEW": Loc.t(s, s)}, "Aceita a cultura §Y$NEW$§!.")
