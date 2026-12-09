@@ -75,7 +75,25 @@ func local_mod(pid: int, key: String) -> float:
 func slots(pid: int) -> int:
 	var p: Dictionary = map.provinces[pid]
 	return mini(MAX_SLOTS, int(floor(BASE_SLOTS + SLOTS_PER_DEV * float(p["development"]) \
-			+ local_mod(pid, "allowed_num_of_buildings"))))
+			+ local_mod(pid, "allowed_num_of_buildings") + terrain_slots(pid))))
+
+
+var _terrain_slots = null          # nome eu4 do terreno -> allowed_num_of_buildings (map/terrain.txt)
+
+## Vagas extras do terreno (no EU4 farmlands, grasslands e drylands dão +1: map/terrain.txt).
+func terrain_slots(pid: int) -> float:
+	if _terrain_slots == null:
+		_terrain_slots = {}
+		var tree = Eu4Data.folder("map").get("terrain", [])
+		for top in (tree if tree is Array else []):
+			if top is Array and top.size() == 2 and top[0] == "categories" and top[1] is Array:
+				for cat in top[1]:
+					if cat is Array and cat.size() == 2 and cat[1] is Array:
+						for kv in cat[1]:
+							if kv is Array and kv.size() == 2 and kv[0] == "allowed_num_of_buildings":
+								_terrain_slots[str(cat[0])] = float(kv[1])
+	var t: Dictionary = map.terrains.get(map.provinces[pid].get("terrain", ""), {})
+	return float(_terrain_slots.get(str(t.get("eu4", "")), 0.0))
 
 
 ## Vagas ocupadas: cada construção ocupa uma (as que se substituem já saíram da lista);
@@ -220,7 +238,7 @@ func dev_cost(tag: String, pid: int) -> int:
 	for d in range(10, dev + 1):            # 3% por ponto acima de 9, dobrando a cada 10
 		scaled += DEV_SCALED * float(1 + (d - 10) / 10)
 	var terr := float(map.terrains.get(p.get("terrain", ""), {}).get("local_development_cost", 0.0))
-	var mod := power.modifier(tag, "development_cost") + terr + local_mod(pid, "local_development_cost") + scaled
+	var mod := power.power_cost(tag, "development_cost") + terr + local_mod(pid, "local_development_cost") + scaled
 	return maxi(1, roundi(DEV_BASE_COST * maxf(0.1, 1.0 + mod)))
 
 
@@ -231,7 +249,8 @@ func can_develop(tag: String, pid: int, kind: String) -> bool:
 
 
 ## +1 de imposto/produção/efetivo na província, pagando com os pontos de monarca da categoria.
-func develop(tag: String, pid: int, kind: String) -> bool:
+## `refresh` falso deixa para quem chama refazer as contas uma vez (`province_changed`), como a IA.
+func develop(tag: String, pid: int, kind: String, refresh := true) -> bool:
 	if not can_develop(tag, pid, kind):
 		return false
 	var p: Dictionary = map.provinces[pid]
@@ -239,13 +258,19 @@ func develop(tag: String, pid: int, kind: String) -> bool:
 	power.state[tag]["points"][cat] -= dev_cost(tag, pid)
 	p[DEV_KINDS[kind][0]] = int(p.get(DEV_KINDS[kind][0], 0)) + 1
 	p["development"] = int(p["development"]) + 1
+	p["times_improved"] = int(p.get("times_improved", 0)) + 1      # condição num_of_times_improved
 	power.notify(tag)
-	_province_changed(tag)
+	if refresh:
+		_province_changed(tag)
 	return true
 
 
 # ------------------------------------------------------------------
 ## Renda, comércio e o desenvolvimento total são refeitos (como numa troca de dono).
+func province_changed(tag: String) -> void:
+	_province_changed(tag)
+
+
 func _province_changed(tag: String) -> void:
 	map.owner_version += 1
 	economy._recount()

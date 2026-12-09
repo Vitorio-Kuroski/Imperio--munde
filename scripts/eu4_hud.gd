@@ -7,7 +7,10 @@ extends Control
 
 signal shield_pressed
 signal build_pressed                 # botão "construir" (martelo e espada) sob o escudo
+signal reforms_pressed               # botão das reformas de governo (coroa) ao lado do escudo
 signal zoom_requested(factor: float)
+signal save_requested                 # botão do menu (menu_button): salva a partida
+signal minimap_pressed(frac: Vector2)   # ponto do minimapa (0–1 em x e y): o main centraliza a câmera ali
 
 ## Botões custom_mapmode_N do minimappanel.gui -> modo de mapa e sprite do EU4.
 const MAPMODES := [[MapView.MapMode.POLITICO, "GFX_mapmode_political"], [MapView.MapMode.TERRENO, "GFX_mapmode_terrain"],
@@ -16,16 +19,18 @@ const MAPMODES := [[MapView.MapMode.POLITICO, "GFX_mapmode_political"], [MapView
 		[MapView.MapMode.REGIOES, "GFX_mapmode_areas"], [MapView.MapMode.INSTITUICOES, "GFX_mapmode_institutions"],
 		[MapView.MapMode.DIPLOMACIA, "GFX_mapmode_diplomatic"]]
 ## Elementos dos .gui sem equivalente no jogo (ainda): ficam escondidos.
-const HIDDEN := ["player_shield_glow", "great_power_button_base", "great_power_button", "government_reforms_button_base",
-		"government_reforms_progress", "government_reforms_button", "powerprojection_topbar",
+const HIDDEN := ["player_shield_glow", "great_power_button_base", "great_power_button", "powerprojection_topbar",
 		"liberty_desire_topbar", "alerts_parent", "hotkey_assign_parent", "timeline_controls", "mapmode_list_window",
 		"mapmode_item", "add_mapmode_item", "icon_dev", "text_dev", "icon_meritocracy", "text_meritocracy", "icon_leg",
 		"text_leg", "icon_rep", "text_rep", "icon_unity", "text_unity", "current_age_button", "age_icon", "age_title",
-		"button_nextsong", "button_timeline", "button_achievements", "button_outliner", "history_button",
-		"menubar_modifiers_button", "menu_button", "ledger_button", "button_goto", "button_pick_shortcut", "closebutton",
-		"OPENbutton", "category_button_political", "category_button_map", "category_button_geographical",
-		"category_button_economical", "custom_mapmode_overlay", "custom_mapmode_10", "brown_bg", "topbar_1",
+		"button_nextsong", "button_timeline", "button_achievements", "button_outliner", "closebutton",
+		"custom_mapmode_overlay", "custom_mapmode_10", "brown_bg", "topbar_1",
 		"topbar_2", "topbar_3"]
+
+## Botões da faixa do minimapa que o jogo ainda não tem: aparecem apagados (cinza), como no EU4.
+const TODO_BUTTONS := ["history_button", "menubar_modifiers_button", "ledger_button", "button_goto",
+		"button_pick_shortcut", "OPENbutton", "category_button_political", "category_button_map",
+		"category_button_geographical", "category_button_economical"]
 
 var gui: Eu4Gui
 var map: MapView
@@ -35,7 +40,13 @@ var economy: Economy
 var religion: Religion             # opcional (missionários na barra)
 var manpower: Manpower             # opcional (efetivo na barra)
 var prestige: Prestige             # opcional (prestígio na barra)
+var stability: Stability           # opcional (estabilidade na barra)
+var war_exhaustion: WarExhaustion  # opcional (a topbar.gui não tem o cansaço: vai na dica da estabilidade)
+var legitimacy: Legitimacy         # opcional (legitimidade/tradição republicana/devoção na barra)
+var fmt_mods: Callable              # formata efeitos (dica da corrupção)
 var player := ""
+var view_rect: Callable              # () -> Rect2 da câmera em frações do mapa (retângulo no minimapa)
+var _minimap: Control
 var _flag_tag := ""
 var _dev_version := -1
 var _dev := {}                     # tag -> desenvolvimento total (refeito quando um dono muda)
@@ -54,10 +65,17 @@ func setup(g: Eu4Gui, m: MapView, c: GameClock, pw: MonarchPower, eco: Economy) 
 		var c2 := g.build(w)
 		if c2 == null:
 			return false
+		if w == "minimap_panel":
+			_build_minimap()             # moldura e mapa por baixo dos botões
 		add_child(c2)
 	for n in HIDDEN:
 		if g.nodes.has(n):
 			g.nodes[n].hide()
+	for n in TODO_BUTTONS:
+		var tb := _node(n) as BaseButton
+		if tb:
+			Eu4Gui.set_enabled(tb, false)
+			tb.tooltip_text = Loc.s("Ainda não existe neste jogo", "Not in this game yet")
 	_text("pause_banner_text", Loc.t("CORE_PAUSED", "Pausado"))
 	var shield := _node("player_shield") as Eu4Gui.Button2
 	if shield:
@@ -67,10 +85,23 @@ func setup(g: Eu4Gui, m: MapView, c: GameClock, pw: MonarchPower, eco: Economy) 
 	if bb:
 		bb.pressed.connect(func(): build_pressed.emit())
 		bb.tooltip_text = Loc.t("MACRO_OPEN_INTERFACE_TOOLTIP", "Construir: construções, desenvolvimento e missionários")
+	# reformas de governo: base + anel (verde = progresso, vermelho = fundo; o progresso das reformas
+	# ainda não existe, fica vazio) + o botão, cuja textura é só um disco branco (máscara do clique)
+	var rb := _node("government_reforms_button") as BaseButton
+	if rb:
+		rb.self_modulate = Color(1, 1, 1, 0)
+		rb.pressed.connect(func(): reforms_pressed.emit())
+		rb.tooltip_text = Loc.s("Reformas de governo (abre a aba Governo)", "Government reforms (opens the Government tab)")
+	var rp := _node("government_reforms_progress") as Eu4Gui.Progress
+	if rp:
+		rp.set_value(0.0)
+		rp.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_button("button_pause", clock.toggle_pause, Loc.s("Pausar / continuar (espaço)", "Pause / resume (space)"))
 	_button("speed_indicator", clock.toggle_pause, Loc.t("PW_SPEED", "Velocidade"))
 	_button("button_speedup", func(): clock.set_speed(clock.speed + 1), Loc.s("Mais rápido (+)", "Faster (+)"))
 	_button("button_speeddown", func(): clock.set_speed(clock.speed - 1), Loc.s("Mais devagar (−)", "Slower (−)"))
+	_button("menu_button", func(): save_requested.emit(),
+			Loc.t("SAVE", "Salvar") + Loc.s(" (o menu do EU4 ainda não existe: salva direto)", " (the EU4 menu is not in yet: saves directly)"))
 	_button("zoom_in", func(): zoom_requested.emit(1.25), Loc.t("ZOOM_IN", "Aproximar"))
 	_button("zoom_out", func(): zoom_requested.emit(0.8), Loc.t("ZOOM_OUT", "Afastar"))
 	for i in MAPMODES.size():
@@ -95,6 +126,7 @@ func setup(g: Eu4Gui, m: MapView, c: GameClock, pw: MonarchPower, eco: Economy) 
 	_tip("icon_missionary", Loc.t("HINT_MISSIONARY_TITLE", "Missionários"))
 	_tip("icon_manpower", Loc.t("HINT_MANPOWER_TITLE", "Efetivo"))
 	_tip("icon_prestige", Loc.t("HINT_PRESTIGE_TITLE", "Prestígio"))
+	_tip("icon_stability", Loc.t("HINT_STABILITY_TITLE", "Estabilidade"))
 	_tip("icon_merchant", Loc.t("HINT_MERCHANT_TITLE", "Mercadores"))
 	_tip("icon_settler", Loc.t("HINT_COLONIST_TITLE", "Colonos"))
 	_tip("icon_diplomat", Loc.t("HINT_DIPLOMAT_TITLE", "Diplomatas"))
@@ -116,6 +148,15 @@ func _tip(n: String, t: String) -> void:
 	var c := _node(n)
 	if c:
 		c.tooltip_text = t
+
+
+## Dica calculada só quando o mouse chega (Eu4Tooltip, meta "tooltip_call"): a barra é refeita todo dia e
+## montar as dicas de estabilidade, prestígio, corrupção... a cada dia custava ~10 ms.
+func _lazy_tip(n: String, f: Callable) -> void:
+	var c := _node(n)
+	if c:
+		c.tooltip_text = ""
+		c.set_meta("tooltip_call", f)
 
 
 func _button(n: String, f: Callable, tip: String) -> void:
@@ -157,12 +198,14 @@ func refresh() -> void:
 			_text(n, "")
 		return
 	_text("text_gold", str(int(economy.money(player))))
-	_tip("text_gold", Loc.s("Saldo: %s ducados/mês · %d empréstimo(s) · inflação %s%%%s",
+	var pl := player
+	_lazy_tip("text_gold", func(): return Loc.s("Saldo: %s ducados/mês · %d empréstimo(s) · inflação %s%%%s",
 			"Balance: %s ducats/month · %d loan(s) · inflation %s%%%s") % [
-			AdvisorsWindow._n(economy.balance(player), true), economy.loan_count(player),
-			AdvisorsWindow._n(economy.inflation_of(player)),
-			Loc.s(" · EM FALÊNCIA", " · BANKRUPT") if economy.is_bankrupt(player) else ""])
+			AdvisorsWindow._n(economy.balance(pl), true), economy.loan_count(pl),
+			AdvisorsWindow._n(economy.inflation_of(pl)),
+			Loc.s(" · EM FALÊNCIA", " · BANKRUPT") if economy.is_bankrupt(pl) else ""])
 	_text("text_corruption", AdvisorsWindow._n(economy.corruption_of(player)))
+	_lazy_tip("text_corruption", func(): return economy.corruption_tooltip(pl, fmt_mods))
 	for cat in ["adm", "dip", "mil"]:
 		_text("text_" + cat.to_upper(), str(power.points(player, cat)))
 	# ainda não simulados no jogo
@@ -171,11 +214,31 @@ func refresh() -> void:
 		_text(n, "—")
 	if manpower:          # efetivo atual (dica: máximo e recuperação por mês)
 		_text("text_manpower", Manpower.fmt(manpower.of(player)))
-		_tip("text_manpower", Loc.s("Efetivo: %s de %s (+%s por mês)", "Manpower: %s of %s (+%s per month)") % [
-				Manpower.fmt(manpower.of(player)), Manpower.fmt(manpower.max_of(player)), Manpower.fmt(manpower.monthly(player))])
+		_lazy_tip("text_manpower", func(): return Loc.s("Efetivo: %s de %s (+%s por mês)", "Manpower: %s of %s (+%s per month)") % [
+				Manpower.fmt(manpower.of(pl)), Manpower.fmt(manpower.max_of(pl)), Manpower.fmt(manpower.monthly(pl))])
+	# legitimidade (monarquias e tribais), tradição republicana ou devoção: só o do governo do país
+	var gk := legitimacy.kind(player) if legitimacy else ""
+	for k in Legitimacy.HUD:
+		for n in Legitimacy.HUD[k]:
+			var c := _node(n)
+			if c:
+				c.visible = k == gk
+	if gk != "":
+		var names: Array = Legitimacy.HUD[gk]
+		_text(names[1], str(roundi(legitimacy.of(player))))
+		_lazy_tip(names[1], func(): return legitimacy.tooltip(pl))
+		_lazy_tip(names[0], func(): return legitimacy.tooltip(pl))
+	if stability:         # estabilidade (dica: custo de aumentar e efeitos)
+		_text("text_stability", Stability.fmt(stability.of(player)))
+		_lazy_tip("text_stability", func():
+			var tip := stability.tooltip(pl)
+			if war_exhaustion and war_exhaustion.of(pl) > 0.0:
+				tip += "\n" + Loc.t("WEXTITLE", "Cansaço de guerra") + ": %s/%d" % [
+						WarExhaustion.fmt(war_exhaustion.of(pl)), roundi(war_exhaustion.max_value())]
+			return tip)
 	if prestige:          # prestígio (dica: mudança por ano e efeitos)
 		_text("text_prestige", str(roundi(prestige.of(player))))
-		_tip("text_prestige", prestige.tooltip(player))
+		_lazy_tip("text_prestige", func(): return prestige.tooltip(pl))
 	# enviados como no EU4: livres/total (mercadores, colonos, diplomatas, missionários)
 	var base: Dictionary = map.trade_rules.get("base_values", {})
 	var tv: Trade = map.trade_view
@@ -206,3 +269,81 @@ func refresh() -> void:
 			rank += 1
 	_text("text_score", str(mine))
 	_text("text_score_rank", (Loc.s("%dº", "#%d")) % rank)
+
+
+# ------------------------------------------------------------------ minimapa
+## Minimapa do EU4 (menubar.gui): minimap_bg (GFX_minimap_bg, em (−319, −221)) e minimap_pic (GFX_minimap,
+## em (−276, −145), tamanho minimap_size 268 × 98), presos ao canto inferior direito da tela como o EU4 os
+## põe. Clicar ou arrastar na imagem leva a câmera ao ponto; o retângulo mostra o que a câmera vê.
+## APROXIMAÇÃO: o EU4 pinta por cima (motor) as terras do jogador, amigos e inimigos (MINIMAP_*_COLOR);
+## aqui fica só a imagem do minimap.dds.
+func _build_minimap() -> void:
+	if not gui.sprites.has("GFX_minimap_bg") or not gui.sprites.has("GFX_minimap"):
+		return
+	var root := Control.new()
+	root.name = "minimap_root"
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(root)
+	var bg := Eu4Gui.Icon.new()
+	bg.set_sprite(gui, "GFX_minimap_bg")
+	_corner(bg, Vector2(-319, -221))
+	root.add_child(bg)
+	var pic := _MinimapPic.new()
+	pic.hud = self
+	pic.set_sprite(gui, "GFX_minimap")
+	pic.mouse_filter = Control.MOUSE_FILTER_STOP
+	pic.tooltip_text = Loc.s("Minimapa: clique para ir ao lugar", "Minimap: click to go there")
+	_corner(pic, Vector2(-276, -145))
+	root.add_child(pic)
+	_minimap = pic
+
+
+func _corner(c: Control, pos: Vector2) -> void:
+	var sz := c.size
+	c.anchor_left = 1.0
+	c.anchor_top = 1.0
+	c.anchor_right = 1.0
+	c.anchor_bottom = 1.0
+	c.offset_left = pos.x
+	c.offset_top = pos.y
+	c.offset_right = pos.x + sz.x
+	c.offset_bottom = pos.y + sz.y
+
+
+func _process(_d: float) -> void:
+	if _minimap and _minimap.is_visible_in_tree():
+		_minimap.queue_redraw()
+
+
+class _MinimapPic extends Eu4Gui.Icon:
+	var hud: Eu4Hud
+	var _drag := false
+
+	func _gui_input(e: InputEvent) -> void:
+		if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT:
+			_drag = e.pressed
+			if e.pressed:
+				_go(e.position)
+			accept_event()
+		elif e is InputEventMouseMotion and _drag:
+			_go(e.position)
+			accept_event()
+		elif e is InputEventScreenTouch or e is InputEventScreenDrag:
+			_go(e.position)
+			accept_event()
+
+	func _go(p: Vector2) -> void:
+		hud.minimap_pressed.emit((p / size).clamp(Vector2.ZERO, Vector2.ONE))
+
+	func _has_point(p: Vector2) -> bool:
+		return Rect2(Vector2.ZERO, size).has_point(p)
+
+	func _draw() -> void:
+		if not hud.view_rect.is_valid():
+			return
+		var r: Rect2 = hud.view_rect.call()
+		var a := (r.position * size).clamp(Vector2.ZERO, size)
+		var b := ((r.position + r.size) * size).clamp(Vector2.ZERO, size)
+		if b.x > a.x and b.y > a.y:
+			draw_rect(Rect2(a, b - a), Color(1, 1, 1, 0.9), false, 1.0)

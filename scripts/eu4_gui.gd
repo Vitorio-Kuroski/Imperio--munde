@@ -14,10 +14,35 @@ const ANCHORS := {"upper_left": Vector2(0, 0), "upper_right": Vector2(1, 0), "lo
 		"center_down": Vector2(0.5, 1), "center_left": Vector2(0, 0.5), "center_right": Vector2(1, 0.5),
 		"left": Vector2(0, 0.5), "right": Vector2(1, 0.5)}
 
+## Cores do texto do EU4 nas telas quando o gui.json é antigo (sem textcolors): os valores da fonte
+## vic_18 em interface/core.gfx. O normal é ler `text_color`.
+const TEXT_GREEN := Color8(44, 171, 50)
+const TEXT_RED := Color8(181, 61, 61)
+const TEXT_YELLOW := Color8(219, 203, 71)
+
+
+## Cores do texto (§X) da fonte `font_name` (as textcolors dela por cima da tabela global de
+## core.gfx), como Color: {"R": Color, ...}. `global_first` = a tabela global ganha (dicas).
+func text_colors(font_name := "vic_18", global_first := false) -> Dictionary:
+	var out := {}
+	var own: Dictionary = font_defs.get(font_name, {}).get("textcolors", {})
+	for src in ([own, textcolors] if global_first else [textcolors, own]):
+		for k in src:
+			var c: Array = src[k]
+			if c.size() >= 3:
+				out[k] = Color8(int(c[0]), int(c[1]), int(c[2]))
+	return out
+
+
+## Cor §X do texto das telas (fonte vic_18), com a de reserva se o gui.json não tiver as cores.
+func text_color(letter: String, fallback: Color = Color.WHITE) -> Color:
+	return text_colors().get(letter, fallback)
+
 var dir := ""
 var files := {}                     # nome do .gui -> árvore [[chave, valor]]
 var sprites := {}                   # nome -> {kind, texture, texture2?, frames?, border?, size?}
-var font_defs := {}                 # nome -> {fnt, page, color}
+var font_defs := {}                 # nome -> {fnt, page, color, textcolors?}
+var textcolors := {}                # cores do texto do EU4 (core.gfx global): {"R": [255, 50, 50], ...}
 var nodes := {}                     # nome do elemento -> Control (do último build)
 ## Altura de tela usada nos blocos if_resolution dos .gui (o EU4 escolhe fundos e listas maiores
 ## pela altura da tela; as telas daqui usam o layout padrão, de 768 px, ver main._apply_gui_scale).
@@ -40,6 +65,7 @@ static func open(gui_dir: String) -> Eu4Gui:
 	g.dir = gui_dir
 	g.files = d["files"]
 	g.sprites = d.get("sprites", {})
+	g.textcolors = d.get("textcolors", {})
 	g.font_defs = d.get("fonts", {})
 	return g
 
@@ -217,20 +243,29 @@ func style_label(l: Label, font_name: String) -> void:
 
 
 # ------------------------------------------------------------------ montagem
-## Bloco windowType com esse nome em qualquer .gui carregado ([] se não houver).
+## Bloco windowType com esse nome em qualquer .gui carregado ([] se não houver). Em cache: a busca
+## varre todos os .gui (~16 ms) e as listas a faziam a cada linha (40 linhas = ~650 ms ao abrir uma aba).
+var _window_cache := {}
+
+
 func find_window(name: String) -> Array:
+	if _window_cache.has(name):
+		return _window_cache[name]
+	var found: Array = []
 	for f in files:
 		var w := _find(files[f], name)
 		if not w.is_empty():
-			return w
-	return []
+			found = w
+			break
+	_window_cache[name] = found
+	return found
 
 
 func _find(items: Array, name: String) -> Array:
 	for kv in items:
 		if kv[1] is Array:
 			var k := (kv[0] as String).to_lower()
-			if k == "windowtype" and _val(kv[1], "name") == name:
+			if (k == "windowtype" or k == "eu3dialogtype") and _val(kv[1], "name") == name:
 				return kv[1]
 			var r := _find(kv[1], name)
 			if not r.is_empty():
@@ -263,6 +298,38 @@ func build(name: String) -> Control:
 	if w.is_empty():
 		return null
 	return _element("windowtype", w)
+
+
+## Monta um elemento de qualquer tipo (botão, ícone, janela...) pelo nome, procurando em todos os
+## .gui carregados, ou só em `file` (nome do .gui sem extensão) — nomes como "shield" se repetem.
+func build_element(name: String, file := "") -> Control:
+	var key := name + "|" + file
+	if not _element_cache.has(key):       # a busca varre os .gui: em cache como a de find_window
+		var found: Array = []
+		for f in files:
+			if file != "" and f != file:
+				continue
+			var e := _find_any(files[f], name)
+			if not e.is_empty():
+				found = e
+				break
+		_element_cache[key] = found
+	var e2: Array = _element_cache[key]
+	return _element((e2[0] as String).to_lower(), e2[1]) if not e2.is_empty() else null
+
+
+var _element_cache := {}
+
+
+func _find_any(items: Array, name: String) -> Array:
+	for kv in items:
+		if kv[1] is Array:
+			if _val(kv[1], "name") == name and (kv[0] as String).to_lower().ends_with("type"):
+				return kv
+			var r := _find_any(kv[1], name)
+			if not r.is_empty():
+				return r
+	return []
 
 
 ## Barra de rolagem vertical com os sprites do EU4 (setas, trilho e arrastador).
@@ -383,7 +450,7 @@ func _element(kind: String, items: Array) -> Control:
 	var name := str(_val(items, "name", ""))
 	var c: Control = null
 	match kind:
-		"windowtype", "containerwindowtype":
+		"windowtype", "containerwindowtype", "eu3dialogtype":   # eu3dialogtype = diálogo (DeclareWarDialog)
 			c = Control.new()
 			c.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			if _yes(items, "fullscreen"):
@@ -412,7 +479,7 @@ func _element(kind: String, items: Array) -> Control:
 			ic.scale = Vector2(sc, sc) if sc > 0.0 else Vector2.ONE
 			c = ic
 			_place(c, items, ic.custom_minimum_size)
-		"guibuttontype", "buttontype", "checkboxtype":
+		"guibuttontype", "buttontype", "checkboxtype", "shieldtype":   # shieldtype = escudo do país (set_flag)
 			var spr := str(_val(items, "quadtexturesprite", _val(items, "spritetype", "")))
 			var b := Button2.new()
 			if sprites.has(spr):
@@ -608,17 +675,28 @@ class Progress extends Control:
 		add_child(_fill)
 		set_value(0.0)
 
+	## Barra vertical (progressbarType com horizontal = no, ex.: moral no cartão do exército):
+	## enche de baixo para cima. O .gfx guarda isso, mas os importadores não; quem usa liga.
+	var vertical := false
+
 	func set_value(r: float) -> void:
 		r = clampf(r, 0.0, 1.0)
 		if _tex == null:
 			return
 		var at := AtlasTexture.new()
 		at.atlas = _tex
-		at.region = Rect2(0, 0, maxf(1.0, _tex.get_width() * r), _tex.get_height())
+		var w := _tex.get_width()
+		var h := _tex.get_height()
+		if vertical:
+			at.region = Rect2(0, h * (1.0 - r), w, maxf(1.0, h * r))
+			_fill.position = Vector2(0, custom_minimum_size.y * (1.0 - r))
+			_fill.size = Vector2(custom_minimum_size.x, custom_minimum_size.y * r)
+		else:
+			at.region = Rect2(0, 0, maxf(1.0, w * r), h)
+			_fill.position = Vector2.ZERO
+			_fill.size = Vector2(custom_minimum_size.x * r, custom_minimum_size.y)
 		_fill.texture = at
 		_fill.visible = r > 0.0
-		_fill.position = Vector2.ZERO
-		_fill.size = Vector2(custom_minimum_size.x * r, custom_minimum_size.y)
 
 
 ## Barra deslizante do EU4 (scrollbarType horizontal): setas nas pontas, trilho e o botão na
@@ -756,9 +834,63 @@ class Button2 extends TextureButton:
 			mouse_entered.connect(_hover.bind(true))
 			mouse_exited.connect(_hover.bind(false))
 
+	## Apagado em cinza (Effect Disable/Greyed* do buttonstate.shader), por quem usa o botão.
+	var greyed := false:
+		set(v):
+			greyed = v
+			_state()
+
+	var _over := false
+	var _state_mat: ShaderMaterial
+
 	func _hover(on: bool) -> void:
-		if texture_hover == null:
-			self_modulate = Color(1.25, 1.2, 1.1) if on and not disabled else Color.WHITE
+		_over = on
+		_state()
+
+	## Estado como o gfx/FX/buttonstate.shader do EU4: mouse em cima +0,1, apertado −0,1 (só nos
+	## botões sem quadro próprio de mouse/apertado), cinza quando `greyed`.
+	func _state() -> void:
+		if not button_down.is_connected(_state):
+			button_down.connect(_state)
+			button_up.connect(_state)
+		var add := 0.0
+		if texture_hover == null and not disabled:
+			add = (-0.1 if is_pressed() else 0.1) if _over else 0.0
+		if _flag_rect != null:              # escudo: o maskedflag.shader faz o mesmo na bandeira
+			var fm := _flag_rect.material as ShaderMaterial
+			fm.set_shader_parameter("add", add)
+			fm.set_shader_parameter("grey", greyed)
+			return
+		if add == 0.0 and not greyed:
+			if _state_mat:
+				material = null
+			return
+		if _state_mat == null:
+			_state_mat = ShaderMaterial.new()
+			_state_mat.shader = preload("res://shaders/button_state.gdshader")
+		_state_mat.set_shader_parameter("add", add)
+		_state_mat.set_shader_parameter("grey", greyed)
+		material = _state_mat
+
+
+## Botão ativo ou apagado como o EU4: o quadro "desativado" do sprite (4º) ou, sem ele, o cinza do
+## Effect Disable do gfx/FX/buttonstate.shader.
+static func set_enabled(b: BaseButton, on: bool) -> void:
+	b.disabled = not on
+	b.mouse_filter = Control.MOUSE_FILTER_PASS
+	var has_frame := b is TextureButton and (b as TextureButton).texture_disabled != null
+	b.modulate = Color.WHITE
+	b.self_modulate = Color.WHITE
+	if b is Button2:
+		(b as Button2).greyed = not on and not has_frame
+		(b as Button2)._state()
+	elif not on and not has_frame:
+		var m := ShaderMaterial.new()
+		m.shader = preload("res://shaders/button_state.gdshader")
+		m.set_shader_parameter("grey", true)
+		b.material = m
+	else:
+		b.material = null
 
 
 ## Texto de uma linha mais largo que a caixa do .gui ("116k" numa caixa de 36 px): diminui o rótulo

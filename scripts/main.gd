@@ -3,8 +3,8 @@ extends Node2D
 
 const MAP_SCALE := 1.0
 const CAM_SPEED := 900.0
-var zoom_min := 0.25
-const ZOOM_MAX := 8.0
+const EDGE_SCROLL := 2.0               # px da borda da tela em que o ponteiro move o mapa
+const PAN_GESTURE_SPEED := 8.0     # px da tela por unidade do delta do InputEventPanGesture
 
 var map: MapView
 var clock := GameClock.new()
@@ -17,9 +17,60 @@ var religion := Religion.new()
 var construction := Construction.new()
 var manpower := Manpower.new()
 var prestige := Prestige.new()
+var stability := Stability.new()
+var legitimacy := Legitimacy.new()
+var army := Army.new()
+var navy := Navy.new()                 # frotas
+var navy_layer: NavyLayer              # marcadores das frotas no mapa
+var selected_fleet := -1
+var war := War.new()
+var combat := Combat.new()
+var war_exhaustion := WarExhaustion.new()
+var tradition := Tradition.new()
+var leaders := Leaders.new()
+var succession := Succession.new()
+var cultures := Cultures.new()
+var autonomy := Autonomy.new()
+var unrest := Unrest.new()
+var rebels := Rebels.new()
+var espionage := Espionage.new()
+var liberty := Liberty.new()           # desejo de liberdade dos súditos
+var cores := Cores.new()
+var siege := Siege.new()
+var war_ai := WarAI.new()
+var cbs := CasusBelli.new()
+var estates := Estates.new()      # estamentos do EU4 (clero, nobreza, burgueses...)
+var coalition := Coalition.new()
+var discovery := Discovery.new()      # Terra Incógnita e névoa de guerra
+var rivals := Rivals.new()            # rivais (aba Diplomacia)
+var policies := Policies.new()        # políticas (aba Decisões e Políticas)
+var build_ai := BuildAI.new()           # IA que constrói e desenvolve
+var diplo_ai := DiploAI.new()           # IA diplomática (alianças, casamentos, relações)
+var declare_ai := DeclareAI.new()       # IA que declara guerra
+var country_maker := CountryMaker.new()   # países criados em jogo (libertar na paz)
+var events := Events.new()            # eventos do EU4 (events/, on_actions)
+var event_window: Eu4EventWindow     # janela do evento do EU4 (eventwindow.gui)
+var effects := Eu4Effects.new()       # efeitos do EU4 (decisões), flags e modificadores de país
+var peace := Peace.new()
+var peace_view: Eu4PeaceView        # tela de paz do EU4
+var siege_view: Eu4SiegeView        # janela de cerco do EU4
+var frontend: Eu4Frontend
+var main_menu: Eu4MainMenu          # menu principal do EU4 (primeira tela)
+var map_names: MapNames            # nomes dos países e províncias no mapa
+var eu4_gui: Eu4Gui          # tela de escolha de país do EU4 (frontend.gui)
+var army_layer: ArmyLayer          # marcadores dos exércitos no mapa
+var cursors := Eu4Cursors.new()    # cursores do mouse do EU4
+var fog_layer: FogLayer            # Terra Incógnita e névoa de guerra
+var unit_panel: Eu4UnitPanel       # painel do exército selecionado (telas do EU4)
+var selected_army := -1
+var claim_pick := ""                  # "Fabricar reivindicação": país-alvo enquanto o jogador escolhe a província
+var _press_pos := Vector2.ZERO     # onde o botão/dedo desceu (ordem de marcha só num toque, não ao arrastar)
+var _press_army := false           # o toque começou num marcador de exército
+var _dragged := false              # o botão/dedo andou mais que DRAG_THRESHOLD desde que desceu
+const DRAG_THRESHOLD := 12.0       # px da tela: abaixo disso é clique, acima é arrastar o mapa
 var diplomacy := Diplomacy.new()
 var diplo := DiploActions.new()
-var camera: Camera2D
+var camera: MapCamera
 var player_tag := ""
 
 # UI
@@ -35,6 +86,7 @@ var side_panel: PanelContainer
 var info_label: Label
 var prov_icons: HFlowContainer     # ícones da província (produto, religião, construções, instituições)
 var tooltip: MapTooltip
+var eu4_tooltip: Eu4Tooltip           # dica dos controles como a do EU4 (core.gui ToolTip)
 var eu4_hud: Eu4Hud               # interface montada com os .gui do EU4 (null sem as telas importadas)
 var province_view: Eu4ProvinceView  # tela da província do EU4 (no lugar do painel de texto)
 var country_view: Eu4CountryView    # tela do país do EU4 (no lugar do painel do país; este vira o "resumo")
@@ -44,6 +96,7 @@ var tech_window: TechWindow
 var ideas_window: IdeasWindow
 var advisors_window: AdvisorsWindow
 var start_panel: CenterContainer
+var _start_outer: VBoxContainer
 var eu4_status: Label
 var eu4_buttons: Array[Button] = []
 var importer: Eu4Importer
@@ -51,46 +104,300 @@ var import_thread: Thread
 
 
 func _ready() -> void:
+	# tela de carregamento do EU4 (gfx/loadingscreens/init) enquanto o mapa e os sistemas carregam
+	var splash := _loading_screen()
+	if splash:
+		await get_tree().process_frame
+		await get_tree().process_frame
+	_setup()
+	_loaded = true
+	if splash:
+		splash.queue_free()
+
+
+var _loaded := false                   # _setup terminou (antes disso _process e a entrada não rodam)
+
+
+## Tela de carregamento do EU4 (load_screen.gui), se o EU4 foi importado com gfx/loadingscreens: uma das
+## load_N sorteada cobrindo a tela (sem elas, a init), a faixa de cima (GFX_loadingstatus_bg) com
+## LOADING_DATABASES, a de baixo (GFX_loadingtip_bg) com uma LOADING_TIP_N sorteada e os logotipos, no
+## layout de 768 px escalado pela altura da tela como as outras telas. Sem o load_screen.gui importado,
+## só a imagem.
+func _loading_screen() -> CanvasLayer:
+	var paths := MapView.map_paths()
+	var base: String = (paths[1] as String).get_base_dir()
+	var names := []
+	var info_path := base + "/gfx/gfx.json"
+	if FileAccess.file_exists(info_path):
+		var info = JSON.parse_string(FileAccess.get_file_as_string(info_path))
+		if info is Dictionary:
+			for n in info.get("loadingscreens", []):
+				if str(n).begins_with("load_"):
+					names.append(str(n))
+	var pick: String = names[randi() % names.size()] if not names.is_empty() else "init"
+	var tex := _gfx_texture(base + "/gfx/loadingscreens/" + pick + ".png")
+	if tex == null:
+		tex = _gfx_texture(base + "/gfx/loadingscreens/init.png")
+	if tex == null:
+		return null
+	var layer := CanvasLayer.new()
+	layer.layer = 100
+	var bg := ColorRect.new()
+	bg.color = Color.BLACK
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	layer.add_child(bg)
+	var tr := TextureRect.new()
+	tr.texture = tex
+	tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	tr.set_anchors_preset(Control.PRESET_FULL_RECT)
+	layer.add_child(tr)
+	add_child(layer)
+	Loc.load_file((paths[0] as String).get_base_dir() + "/loc.txt")
+	var g := Eu4Gui.open(base + "/gui")
+	var w: Control = g.build("load_screen") if g else null
+	if w:
+		var vs := get_viewport().get_visible_rect().size
+		var sc := vs.y / 768.0
+		var holder := Control.new()
+		holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		holder.scale = Vector2(sc, sc)
+		holder.size = vs / sc
+		layer.add_child(holder)
+		holder.add_child(w)
+		w.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		var tips := 0
+		while Loc.has("LOADING_TIP_%d" % tips):
+			tips += 1
+		for part in [["status", Loc.t("LOADING_DATABASES", "Carregando bancos de dados...")],
+				["tip", Loc.t("LOADING_TIP_%d" % (randi() % tips), "") if tips > 0 else ""]]:
+			var win := w.find_child(part[0], true, false)
+			var lb := win.find_child("text", true, false) as Label if win else null
+			if lb:
+				lb.text = str(part[1]).replace("\\n", "\n")
+	return layer
+
+
+func _gfx_texture(path: String) -> Texture2D:
+	if path.begins_with("user://"):
+		return ImageTexture.create_from_image(Image.load_from_file(path)) if FileAccess.file_exists(path) else null
+	return load(path) as Texture2D if ResourceLoader.exists(path) else null
+
+
+func _setup() -> void:
 	map = MapView.new()
 	add_child(map)
 	map.load_map(MAP_SCALE)
+	cursors.setup(map)
 	power.setup(map, clock)
 	power.advisors = advisors
 	economy.setup(map, clock, power, advisors)
+	economy.war = war
+	economy.notice.connect(_toast)
 	advisors.setup(map, clock, power, economy)
 	institutions.setup(map, clock, power, economy)
 	power.institutions = institutions
 	map.inst_view = institutions
 	diplomacy.setup(map)
 	economy.diplomacy = diplomacy
+	trade.clock = clock
 	trade.setup(map, power)
 	economy.trade = trade
 	religion.setup(map, clock, power, economy)
 	construction.setup(map, clock, power, economy)
 	manpower.setup(map, clock, power)
 	prestige.setup(map, clock, power, diplomacy)
+	stability.setup(map, clock, power)
+	legitimacy.setup(map, clock, power, diplomacy, prestige)
 	economy.religion = religion
 	trade.recompute()
 	economy._recount()
 	power.economy = economy
 	map.diplo_view = diplomacy
 	diplo.setup(map, clock, power, diplomacy, economy)
+	diplo.stability = stability
+	diplo.legitimacy = legitimacy
+	war.setup(map, clock, power, diplomacy)
+	army.war = war
+	war.army = army
+	diplomacy.war = war
+	diplo.war = war
+	cbs.setup(map, power, diplomacy, war)
+	diplo.cbs = cbs
+	rivals.setup(map, clock, power, diplomacy, war, cbs)
+	policies.setup(map, clock, power, cbs)
+	power.policies = policies
+	effects.setup(map, clock, power, cbs)
+	effects.economy = economy
+	cbs.economy = economy
+	effects.prestige = prestige
+	effects.stability = stability
+	effects.legitimacy = legitimacy
+	effects.diplomacy = diplomacy
+	effects.religion = religion
+	diplo.rivals = rivals
+	diplo.prestige = prestige
+	army.setup(map, clock, power, economy, manpower, diplomacy)
+	economy.army = army
+	navy.setup(map, clock, power, economy, diplomacy)
+	economy.navy = navy
+	combat.setup(map, clock, power, army, war, prestige)
+	siege.setup(map, clock, army, war)
+	siege.power = power
+	autonomy.setup(map, clock, power, war)
+	cores.setup(map, clock, power, war)
+	cbs.unrest = unrest
+	cbs.institutions = institutions
+	cbs.cores = cores
+	effects.autonomy = autonomy
+	economy.autonomy = autonomy
+	army.autonomy = autonomy
+	siege.economy = economy
+	siege.diplomacy = diplomacy
+	war_exhaustion.setup(map, clock, power, war)
+	army.war_exhaustion = war_exhaustion
+	combat.war_exhaustion = war_exhaustion
+	effects.war_exhaustion = war_exhaustion
+	cbs.war_exhaustion = war_exhaustion
+	peace.war_exhaustion = war_exhaustion
+	tradition.setup(map, clock, power)
+	combat.tradition = tradition
+	effects.tradition = tradition
+	cbs.tradition = tradition
+	leaders.setup(map, clock, power, army, war, tradition)
+	leaders.navy = navy
+	navy.leaders = leaders
+	navy.war = war
+	navy.prestige = prestige
+	navy.army = army
+	siege.navy = navy
+	war_ai.navy = navy
+	power.navy = navy
+	trade.navy = navy
+	navy.battle_ended.connect(func(pid: int, w: String, l: String):
+		if player_tag in [w, l]:
+			_toast(Loc.s("Batalha naval em %s: %s venceu %s", "Naval battle at %s: %s defeated %s") % [
+					map.provinces[pid]["name"], map.country_name(w), map.country_name(l)]))
+	combat.leaders = leaders
+	army.leaders = leaders
+	siege.leaders = leaders
+	succession.setup(map, clock, power, stability, leaders, diplomacy)
+	power.succession = succession
+	effects.succession = succession
+	events.setup(map, clock, power, cbs, effects)
+	effects.events = events
+	cbs.succession = succession
+	cbs.trade = trade
+	cbs.manpower = manpower
+	cbs.discovery = discovery
+	cbs.navy = navy
+	cbs.army = army
+	cbs.rivals = rivals
+	succession.notice.connect(_toast)
+	succession.action.connect(func(n: String, t: String): events.on_action(n, t))
+	succession.legitimacy = legitimacy
+	diplo.succession = succession
+	succession.prestige = prestige
+	succession.war = war
+	cultures.setup(map, clock, power)
+	cultures.war = war
+	war_ai.setup(map, clock, power, army, war)
+	peace.setup(map, clock, power, diplomacy, war, economy, army, prestige, cbs)
+	peace.offered.connect(_on_peace_offered)
+	coalition.setup(map, clock, power, diplomacy, war, diplo, army, economy, cbs, peace)
+	cbs.diplo = diplo
+	cbs.estates = estates
+	power.estates = estates
+	estates.eu4_effects = effects
+	estates.setup(map, clock, power, cbs, economy)
+	cbs.coalition = coalition
+	diplo.coalition = coalition
+	peace.coalition = coalition
+	coalition.notice.connect(_toast)
+	coalition.changed.connect(func():
+		if country_view:
+			country_view.refresh())
+	combat.battle_ended.connect(_on_battle_ended)
+	siege.captured.connect(_on_captured)
+	# gatilhos dos cercos do common/on_actions: _country com ROOT = país, _province com ROOT = a província e
+	# FROM = quem cercou (APROXIMAÇÃO: no EU4 o FROM do _country é a província; aqui fica sem FROM)
+	siege.captured.connect(func(pid: int, by: String, _from: String):
+		var ow: String = map.provinces[pid]["owner"]
+		if ow == by or not war.hostile(by, ow):
+			return                         # província retomada pelo dono ou aliado
+		events.on_action("on_siege_won_country", by)
+		events.on_action("on_siege_won_province", ow, pid, by)
+		events.on_action("on_siege_lost_country", ow)
+		events.on_action("on_siege_lost_province", ow, pid, by))
+	war.changed.connect(func():
+		if country_view:
+			country_view.refresh()
+		if map.map_mode == MapView.MapMode.DIPLOMACIA:
+			map.refresh_colors())
+	discovery.setup(map, clock, power, diplomacy, prestige)
+	discovery.army = army
+	discovery.war = war
+	army.discovery = discovery
+	map.discovery = discovery
+	army_layer = ArmyLayer.new()
+	map.add_child(army_layer)
+	army_layer.setup(map, army)
+	army_layer.war = war
+	army_layer.combat = combat
+	army_layer.siege = siege
+	army_layer.discovery = discovery
+	discovery.view_changed.connect(army_layer.queue_redraw)
+	navy.discovery = discovery
+	navy_layer = NavyLayer.new()
+	map.add_child(navy_layer)
+	navy_layer.setup(map, navy)
+	navy_layer.discovery = discovery
+	navy_layer.war = war
+	discovery.view_changed.connect(navy_layer.queue_redraw)
 
-	camera = Camera2D.new()
+	camera = MapCamera.new()           # zoom do EU4 (altura da câmera, em direção ao ponteiro)
 	add_child(camera)
-	camera.position = Vector2(map.map_w, map.map_h) * MAP_SCALE * 0.5
-	# Zoom que enquadra o mapa inteiro na janela (serve para qualquer tamanho de mapa)
-	var vp := get_viewport_rect().size
-	var fit: float = minf(vp.x / (map.map_w * MAP_SCALE), vp.y / (map.map_h * MAP_SCALE))
-	zoom_min = fit * 0.9
-	camera.zoom = Vector2(fit, fit)
+	camera.wrap_x = map.wraps
+	camera.setup(Vector2(map.map_w, map.map_h) * MAP_SCALE)
 	camera.make_current()
+	var map_wrap := MapWrap.new()      # o mundo dá a volta: a cópia do outro lado da emenda (antes da interface)
+	add_child(map_wrap)
+	map_wrap.setup(map, camera)
+	if map.season:                     # estações do EU4 na tela do mundo (restorescene.shader), sob a interface
+		var season_post := SeasonPost.new()
+		add_child(season_post)
+		season_post.setup(map, camera)
 
+	power.invalidate_all()
 	_build_ui()
 	_setup_eu4_hud()
+	if not map.river_lines.is_empty():   # rios em curvas, sob os nomes
+		var rl := RiverLayer.new()
+		map.add_child(rl)
+		map.move_child(rl, army_layer.get_index())
+		rl.setup(map, camera)
+	var bl := BorderLayer.new()         # fronteiras em curvas lisas (C++), sobre os rios
+	map.add_child(bl)
+	map.move_child(bl, army_layer.get_index())
+	if bl.setup(map):
+		map.enable_curved_borders(bl)
+	else:
+		bl.queue_free()
+	map_names = MapNames.new()          # sob os exércitos
+	map.add_child(map_names)
+	map.move_child(map_names, army_layer.get_index())
+	map_names.setup(map, camera, eu4_gui)
+	map_names.visible = not (main_menu and main_menu.visible)   # o menu principal mostra o mapa sem nomes
+	fog_layer = FogLayer.new()          # Terra Incógnita e névoa: sobre rios e nomes, sob os exércitos
+	map.add_child(fog_layer)
+	map.move_child(fog_layer, army_layer.get_index())
+	fog_layer.setup(map, discovery)
 	_apply_eu4_theme()
 	clock.changed.connect(_refresh_top_bar)
 	clock.month_passed.connect(_on_month_passed)
+	if map.season:                    # colormap da estação (map/seasons.txt)
+		clock.day_passed.connect(func() -> void: map.season.set_date(clock.month, clock.day))
+		map.season.set_date(clock.month, clock.day)
 	_refresh_top_bar()
 
 
@@ -121,7 +428,8 @@ var gui_design_height := EU4_GUI_HEIGHT
 func _apply_gui_scale() -> void:
 	var vp := get_viewport().get_visible_rect().size
 	gui_scale = clampf(vp.y / gui_design_height, 0.5, 3.0)
-	for c in [eu4_hud, province_view, country_view, macro_builder]:
+	for c in [eu4_hud, province_view, country_view, macro_builder, unit_panel, peace_view, siege_view, frontend, main_menu,
+			event_window]:
 		if c:
 			c.set_anchors_preset(Control.PRESET_TOP_LEFT)
 			c.position = Vector2.ZERO
@@ -137,10 +445,18 @@ func _setup_eu4_hud() -> void:
 	if g == null:
 		return
 	g.res_height = int(gui_design_height)      # layout padrão em qualquer tela
+	eu4_gui = g
+	eu4_tooltip = Eu4Tooltip.new()
+	add_child(eu4_tooltip)
+	eu4_tooltip.setup(g, func(): return gui_scale)
 	eu4_hud = Eu4Hud.new()
 	eu4_hud.religion = religion
 	eu4_hud.manpower = manpower
 	eu4_hud.prestige = prestige
+	eu4_hud.stability = stability
+	eu4_hud.war_exhaustion = war_exhaustion
+	eu4_hud.fmt_mods = ideas_window.fmt_mods
+	eu4_hud.legitimacy = legitimacy
 	ui.add_child(eu4_hud)
 	ui.move_child(eu4_hud, 0)            # atrás dos painéis e janelas
 	if not eu4_hud.setup(g, map, clock, power, economy):
@@ -152,12 +468,82 @@ func _setup_eu4_hud() -> void:
 	eu4_hud.shield_pressed.connect(func():
 		if player_tag != "":
 			_show_country(player_tag))
+	eu4_hud.reforms_pressed.connect(func():
+		if player_tag != "":
+			if country_view:
+				country_view.tab = "gov"
+			_show_country(player_tag))
 	province_view = Eu4ProvinceView.new()
+	province_view.autonomy = autonomy
+	unrest.clock = clock
+	unrest.setup(map, power, religion, army, autonomy)
+	rebels.setup(map, clock, power, army, war, unrest)
+	unrest.rebels = rebels
+	rebels.effects = effects
+	rebels.leaders = leaders
+	rebels.stability = stability
+	rebels.war_exhaustion = war_exhaustion
+	rebels.cbs = cbs
+	rebels.siege = siege
+	espionage.setup(map, clock, power, diplomacy)
+	espionage.rivals = rivals
+	espionage.rebels = rebels
+	rebels.espionage = espionage
+	diplo.espionage = espionage
+	espionage.changed.connect(func(): diplo.changed.emit(power.player))
+	espionage.war = war
+	espionage.diplo = diplo
+	espionage.effects = effects
+	discovery.espionage = espionage
+	espionage.discovery = discovery
+	liberty.setup(map, clock, power, diplomacy)
+	war_ai.liberty = liberty
+	liberty.diplo = diplo
+	liberty.army = army
+	liberty.prestige = prestige
+	liberty.war_exhaustion = war_exhaustion
+	liberty.economy = economy
+	liberty.legitimacy = legitimacy
+	espionage.liberty = liberty
+	liberty.war = war
+	liberty.cbs = cbs
+	economy.liberty = liberty
+	war.liberty = liberty
+	liberty.rivals = rivals
+	diplo.liberty = liberty
+	for k in ["map", "clock", "power", "prestige", "stability", "legitimacy", "tradition", "war_exhaustion",
+			"economy", "institutions", "succession", "effects"]:
+		country_maker.set(k, get(k))
+	peace.country_maker = country_maker
+	peace.rivals = rivals
+	build_ai.setup(map, clock, power, economy, construction, war, siege)
+	diplo_ai.setup(map, clock, power, diplomacy, diplo, rivals, cbs, war)
+	declare_ai.setup(map, clock, power, diplomacy, war, army, cbs)
+	declare_ai.rivals = rivals
+	declare_ai.stability = stability
+	declare_ai.economy = economy
+	declare_ai.war_exhaustion = war_exhaustion
+	cbs.liberty = liberty
+	espionage.trade = trade
+	espionage.cbs = cbs
+	power.espionage = espionage
+	siege.espionage = espionage
+	coalition.espionage = espionage
+	rebels.notice.connect(_toast)
+	unrest.cultures = cultures
+	province_view.cultures = cultures
+	province_view.unrest = unrest
+	province_view.core_maker = cores
 	ui.add_child(province_view)
 	ui.move_child(province_view, 1)
 	if province_view.setup(g, map, institutions):
 		province_view.manpower = manpower
 		province_view.terrain_tip = _terrain_info
+		province_view.army = army
+		province_view.siege = siege
+		province_view.construction = construction
+		province_view.power = power
+		province_view.diplo = diplo
 	else:
 		province_view.queue_free()
 		province_view = null
@@ -172,8 +558,25 @@ func _setup_eu4_hud() -> void:
 		country_view.religion = religion
 		country_view.diplomacy = diplomacy
 		country_view.diplo = diplo
+		country_view.policies = policies
+		country_view.effects = effects
+		effects.changed.connect(func(_t): country_view.refresh())
 		country_view.manpower = manpower
 		country_view.prestige = prestige
+		country_view.stability = stability
+		country_view.succession = succession
+		country_view.cultures = cultures
+		country_view.war_exhaustion = war_exhaustion
+		country_view.tradition = tradition
+		country_view.leaders = leaders
+		country_view.navy = navy
+		country_view.cores = cores
+		country_view.rebels = rebels
+		country_view.army = army
+		if country_view.military_tab:
+			country_view.military_tab.combat = combat
+			country_view.military_tab.siege = siege
+		country_view.estates = estates
 		diplo.changed.connect(func(_t): country_view.refresh())
 		country_view.fmt_mods = ideas_window.fmt_mods
 		country_view.techs_requested.connect(func(t: String):
@@ -197,12 +600,18 @@ func _setup_eu4_hud() -> void:
 					map.refresh_colors())
 		if province_view:
 			province_view.owner_requested.connect(_show_country)
+			province_view.diplomacy_requested.connect(func(t: String):
+				_show_country(t)
+				country_view.tab = "diplomacy"
+				country_view.refresh())
 	else:
 		country_view.queue_free()
 		country_view = null
 	macro_builder = Eu4MacroBuilder.new()
 	ui.add_child(macro_builder)
 	ui.move_child(macro_builder, 3)
+	macro_builder.army = army
+	macro_builder.navy = navy
 	if macro_builder.setup(g, map, power, economy, religion, construction):
 		eu4_hud.build_pressed.connect(func():
 			if player_tag == "":
@@ -219,9 +628,77 @@ func _setup_eu4_hud() -> void:
 	else:
 		macro_builder.queue_free()
 		macro_builder = null
-	eu4_hud.zoom_requested.connect(func(f: float):
-		camera.zoom = (camera.zoom * f).clamp(Vector2(zoom_min, zoom_min), Vector2(ZOOM_MAX, ZOOM_MAX))
-		_clamp_camera())
+	event_window = Eu4EventWindow.new()
+	ui.add_child(event_window)
+	if event_window.setup(g, map, events, effects):
+		event_window.goto.connect(func(pid: int):
+			camera.position = map.province_center(pid)
+			_clamp_camera())
+		events.fired.connect(func(_ev): clock.paused = true)     # o EU4 pausa nos eventos do jogador
+	else:
+		event_window.queue_free()
+		event_window = null
+	peace_view = Eu4PeaceView.new()
+	ui.add_child(peace_view)
+	if peace_view.setup(g, map, peace, war):
+		peace_view.message.connect(_toast)
+		if country_view:
+			country_view.message.connect(_toast)
+			country_view.fabricate_requested.connect(_start_claim_pick)
+			country_view.liberty = liberty
+			country_view.peace_requested.connect(func(t: String):
+				peace_view.player = player_tag
+				for c in [country_view, province_view, macro_builder]:
+					if c:
+						c.hide()
+				_select_army(-1)
+				peace_view.open_with(t))
+	else:
+		peace_view.queue_free()
+		peace_view = null
+	siege_view = Eu4SiegeView.new()
+	ui.add_child(siege_view)
+	if siege_view.setup(g, map, siege, army, war):
+		siege_view.message.connect(_toast)
+		siege_view.province_requested.connect(_show_province)
+		siege_view.army_requested.connect(_select_army)
+		clock.day_passed.connect(func(): siege_view.refresh())
+		if province_view:
+			province_view.siege_requested.connect(func(pid: int):
+				siege_view.player = player_tag
+				for c in [country_view, province_view, macro_builder, peace_view]:
+					if c:
+						c.hide()
+				siege_view.open(pid))
+	else:
+		siege_view.queue_free()
+		siege_view = null
+	_setup_frontend(g)
+	unit_panel = Eu4UnitPanel.new()
+	ui.add_child(unit_panel)
+	ui.move_child(unit_panel, 4)
+	unit_panel.leaders = leaders
+	unit_panel.fmt_mods = ideas_window.fmt_mods
+	if unit_panel.setup(g, map, army):
+		unit_panel.closed.connect(func(): _select_army(-1))
+		unit_panel.goto.connect(func(pid: int):
+			camera.position = map.province_center(pid)
+			_clamp_camera())
+		unit_panel.selected_changed.connect(_select_army)
+	else:
+		unit_panel.queue_free()
+		unit_panel = null
+	eu4_hud.zoom_requested.connect(camera.zoom_center)
+	eu4_hud.save_requested.connect(func(): _save_game())
+	eu4_hud.minimap_pressed.connect(func(f: Vector2):
+		camera.position = f * Vector2(map.map_w, map.map_h)
+		camera.clamp_to_map())
+	eu4_hud.view_rect = func() -> Rect2:
+		var vs := camera.get_viewport_rect().size
+		var a := camera.screen_to_world(Vector2.ZERO)
+		var b := camera.screen_to_world(vs)
+		var ms := Vector2(map.map_w, map.map_h)
+		return Rect2(a / ms, (b - a) / ms)
 	_apply_gui_scale()
 
 
@@ -309,6 +786,7 @@ func _build_ui() -> void:
 	var outer := VBoxContainer.new()
 	outer.add_theme_constant_override("separation", 8)
 	box.add_child(outer)
+	_start_outer = outer
 	var title := Label.new()
 	title.text = "Imperium Mundi — escolha seu país"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -357,6 +835,8 @@ func _build_ui() -> void:
 	advisors_window.economy = economy
 	advisors_window.fmt = ideas_window.fmt_mods
 	prestige.fmt_mods = ideas_window.fmt_mods
+	stability.fmt_mods = ideas_window.fmt_mods
+	legitimacy.fmt_mods = ideas_window.fmt_mods
 	ui.add_child(advisors_window)
 	country_panel.economy = economy
 	country_panel.advisors = advisors
@@ -385,6 +865,8 @@ func _build_ui() -> void:
 			map.refresh_colors()
 		refresh_all.call(_t))
 	economy.changed.connect(refresh_all)
+	succession.changed.connect(refresh_all)
+	cultures.changed.connect(refresh_all)
 	religion.changed.connect(refresh_all)
 	advisors.changed.connect(func(t):
 		if t == player_tag:
@@ -401,6 +883,82 @@ func _build_ui() -> void:
 
 # ------------------------------------------------------------------ mapa do EU4 (opcional)
 ## Botões da tela inicial para importar o mapa e os donos de 1444 dos arquivos do EU4 do jogador.
+## Altura da câmera (fração da máxima) na escolha de país: a região do marcador inteira.
+const FRONTEND_HEIGHT := 0.33
+
+
+## Tela de escolha de país do EU4 no lugar da lista simples (que continua em "Voltar", com a
+## importação do EU4).
+func _setup_frontend(g: Eu4Gui) -> void:
+	frontend = Eu4Frontend.new()
+	ui.add_child(frontend)
+	ui.move_child(frontend, 0)
+	frontend.siege = siege
+	if country_view:
+		frontend.gov_name = country_view._gov_name
+	frontend.focus.connect(func(pid: int, zoom: bool):
+		if pid < 0 or pid >= map.provinces.size():
+			return
+		if zoom:            # marcador: o mapa como no frontend do EU4 (a região inteira)
+			camera.focus(map.province_center(pid), FRONTEND_HEIGHT)
+		else:
+			camera.position = map.province_center(pid)
+			camera.clamp_to_map())
+	if not frontend.setup(g, map, power, diplomacy):
+		frontend.queue_free()
+		frontend = null
+		return
+	frontend.play.connect(_start_game)
+	frontend.back.connect(func():
+		frontend.hide()
+		if main_menu:
+			_show_main_menu(true)
+		else:
+			start_panel.show())
+	start_panel.hide()
+	if eu4_hud:
+		eu4_hud.hide()
+	army_layer.hide()                  # sem exércitos na escolha de país (como no EU4)
+	var again := Button.new()
+	again.text = Loc.s("Voltar à escolha de país do EU4", "Back to the EU4 nation selection")
+	again.pressed.connect(func():
+		start_panel.hide()
+		frontend.show())
+	_start_outer.add_child(again)
+	_start_outer.move_child(again, 1)
+	# menu principal do EU4 antes da escolha de país
+	main_menu = Eu4MainMenu.new()
+	ui.add_child(main_menu)
+	ui.move_child(main_menu, 1)
+	if not main_menu.setup(g):
+		main_menu.queue_free()
+		main_menu = null
+		return
+	main_menu.map = map
+	main_menu.refresh_continue()
+	main_menu.continue_game.connect(func(path: String):
+		_show_main_menu(false)
+		_load_game(path))
+	main_menu.single_player.connect(func():
+		_show_main_menu(false)
+		frontend.show())
+	main_menu.options.connect(func():
+		_show_main_menu(false)
+		frontend.hide()
+		start_panel.show())
+	frontend.hide()
+	_show_main_menu(true)
+	_apply_gui_scale()
+
+
+## Menu principal: o mapa no modo terreno, sem nomes, como no EU4; ao sair volta ao político.
+func _show_main_menu(on: bool) -> void:
+	main_menu.visible = on
+	map.set_map_mode(MapView.MapMode.TERRENO if on and map.has_map_mode(MapView.MapMode.TERRENO) else MapView.MapMode.POLITICO)
+	if map_names:
+		map_names.visible = not on
+
+
 func _build_eu4_box(parent: VBoxContainer) -> void:
 	var using_eu4 := map.source.begins_with(Eu4Importer.OUT_DIR)
 	var box := VBoxContainer.new()
@@ -511,7 +1069,7 @@ func _poll_import() -> bool:
 	return true
 
 
-func _start_game(tag: String) -> void:
+func _start_game(tag: String, fresh := true) -> void:
 	player_tag = tag
 	power.player = tag
 	tech_window.player = tag
@@ -519,15 +1077,72 @@ func _start_game(tag: String) -> void:
 	advisors_window.player = tag
 	if country_view:
 		country_view.player = tag
+	if unit_panel:
+		unit_panel.player = tag
 	start_panel.hide()
+	if frontend:
+		frontend.hide()
+	if main_menu and main_menu.visible:
+		_show_main_menu(false)          # mapa político e nomes de volta
+	if eu4_hud:
+		eu4_hud.show()
+	army_layer.show()
+	if discovery.available():
+		discovery.start()
+	rivals.start()                      # a IA escolhe os rivais (o jogador na aba Diplomacia)
+	events.player = tag
+	events.load_events()
+	navy.start()                        # frotas de 1444
+	if fresh:                           # on_startup do common/on_actions: todos os países, só na partida nova
+		for t in map.countries.keys():
+			events.on_action("on_startup", t)
 	var cap: int = int(map.countries[tag]["capital"])
-	camera.position = map.province_center(cap)
-	camera.zoom = Vector2(1.2, 1.2)
+	camera.focus(map.province_center(cap), float(Eu4Data.define("NGui", "PROVINCE_FOCUS_ZOOM_HEIGHT", 0.25)))
 	map.select(cap)
 	_show_province(cap)
 	if country_view == null:
 		country_panel.show_country(map, tag)
 	_refresh_top_bar()
+
+
+## Salva a partida (`SaveGame`) com o nome <TAG>_<data>; aviso com o resultado.
+func _save_game() -> String:
+	if player_tag == "":
+		return ""
+	var path := SaveGame.path_for(player_tag, clock.year, clock.month, clock.day)
+	var err := SaveGame.save(self, path)
+	if err != "":
+		_toast(Loc.t("SAVEGAME_ERROR_WRITING", "Erro ao salvar") + ": " + err)
+		return ""
+	_toast(Loc.t("SAVE", "Salvar") + ": " + path.get_file().get_basename())
+	return path
+
+
+## Carrega um jogo salvo: começa a partida com o país dele (liga tudo) e escreve o estado salvo.
+func _load_game(path: String) -> bool:
+	var data := SaveGame.read(path)
+	var tag := str(data.get("player", ""))
+	if data.is_empty() or not map.countries.has(tag) and not data.get("map", {}).get("countries", {}).has(tag):
+		_toast(Loc.t("SAVEGAME_ERROR_LOADING_CORRUPT", "Não foi possível carregar o jogo salvo"))
+		return false
+	if player_tag == "":
+		_start_game(tag, false)
+	SaveGame.apply(self, data)
+	player_tag = tag
+	events.player = tag
+	selected_army = -1
+	power.invalidate_all()
+	economy._recount()
+	trade.recompute()
+	if discovery.available():
+		discovery.refresh()
+	army.moved.emit()
+	var cap: int = int(map.countries[tag]["capital"])
+	camera.focus(map.province_center(cap), float(Eu4Data.define("NGui", "PROVINCE_FOCUS_ZOOM_HEIGHT", 0.25)))
+	map.select(cap)
+	_show_province(cap)
+	_refresh_top_bar()
+	return true
 
 
 func _refresh_top_bar() -> void:
@@ -739,10 +1354,13 @@ func _on_month_passed() -> void:
 
 # ------------------------------------------------------------------ loop e entrada
 func _process(delta: float) -> void:
+	if not _loaded:
+		return
 	if _poll_import():
 		return          # a cena está sendo recarregada com o mapa novo
 	clock.process(delta)
 	_update_tooltip()
+	_update_cursor()
 
 	var dir := Vector2.ZERO
 	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
@@ -753,9 +1371,33 @@ func _process(delta: float) -> void:
 		dir.y -= 1
 	if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
 		dir.y += 1
+	dir += _edge_scroll()
 	if dir != Vector2.ZERO:
 		camera.position += dir.normalized() * CAM_SPEED * delta / camera.zoom.x
 		_clamp_camera()
+
+
+## Ponteiro encostado na borda da tela move o mapa, como no EU4 (só com mouse, janela em foco e o
+## ponteiro dentro dela; não no celular). APROXIMAÇÃO: a faixa (`EDGE_SCROLL` px) e a velocidade (a do
+## teclado) são do motor, não estão nos arquivos.
+func _edge_scroll() -> Vector2:
+	if OS.has_feature("mobile") or not get_window().has_focus():
+		return Vector2.ZERO
+	var vp := get_viewport()
+	var m := vp.get_mouse_position()
+	var sz := vp.get_visible_rect().size
+	if m.x < 0.0 or m.y < 0.0 or m.x > sz.x or m.y > sz.y:
+		return Vector2.ZERO
+	var d := Vector2.ZERO
+	if m.x <= EDGE_SCROLL:
+		d.x -= 1
+	elif m.x >= sz.x - 1.0 - EDGE_SCROLL:
+		d.x += 1
+	if m.y <= EDGE_SCROLL:
+		d.y -= 1
+	elif m.y >= sz.y - 1.0 - EDGE_SCROLL:
+		d.y += 1
+	return d
 
 
 func _update_tooltip() -> void:
@@ -767,47 +1409,391 @@ func _update_tooltip() -> void:
 			or (tech_window.visible and tech_window.get_global_rect().has_point(m)) \
 			or (ideas_window.visible and ideas_window.get_global_rect().has_point(m)) \
 			or (advisors_window.visible and advisors_window.get_global_rect().has_point(m))
+	_over_ui = over_ui
 	tooltip.update_for(map, -1 if over_ui else map.province_at_mouse(), m)
 
 
+var _over_ui := false
+var _ui_press := {}                    # botões do mouse apertados sobre uma tela (a soltura é ignorada)
+var _cursor_key := []                  # [exército, província, passo do caminho] do último cálculo
+var _cursor_name := "normal"
+
+
+## Cursor do EU4 conforme o que está sob o mouse (ver Eu4Cursors): com um exército do jogador
+## selecionado, marchar (friendly_move), entrar em terra inimiga (move_to_enemy_province), atacar
+## um exército inimigo (attack_move) ou sem caminho (cant_move); fora do mapa, "selected".
+func _update_cursor() -> void:
+	if import_thread != null:
+		cursors.use("busy")
+		return
+	if claim_pick != "":
+		var cp := -1 if _over_ui else map.province_at_mouse()
+		cursors.use("select_hint" if cp >= 0 and not map.hidden(cp)
+				and espionage.why_not_fabricate_at(player_tag, cp) == "" else "normal")
+		return
+	if macro_builder and macro_builder.building_mode():
+		var bp := -1 if _over_ui else map.province_at_mouse()
+		if bp < 0 or map.provinces[bp]["sea"] or map.hidden(bp):
+			cursors.use("normal")
+		else:
+			cursors.use(macro_builder.cursor_at(bp))
+		return
+	if not _my_army_selected():
+		cursors.use("normal")
+		return
+	var pid := -1 if _over_ui else map.province_at_mouse()
+	if pid < 0 or map.provinces[pid]["sea"] or map.hidden(pid):
+		cursors.use("selected")
+		return
+	var a: Dictionary = army.armies[selected_army]
+	var key := [selected_army, pid, int(a["loc"]), army.armies.size()]
+	if key != _cursor_key:
+		_cursor_key = key
+		if pid == int(a["loc"]):
+			_cursor_name = "selected"
+		elif army.find_path(player_tag, int(a["loc"]), pid, int(a.get("prev", -1)), true, selected_army).is_empty():
+			_cursor_name = "cant_move"
+		else:
+			_cursor_name = "friendly_move"
+			for b in army.armies_at(pid):
+				if war.hostile(player_tag, b["tag"]) and (not discovery.enabled or discovery.visible_to_player(pid)):
+					_cursor_name = "attack_move"
+			if _cursor_name == "friendly_move" and war.hostile(player_tag, war.controller_of(pid)):
+				_cursor_name = "move_to_enemy_province"
+	cursors.use(_cursor_name)
+
+
 func _clamp_camera() -> void:
-	var size := Vector2(map.map_w, map.map_h) * MAP_SCALE
-	camera.position = camera.position.clamp(Vector2.ZERO, size)
+	camera.clamp_to_map()
+
+
+## Clique (sem arrastar) no mapa: na escolha de país escolhe o dono; no jogo seleciona a província.
+func _click_province() -> void:
+	if player_tag == "" and frontend and frontend.visible:
+		var fp := map.province_at_mouse()
+		if fp >= 0 and map.provinces[fp]["owner"] != "":
+			frontend.select(map.provinces[fp]["owner"], false)
+	if player_tag == "":
+		return
+	var pid := map.province_at_mouse()
+	if map.hidden(pid):
+		pid = -1                   # Terra Incógnita não se seleciona
+	map.select(pid)
+	_show_province(pid)
+	var owner: String = map.provinces[pid]["owner"] if pid >= 0 else ""
+	if country_view:
+		country_view.hide()        # a tela do país e a da província ficam no mesmo lugar
+		country_panel.hide()
+	else:
+		country_panel.show_country(map, owner if owner != "" else player_tag)
+
+
+## Seleciona o exército `id` (−1 tira a seleção): marcador em destaque e o painel do EU4 no lugar
+## das telas da província/país.
+func _select_army(id: int) -> void:
+	selected_army = id if army.armies.has(id) else -1
+	army_layer.selected = selected_army
+	army_layer.queue_redraw()
+	if selected_army >= 0:
+		for c in [province_view, country_view, macro_builder]:
+			if c:
+				c.hide()
+		if unit_panel:
+			unit_panel.show_army(selected_army)
+	elif unit_panel and unit_panel.visible:
+		unit_panel.hide()
+
+
+## Frota selecionada (sem painel próprio ainda: o aviso mostra nome, navios e destino).
+func _select_fleet(id: int) -> void:
+	selected_fleet = id if navy.fleets.has(id) else -1
+	navy_layer.selected = selected_fleet
+	navy_layer.queue_redraw()
+	if selected_fleet >= 0:
+		_select_army(-1)
+		var f: Dictionary = navy.fleets[selected_fleet]
+		var parts := []
+		for t in Navy.TYPES:
+			var n := 0
+			for sh in f["ships"]:
+				if sh["type"] == t:
+					n += 1
+			if n > 0:
+				parts.append("%d %s" % [n, Loc.t(t.to_upper(), t)])
+		var ex := leaders.of_fleet(selected_fleet)
+		_toast("%s (%s): %s%s" % [f["name"], map.country_name(f["tag"]), ", ".join(parts),
+				(" — " + Loc.t("EXPLORER", "Explorador") + " " + str(ex["name"])) if not ex.is_empty() else ""])
+
+
+func _my_fleet_selected() -> bool:
+	return selected_fleet >= 0 and navy.fleets.has(selected_fleet) and navy.fleets[selected_fleet]["tag"] == player_tag
+
+
+func _order_fleet_move() -> void:
+	var pid := map.province_at_mouse()
+	if pid < 0:
+		return
+	var f: Dictionary = navy.fleets[selected_fleet]
+	if not map.provinces[pid]["sea"] and not navy.cargo(f).is_empty() and f["path"].is_empty():
+		var why := navy.why_not_disembark(selected_fleet, pid)
+		if why == "":
+			navy.disembark(selected_fleet, pid)
+			_toast(Loc.s("Exército desembarcado em %s", "Army landed in %s") % map.provinces[pid]["name"])
+			return
+	if not navy.move(selected_fleet, pid):
+		_toast(Loc.s("A frota não chega a %s (só pelo mar conhecido e portos seus, de aliados e súditos)",
+				"The fleet cannot reach %s (only known seas and your, allied and subject ports)") % map.provinces[pid]["name"])
+
+
+func _my_army_selected() -> bool:
+	return selected_army >= 0 and army.armies.has(selected_army) and army.armies[selected_army]["tag"] == player_tag
+
+
+## Ordem de marcha do exército selecionado para a província sob o mouse.
+func _order_move() -> void:
+	var pid := map.province_at_mouse()
+	if pid < 0 or map.provinces[pid]["sea"]:
+		return
+	if not army.move(selected_army, pid):
+		_toast(Loc.s("Não há caminho até %s (só por terras próprias, sem dono, de aliados e súditos)",
+				"No path to %s (only through your own, unowned, allied and subject lands)") % map.provinces[pid]["name"])
+	if unit_panel:
+		unit_panel.refresh()
+
+
+var _toast_label: Label
+
+
+## Aviso das batalhas em que o jogador ou um aliado dele lutou.
+func _on_battle_ended(info: Dictionary) -> void:
+	if player_tag == "" or not (player_tag in info["tags"] or info["winner"] in diplomacy.allies(player_tag) \
+			or info["loser"] in diplomacy.allies(player_tag)):
+		return
+	var won: bool = info["winner"] == player_tag or (info["loser"] != player_tag and war.hostile(player_tag, info["loser"]))
+	var ours := 0 if (info["tags"][0] == player_tag or not war.hostile(player_tag, info["tags"][0])) else 1
+	_toast(Loc.s("%s em %s (%d dias): perdemos %d, o inimigo %d%s", "%s at %s (%d days): we lost %d, the enemy %d%s") % [
+			Loc.s("Vitória", "Victory") if won else Loc.s("Derrota", "Defeat"), info["name"], int(info["days"]),
+			roundi(info["losses"][ours]), roundi(info["losses"][1 - ours]),
+			Loc.s(" — exército aniquilado", " — army annihilated") if info["overrun"] else ""])
+	_refresh_unit_panel()
+
+
+## "Fabricar reivindicação" da aba Diplomacia: como no EU4, o jogador escolhe a província no mapa
+## (cursor select_hint onde dá) e confirma. APROXIMAÇÃO: o EU4 também destaca as províncias possíveis.
+func _start_claim_pick(tag: String) -> void:
+	claim_pick = tag
+	for c in [country_view, province_view, macro_builder]:
+		if c:
+			c.hide()
+	_select_army(-1)
+	_toast(Loc.t("FABRICATECLAIMDESC", "Fabrique uma reivindicação numa província vizinha."))
+
+
+func _pick_claim(pid: int) -> void:
+	if pid < 0 or map.hidden(pid):
+		return
+	var why := espionage.why_not_fabricate_at(player_tag, pid)
+	if why != "":
+		_toast(why)
+		return
+	var dlg := ConfirmationDialog.new()
+	dlg.title = Loc.t("CONFIRMFABRICATECLAIM", "Fabricar reivindicação")
+	dlg.dialog_text = espionage.fabricate_text(player_tag, pid)
+	dlg.confirmed.connect(func():
+		if espionage.fabricate(player_tag, pid):
+			claim_pick = ""
+			_toast(Loc.clean(Loc.f("FABRICATECLAIMSME_LOG", {"TARGET": str(map.provinces[pid]["name"])},
+					"Fabricamos uma reivindicação em $TARGET$.")))
+		dlg.queue_free())
+	dlg.canceled.connect(dlg.queue_free)
+	ui.add_child(dlg)
+	var th := Eu4Theme.build(map.ui_dir) if map.ui_dir != "" else null
+	if th:
+		dlg.theme = th
+	dlg.popup_centered()
+
+
+## Proposta de paz da IA (ela está ganhando): pergunta ao jogador.
+func _on_peace_offered(deal: Dictionary) -> void:
+	var dlg := ConfirmationDialog.new()
+	var who: String = map.countries.get(deal["receiver"], {}).get("name", deal["receiver"])
+	dlg.title = Loc.s("Proposta de paz", "Peace offer")
+	dlg.dialog_text = Loc.s("%s propõe paz e exige: %s\n(custo %d%% do placar da guerra)\nAceitar?",
+			"%s offers peace and demands: %s\n(cost %d%% of the war score)\nAccept?") % [who, peace.describe(deal),
+			roundi(peace.cost(deal))]
+	dlg.ok_button_text = Loc.s("Aceitar", "Accept")
+	dlg.cancel_button_text = Loc.s("Recusar", "Refuse")
+	dlg.confirmed.connect(func():
+		peace.sign(deal)
+		_toast(Loc.s("Paz assinada com %s", "Peace signed with %s") % who)
+		dlg.queue_free())
+	dlg.canceled.connect(dlg.queue_free)
+	ui.add_child(dlg)
+	var th := Eu4Theme.build(map.ui_dir) if map.ui_dir != "" else null
+	if th:
+		dlg.theme = th
+	dlg.popup_centered()
+	clock.paused = true
+
+
+func _on_captured(pid: int, by: String, from: String) -> void:
+	if player_tag == "" or not (by == player_tag or from == player_tag or map.provinces[pid]["owner"] == player_tag):
+		return
+	_toast(Loc.s("%s caiu para %s", "%s fell to %s") % [map.provinces[pid]["name"], map.country_name(by)])
+	_refresh_unit_panel()
+
+
+func _refresh_unit_panel() -> void:
+	if unit_panel and unit_panel.visible:
+		unit_panel.refresh()
+
+
+## Aviso curto no meio da tela (some depois de 3 s).
+func _toast(text: String) -> void:
+	if _toast_label == null:
+		_toast_label = Label.new()
+		_toast_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_toast_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_toast_label.add_theme_font_size_override("font_size", 20)
+		_toast_label.add_theme_color_override("font_outline_color", Color.BLACK)
+		_toast_label.add_theme_constant_override("outline_size", 6)
+		_toast_label.set_anchors_preset(Control.PRESET_TOP_LEFT)
+		_toast_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		ui.add_child(_toast_label)
+	var vp := get_viewport().get_visible_rect().size
+	_toast_label.position = Vector2(vp.x * 0.25, vp.y * 0.2)
+	_toast_label.size = Vector2(vp.x * 0.5, 60)
+	_toast_label.custom_minimum_size = Vector2(vp.x * 0.5, 0)
+	text = Loc.clean(text)              # sem os códigos de cor do EU4 (§R…§!)
+	_toast_label.text = text
+	_toast_label.show()
+	get_tree().create_timer(3.0).timeout.connect(func():
+		if _toast_label.text == text:
+			_toast_label.hide())
+
+
+func _input(event: InputEvent) -> void:
+	# tela cheia é o padrão (project.godot); F11 ou Alt+Enter alternam com a janela
+	if event is InputEventKey and event.pressed and not event.echo \
+			and (event.keycode == KEY_F11 or (event.keycode == KEY_ENTER and event.alt_pressed)):
+		var full := DisplayServer.window_get_mode() in [DisplayServer.WINDOW_MODE_FULLSCREEN,
+				DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN]
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if full else DisplayServer.WINDOW_MODE_FULLSCREEN)
+		get_viewport().set_input_as_handled()
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if not _loaded:
+		return
+	# clique sobre uma tela (fundo, lista...) não chega ao mapa: os controles com MOUSE_FILTER_PASS
+	# deixam o evento não tratado passar até aqui; a soltura do mesmo clique também fica de fora
+	if event is InputEventMouseButton:
+		if event.pressed and get_viewport().gui_get_hovered_control() != null:
+			_ui_press[event.button_index] = true
+			return
+		if not event.pressed and _ui_press.has(event.button_index):
+			_ui_press.erase(event.button_index)
+			return
+	# "Fabricar reivindicação": um toque numa província a escolhe; o botão direito cancela
+	if event is InputEventMouseButton and claim_pick != "" and event.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
+		if event.pressed:
+			_press_pos = event.position
+			_press_army = false
+			_dragged = false
+		elif not _dragged:
+			if event.button_index == MOUSE_BUTTON_RIGHT:
+				claim_pick = ""
+			else:
+				_pick_claim(map.province_at_mouse())
+		return
+	# tela "construir" com uma construção escolhida: um toque numa província constrói ali
+	if event is InputEventMouseButton and player_tag != "" and event.button_index == MOUSE_BUTTON_LEFT \
+			and macro_builder and macro_builder.building_mode():
+		if event.pressed:
+			_press_pos = event.position
+			_press_army = false
+			_dragged = false
+		elif not _dragged:
+			var bp := map.province_at_mouse()
+			if bp >= 0 and not map.hidden(bp):
+				var why := macro_builder.build_at(bp)
+				if why != "":
+					_toast(why)
+		return
+	# botão esquerdo/direito (e o toque, que o Godot emula como botão esquerdo): arrastar move o
+	# mapa; soltar sem ter arrastado é um clique. Tocar no marcador seleciona o exército; com um
+	# exército seu selecionado, um clique numa província manda marchar (botão direito também).
+	if event is InputEventMouseButton and event.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
+		if event.pressed:
+			_press_pos = event.position
+			_press_army = false
+			_dragged = false
+			if event.button_index == MOUSE_BUTTON_LEFT and player_tag != "":
+				var fh := navy_layer.fleet_at(map.wrap_point(navy_layer.get_local_mouse_position())) if navy_layer else -1
+				var hit := army_layer.army_at(map.wrap_point(army_layer.get_local_mouse_position()))
+				if fh >= 0 and hit < 0 and _my_army_selected() and navy.fleets[fh]["tag"] == player_tag:
+					_press_army = true
+					var why := navy.why_not_embark(fh, selected_army)
+					if why == "":
+						navy.embark(fh, selected_army)
+						_select_army(-1)
+						_toast(Loc.s("Exército embarcado", "Army embarked"))
+					else:
+						_toast(why)
+				elif fh >= 0 and hit < 0:
+					_press_army = true
+					_select_fleet(-1 if fh == selected_fleet else fh)
+				elif hit >= 0:
+					_press_army = true
+					_select_fleet(-1)
+					_select_army(-1 if hit == selected_army else hit)
+		elif not _dragged and not _press_army:
+			if player_tag != "" and _my_fleet_selected():
+				_order_fleet_move()
+			elif player_tag != "" and _my_army_selected():
+				_order_move()
+			elif event.button_index == MOUSE_BUTTON_LEFT:
+				_click_province()
+		return
 	if event is InputEventMouseButton and event.pressed:
 		match event.button_index:
-			MOUSE_BUTTON_LEFT:
-				if player_tag != "":
-					var pid := map.province_at_mouse()
-					map.select(pid)
-					_show_province(pid)
-					var owner: String = map.provinces[pid]["owner"] if pid >= 0 else ""
-					if country_view:
-						country_view.hide()        # a tela do país e a da província ficam no mesmo lugar
-						country_panel.hide()
-					else:
-						country_panel.show_country(map, owner if owner != "" else player_tag)
 			MOUSE_BUTTON_WHEEL_UP:
-				camera.zoom = (camera.zoom * 1.12).clamp(Vector2(zoom_min, zoom_min), Vector2(ZOOM_MAX, ZOOM_MAX))
+				camera.zoom_by(MapCamera.wheel_factor(event.factor), event.position)
 			MOUSE_BUTTON_WHEEL_DOWN:
-				camera.zoom = (camera.zoom / 1.12).clamp(Vector2(zoom_min, zoom_min), Vector2(ZOOM_MAX, ZOOM_MAX))
+				camera.zoom_by(1.0 / MapCamera.wheel_factor(event.factor), event.position)
 	elif event is InputEventScreenDrag and event.index == 0:
 		# celular: arrastar com um dedo move o mapa
 		camera.position -= event.relative / camera.zoom
 		_clamp_camera()
 	elif event is InputEventMagnifyGesture:
 		# celular: pinçar com dois dedos dá zoom
-		camera.zoom = (camera.zoom * event.factor).clamp(Vector2(zoom_min, zoom_min), Vector2(ZOOM_MAX, ZOOM_MAX))
+		camera.zoom_by(event.factor, event.position, false)
+	elif event is InputEventPanGesture and not OS.has_feature("mobile"):
+		# touchpad (macOS/Linux): dois dedos movem o mapa
+		camera.position += event.delta * PAN_GESTURE_SPEED / camera.zoom
+		_clamp_camera()
 	elif event is InputEventMouseMotion:
-		if event.button_mask & (MOUSE_BUTTON_MASK_RIGHT | MOUSE_BUTTON_MASK_MIDDLE):
+		if event.button_mask & MOUSE_BUTTON_MASK_MIDDLE:
 			camera.position -= event.relative / camera.zoom
 			_clamp_camera()
+		elif event.button_mask & (MOUSE_BUTTON_MASK_LEFT | MOUSE_BUTTON_MASK_RIGHT) and not _press_army:
+			var rel: Vector2 = event.relative
+			if not _dragged:
+				if event.position.distance_to(_press_pos) < DRAG_THRESHOLD:
+					return
+				_dragged = true
+				rel = event.position - _press_pos       # o ponto agarrado fica sob o ponteiro
+			# o toque já move o mapa pelo InputEventScreenDrag; o mouse emulado dele só conta o arrasto
+			if event.device != InputEvent.DEVICE_ID_EMULATION:
+				camera.position -= rel / camera.zoom
+				_clamp_camera()
 	elif event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
 			KEY_T:
 				_toggle_map_mode()
+			KEY_ESCAPE:
+				claim_pick = ""
+				_select_army(-1)
 			KEY_SPACE:
 				if player_tag != "":
 					clock.toggle_pause()

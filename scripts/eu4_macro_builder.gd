@@ -9,8 +9,15 @@ extends Control
 ##  - Desenvolvimento: as províncias do país com custo, desenvolvimento e os botões de imposto,
 ##    produção e efetivo (development_entry).
 ##  - Missionários: as províncias de outra religião com tempo, barra e Enviar/Chamar.
-## As outras abas (exército, marinha, núcleos, autonomia, cultura, estados, diplomacia,
-## exploração) ficam apagadas até o jogo ter essas mecânicas.
+##  - Recrutar regimentos (land_units_header, aba "Units"): por tipo, a faixa
+##    build_category_entry_land e a unidade atual (window_for_land_units: ícone, nome, custo, na
+##    fila, pontos de fogo/choque/moral ofensivos e defensivos em GFX_dots_*). Marcar a faixa
+##    (build_button) escolhe a unidade; aí um toque numa província no mapa recruta ali, com o
+##    cursor build_<tipo> do gfx/cursors. Mercenários e modelos ficam apagados.
+##  - Construir navios: as unidades atuais de cada tipo (window_for_naval_units) apagadas: a frota
+##    ainda não existe.
+## As outras abas (núcleos, autonomia, cultura, estados, diplomacia, exploração) ficam apagadas
+## até o jogo ter essas mecânicas.
 
 signal closed
 
@@ -18,8 +25,14 @@ const TABS := ["land_units_button", "navy_units_button", "core_button", "mission
 		"culture_button", "buildings_button", "development_button", "states_button", "diplomacy_button",
 		"exploit_button"]
 const WORKING := {"missionary_button": "missionary", "buildings_button": "buildings",
-		"development_button": "development"}
-const TAB_KEYS := {"land_units_button": "MACRO_LAND_UNITS_TAB", "navy_units_button": "MACRO_NAVY_UNITS_TAB",
+		"development_button": "development", "land_units_button": "land", "navy_units_button": "navy"}
+## Quadro do GFX_unit_types_strip de cada tipo (ordem da tira do EU4).
+const UNIT_FRAMES := {"infantry": 0, "cavalry": 1, "artillery": 2, "heavy_ship": 3, "light_ship": 4,
+		"galley": 5, "transport": 6}
+const UNIT_KEYS := {"infantry": ["INFANTRY", "Infantaria"], "cavalry": ["CAVALRY", "Cavalaria"],
+		"artillery": ["ARTILLERY", "Artilharia"], "heavy_ship": ["HEAVY_SHIP", "Nau pesada"],
+		"light_ship": ["LIGHT_SHIP", "Nau leve"], "galley": ["GALLEY", "Galé"], "transport": ["TRANSPORT", "Transporte"]}
+const TAB_KEYS := {"land_units_button": "MACRO_LAND_UNITS_TAB", "navy_units_button": "MACRO_NAVAL_UNITS",
 		"core_button": "CV_BUILD_CORE", "missionary_button": "HINT_MISSIONARY_TITLE",
 		"autonomy_button": "LOCAL_AUTONOMY", "culture_button": "LEDGER_CULTURE",
 		"buildings_button": "MACRO_PROVINCE_IMPROVEMENTS", "development_button": "DEVELOP_PROVINCE",
@@ -29,7 +42,7 @@ const TAB_PT := {"land_units_button": "Recrutar regimentos", "navy_units_button"
 		"culture_button": "Cultura", "buildings_button": "Construções", "development_button": "Desenvolver província",
 		"states_button": "Estados", "diplomacy_button": "Diplomacia", "exploit_button": "Exploração"}
 const HEADERS := {"missionary": "missionary_header", "buildings_list": "building_province_list_header",
-		"development": "development_header"}
+		"development": "development_header", "land": "land_units_header"}
 const GOOD := Color(0.55, 0.9, 0.45)
 const DIM := Color(0.45, 0.45, 0.45)
 
@@ -39,9 +52,13 @@ var power: MonarchPower
 var economy: Economy
 var religion: Religion
 var construction: Construction
+var army: Army                      # main.gd define antes do setup (aba de recrutar)
 var player := ""
 var tab := "buildings"
 var building := ""                  # construção escolhida na grade ("" = mostrar a grade)
+var unit := ""                      # tipo de regimento escolhido na aba de recrutar ("" = nenhum)
+var ship := ""                      # tipo de navio escolhido na aba de construir navios ("" = nenhum)
+var navy: Navy                      # main.gd define (construir navios)
 var _root: Control
 var _list: Control
 
@@ -77,7 +94,7 @@ func setup(g: Eu4Gui, m: MapView, pw: MonarchPower, eco: Economy, rel: Religion,
 		if b == null:
 			continue
 		b.tooltip_text = Loc.t(TAB_KEYS[n], TAB_PT[n])
-		if WORKING.has(n):
+		if WORKING.has(n) and (army != null or not (n in ["land_units_button", "navy_units_button"])):
 			var t: String = WORKING[n]
 			b.pressed.connect(func(): _set_tab(t))
 		else:
@@ -106,6 +123,21 @@ func setup(g: Eu4Gui, m: MapView, pw: MonarchPower, eco: Economy, rel: Religion,
 		var l := _root.find_child(n, false, false) as Label
 		if l:
 			l.text = ""
+	var lh := _header("land")
+	if lh:
+		var bt := lh.find_child("build_troops_button", true, false) as Eu4Gui.Button2
+		if bt:
+			bt.set_frame(1)
+			bt.tooltip_text = Loc.t("MACRO_LAND_UNITS_TAB", "Recrutar regimentos")
+		for n in ["recruit_mercs_button", "land_templates_button"]:
+			var b := lh.find_child(n, true, false) as BaseButton
+			if b:
+				Eu4Gui.set_enabled(b, false)
+				b.tooltip_text = Loc.t("MACRO_RECRUIT_MERC_TAB" if n == "recruit_mercs_button" else "MACRO_LAND_TEMPLATES_TAB",
+						"Mercenários" if n == "recruit_mercs_button" else "Modelos de exército") \
+						+ "\n" + Loc.s("Ainda não existe neste jogo", "Not in this game yet")
+	if army:
+		army.changed.connect(func(_t): refresh())
 	if construction:
 		construction.changed.connect(func(_t): refresh())
 	if religion:
@@ -129,6 +161,7 @@ func open(t := "") -> void:
 func _set_tab(t: String) -> void:
 	tab = t
 	building = ""
+	unit = ""
 	refresh()
 
 
@@ -156,6 +189,9 @@ func refresh() -> void:
 	var status := _root.find_child("units_in_production", false, false) as Label
 	if status:
 		status.text = ""
+	var flim := _root.find_child("force_limit", false, false) as Label
+	if flim:
+		flim.text = ""
 	match tab:
 		"buildings":
 			if building == "":
@@ -166,6 +202,10 @@ func refresh() -> void:
 			_fill_development()
 		"missionary":
 			_fill_missionaries()
+		"land":
+			_fill_units(true)
+		"navy":
+			_fill_units(false)
 
 
 func _title(text: String) -> void:
@@ -248,6 +288,64 @@ func _fill_grid() -> void:
 	var status := _root.find_child("units_in_production", false, false) as Label
 	if status:
 		status.text = Loc.s("Obras em andamento: %d", "Under construction: %d") % q
+
+
+## Construção (aba Construções) ou regimento (aba de recrutar) escolhido: como no EU4, dá para
+## clicar nas províncias no mapa (cursor de `cursor_at`, ver main._update_cursor).
+func building_mode() -> bool:
+	return visible and player != "" and ((tab == "buildings" and building != "") or (tab == "land" and unit != "")
+			or (tab == "navy" and ship != ""))
+
+
+## Cursor do gfx/cursors sobre a província: build_buildings/_cant ou build_<tipo> do regimento
+## (APROXIMAÇÃO: onde não dá para recrutar fica o cursor normal; o EU4 não tem um build_<tipo>_cant).
+func cursor_at(pid: int) -> String:
+	if tab == "land":
+		return "build_" + unit if can_build_at(pid) else "normal"
+	if tab == "navy":
+		return "build_" + ship if can_build_at(pid) else "normal"
+	return "build_buildings" if can_build_at(pid) else "build_buildings_cant"
+
+
+func can_build_at(pid: int) -> bool:
+	if pid < 0 or pid >= map.provinces.size():
+		return false
+	if tab == "land":
+		return army != null and army.why_not(player, pid, unit) == ""
+	if tab == "navy":
+		return navy != null and navy.why_not_build(player, pid, ship) == ""
+	var p: Dictionary = map.provinces[pid]
+	var bid := _bid_for(p)
+	return p["owner"] == player and bid != "" and construction.can_build(player, pid, bid)
+
+
+## Constrói na província clicada no mapa; devolve o motivo quando não dá ("" = construiu).
+func build_at(pid: int) -> String:
+	if pid < 0 or map.provinces[pid]["sea"]:
+		return ""
+	var p: Dictionary = map.provinces[pid]
+	if tab == "land":
+		var w := army.why_not(player, pid, unit) if army else "?"
+		if w == "":
+			army.recruit(player, pid, unit)
+		return w
+	if tab == "navy":
+		var wn := navy.why_not_build(player, pid, ship) if navy else "?"
+		if wn == "":
+			navy.build(player, pid, ship)
+			refresh()
+		return wn
+	if p["owner"] != player:
+		return Loc.s("A província não é sua", "Not your province")
+	var bid := _bid_for(p)
+	if bid == "":
+		return Loc.s("O produto da província não serve", "Wrong trade good")
+	var why := construction.why_not(player, pid, bid)
+	if why != "":
+		return why
+	construction.build(player, pid, bid)
+	refresh()
+	return ""
 
 
 func _manufactory_icon() -> Texture2D:
@@ -462,3 +560,119 @@ func _fill_missionaries() -> void:
 			for cn in send.pressed.get_connections():
 				send.pressed.disconnect(cn["callable"])
 			send.pressed.connect(func(): religion.send(player, pid))
+
+
+# ------------------------------------------------------------------ recrutar
+## Abas de recrutar regimentos (`land`) e construir navios: por tipo, a faixa da categoria e a
+## unidade atual (a melhor liberada, `Army.units`).
+func _fill_units(land: bool) -> void:
+	_title(Loc.t("MACRO_LAND_UNITS_TAB", "Recrutar regimentos") if land else Loc.t("MACRO_NAVAL_UNITS", "Construir navios"))
+	gui.fill_list(_list, "", 0)
+	var units := army.units(player)
+	var queued := {}
+	for pid in army.queue:
+		for q in army.queue[pid]:
+			if q["tag"] == player:
+				queued[q["type"]] = int(queued.get(q["type"], 0)) + 1
+	if navy:
+		for pid in navy.queue:
+			for q in navy.queue[pid]:
+				if q["tag"] == player:
+					queued[q["type"]] = int(queued.get(q["type"], 0)) + 1
+	for t in (Army.TYPES if land else Eu4MilitaryTab.SHIPS):
+		var cat := gui.add_item(_list, "build_category_entry_land" if land else "build_category_entry_naval")
+		if cat:
+			_txt(cat, "title", Loc.t(UNIT_KEYS[t][0], UNIT_KEYS[t][1]))
+			for n in ["fire_icon", "shock_icon", "morale_icon"]:
+				var ic := cat.find_child(n, true, false) as Control
+				if ic:
+					ic.tooltip_text = Loc.t(n.trim_suffix("_icon").to_upper(), n)
+		var row := gui.add_item(_list, "window_for_land_units" if land else "window_for_naval_units")
+		if row == null:
+			continue
+		# no EU4 as unidades ficam na list_to_fill da build_content_entry, em x = 40
+		var cx := 40.0
+		row.offset_left += cx
+		row.offset_right += cx
+		var u: Dictionary = units.get(t, {})
+		var ic := row.find_child("icon_type", true, false) as Eu4Gui.Icon
+		if ic:
+			ic.set_frame(UNIT_FRAMES[t])
+			ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_txt(row, "unit_name", str(u.get("name", "—")))
+		var n_q := int(queued.get(t, 0))
+		if land:
+			Eu4CountryView._hide(row, "icon_sailors")
+			Eu4CountryView._hide(row, "sailors")
+			_txt(row, "base_cost", _n(snappedf(army.reg_cost(player, t), 0.01)))
+			# APROXIMAÇÃO: "amount" mostra os regimentos desse tipo na fila (o EU4 não diz o que é)
+			_txt(row, "amount", ("x%d" % n_q) if n_q > 0 else "")
+			for k in ["fire", "shock", "morale"]:
+				for side in ["offensive", "defensive"]:
+					var d := row.find_child(k + "_" + side, true, false) as Eu4Gui.Icon
+					if d:
+						d.set_frame(clampi(int(u.get(side + "_" + k, 0)), 0, 12))
+		else:
+			var ck: Array = Eu4MilitaryTab.SHIP_COST_KEYS[t]
+			var cost := navy.ship_cost(player, t) if navy else float(Eu4Data.define("NMilitary", ck[0], ck[1])) * maxf(0.0, 1.0 + power.modifier(player, t + "_cost"))
+			_txt(row, "base_cost", _n(snappedf(cost, 0.01)))
+			_txt(row, "amount", ("x%d" % n_q) if n_q > 0 else "")
+			_txt(row, "sailors", str(int(u.get("sailors", 0))) if not u.is_empty() else "—")
+			_txt(row, "trade_power", _n(float(u.get("trade_power", 0))) if not u.is_empty() else "—")
+			_txt(row, "size_value", str(int(u.get("hull_size", 0))) if not u.is_empty() else "—")
+			_txt(row, "cannons_value", str(int(u.get("base_cannons", 0))) if not u.is_empty() else "—")
+			_txt(row, "speed_value", _n(float(u.get("sail_speed", 0))) if not u.is_empty() else "—")
+		var b := row.find_child("build_button", true, false) as Eu4Gui.Button2
+		if b == null:
+			continue
+		b.toggle_mode = false
+		for cn in b.pressed.get_connections():
+			b.pressed.disconnect(cn["callable"])
+		var ok := not u.is_empty() and (land or navy != null)
+		# GFX_unit_banner_checkbox: 0 desmarcada, 1 desmarcada com o mouse, 2 marcada, 3 marcada com o mouse
+		b.set_frame(2 if (unit == t and land) or (ship == t and not land) else 0)
+		b.texture_disabled = null
+		b.disabled = not ok
+		b.greyed = not ok
+		if land:
+			var tip := "%s\n%s" % [str(u.get("name", Loc.t(UNIT_KEYS[t][0], UNIT_KEYS[t][1]))),
+					Loc.s("%s ducados, 1000 homens, %d dias", "%s ducats, 1000 men, %d days") % [
+					_n(snappedf(army.reg_cost(player, t), 0.01)), army.reg_days(player, t)]]
+			if u.is_empty():
+				tip += "\n" + Loc.s("Nenhuma unidade desse tipo liberada", "No unit of this type unlocked")
+			else:
+				tip += "\n" + Loc.s("Escolha e toque nas províncias no mapa para recrutar",
+						"Select it and click provinces on the map to recruit")
+			b.tooltip_text = tip
+			if ok:
+				b.pressed.connect(func():
+					unit = "" if unit == t else t
+					refresh())
+		elif navy:
+			var tipn := "%s\n%s" % [str(u.get("name", Loc.t(UNIT_KEYS[t][0], UNIT_KEYS[t][1]))),
+					Loc.s("%s ducados, %d marinheiros, %d dias", "%s ducats, %d sailors, %d days") % [
+					_n(snappedf(navy.ship_cost(player, t), 0.01)), int(navy.ship_sailors(t)), navy.ship_days(player, t)]]
+			tipn += "\n" + (Loc.s("Nenhuma unidade desse tipo liberada", "No unit of this type unlocked") if u.is_empty()
+					else Loc.s("Escolha e toque nos seus portos no mapa para construir", "Select it and click your ports on the map to build"))
+			b.tooltip_text = tipn
+			if ok:
+				b.pressed.connect(func():
+					ship = "" if ship == t else t
+					refresh())
+	var fl := _root.find_child("force_limit", false, false) as Label
+	if fl:
+		fl.text = Loc.clean(Loc.f("MACRO_ARMY_FORCE_LIMIT", {"VAL": "%d/%d" % [army.regiments(player),
+				roundi(army.force_limit(player))]}, "Limite de força do exército: $VAL$")) if land \
+				else Loc.clean(Loc.f("MACRO_NAVAL_FORCE_LIMIT", {"VAL": "%d/%d" % [navy.ships(player), roundi(navy.force_limit(player))]
+				if navy else "—"}, "Limite de força naval: $VAL$"))
+	var st := _root.find_child("units_in_production", false, false) as Label
+	if st:
+		if land:
+			var tot := 0
+			for t in queued:
+				tot += int(queued[t])
+			st.text = Loc.clean(Loc.f("MACRO_LAND_UNIT_PRODUCTION", {"VAL": str(tot), "INF": str(queued.get("infantry", 0)),
+					"CAV": str(queued.get("cavalry", 0)), "ART": str(queued.get("artillery", 0))},
+					"Em produção: $VAL$ ( $INF$ / $CAV$ / $ART$ )"))
+		else:
+			st.text = ""

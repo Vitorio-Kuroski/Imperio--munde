@@ -1,0 +1,13 @@
+#!/usr/bin/env python
+# Compila a parte em C++ do Imperium Mundi (GDExtension) para ../bin/.
+#   Windows (MinGW):  scons platform=windows use_mingw=yes target=template_debug
+#   Android (arm64):  scons platform=android arch=arm64 target=template_debug
+# O Godot rodando pelo editor ou pela linha de comando usa a template_debug; o APK do CI também.
+env = SConscript("godot-cpp/SConstruct")
+env.Append(CPPPATH=["src/"])
+sources = Glob("src/*.cpp")
+library = env.SharedLibrary(
+    "../bin/libimperium{}{}".format(env["suffix"], env["SHLIBSUFFIX"]),
+    source=sources,
+)
+Default(library)

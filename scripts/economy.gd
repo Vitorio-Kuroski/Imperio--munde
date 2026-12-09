@@ -24,6 +24,7 @@ extends RefCounted
 ##  difusão de instituições −50%.
 
 signal changed(tag: String)
+signal notice(text: String)
 
 const START_TREASURY := 100.0
 const GOODS_PER_PRODUCTION := 0.2
@@ -45,13 +46,19 @@ const BANKRUPTCY_MODS := {"interest": 5.0, "advisor_cost": 0.5, "technology_cost
 		"global_institution_spread": -0.5}
 const AI_REPAY_MARGIN := 2.0           # a IA paga um empréstimo quando tem o dobro do valor
 
+var liberty: Liberty                 # main.gd define (súditos desleais não pagam)
 var map: MapView
 var clock: GameClock
 var power: MonarchPower
+var war: War                     # main.gd define (impostos de guerra)
+var war_taxes := {}              # tag -> true enquanto cobra impostos de guerra
+var _wt_mods := {}               # modificador estático war_taxes
 var advisors: Advisors
 var diplomacy: Diplomacy               # main.gd define (vassalos)
 var trade: Trade                       # main.gd define (renda de comércio)
 var religion: Religion                 # main.gd define (manutenção dos missionários)
+var army: Army                         # main.gd define (manutenção do exército)
+var navy: Navy                         # main.gd define (manutenção da frota)
 var treasury := {}                     # tag -> ducados
 var loans := {}                        # tag -> [{amount, rate, expires (AAAAMMDD)}]
 var inflation := {}                    # tag -> %
@@ -63,6 +70,14 @@ var _counted_version := -1
 var _base := {}                        # tag -> {"tax", "prod", "gold" (unidades), "dev"} por ano
 var _overlord := {}                    # vassalo -> suserano que recebe a taxa
 var _vassals := {}                     # suserano -> [vassalos que pagam]
+## Efeitos da corrupção de mecânicas que o país não tem (fora da dica).
+const MECHANIC_ONLY := ["monthly_russian_modernization", "monthly_ottoman_decadence",
+		"monthly_arabic_trade_influence_power", "monthly_authority_power", "monthly_heir_claim_increase"]
+var _cor_mods := {}                    # modificador estático `corruption` (efeito com 100 de corrupção)
+var _infl_fort := 0.01                 # fort_maintenance_modifier do modificador estático inflation
+var autonomy: Autonomy                  # main.gd define (impostos e produção × (1 − autonomia))
+var _counted_aut := -1
+var _fort_cache := {}                  # tag -> [fortes pagos, manutenção] (limpo com _inc_cache)
 var _inc_cache := {}                   # tag -> income() (limpo todo mês e quando os efeitos mudam)
 
 
@@ -73,6 +88,12 @@ func setup(m: MapView, c: GameClock, pw: MonarchPower, adv: Advisors) -> void:
 	advisors = adv
 	for tag in map.countries:
 		treasury[tag] = START_TREASURY
+	_cor_mods = WarExhaustion._nums(Eu4Data.merged("common/static_modifiers").get("corruption", []))
+	_wt_mods = WarExhaustion._nums(Eu4Data.merged("common/static_modifiers").get("war_taxes", []))
+	_infl_fort = float(WarExhaustion._nums(Eu4Data.merged("common/static_modifiers").get("inflation", [])).get(
+			"fort_maintenance_modifier", 0.01))
+	if _cor_mods.is_empty():          # sem os dados importados: o principal efeito do EU4
+		_cor_mods = {"all_power_cost": 1.0, "min_autonomy": 50.0}
 	_recount()
 	clock.month_passed.connect(_on_month)
 	clock.year_passed.connect(_on_year)
@@ -85,16 +106,20 @@ func _today() -> int:
 ## Soma imposto, produção, ouro e desenvolvimento (por ano, sem modificadores) numa passada.
 func _recount() -> void:
 	_counted_version = map.owner_version
+	_counted_aut = autonomy.version if autonomy else -1
 	_inc_cache.clear()
+	_fort_cache.clear()
 	_base.clear()
 	for p in map.provinces:
 		var tag: String = p["owner"]
 		if tag == "" or p["sea"]:
 			continue
 		# construções: local_tax_modifier, local_production_efficiency e trade_goods_size (manufaturas)
-		var tax := float(p.get("base_tax", float(p["development"]) / 3.0)) * (1.0 + map.building_mod(p, "local_tax_modifier"))
+		# autonomia local (local_autonomy_multiplicative: × (1 − autonomia))
+		var aut := 1.0 - clampf(float(p.get("local_autonomy", 0.0)) / 100.0, 0.0, 1.0)
+		var tax := float(p.get("base_tax", float(p["development"]) / 3.0)) * (1.0 + map.building_mod(p, "local_tax_modifier")) * aut
 		var goods := map.goods_produced(p)
-		var prod_eff := 1.0 + map.building_mod(p, "local_production_efficiency")
+		var prod_eff := (1.0 + map.building_mod(p, "local_production_efficiency")) * aut
 		var gid: String = p.get("trade_goods", "")
 		if not _base.has(tag):
 			_base[tag] = {"tax": 0.0, "prod": 0.0, "gold": 0.0, "dev": 0.0}
@@ -110,7 +135,10 @@ func _recount() -> void:
 	if diplomacy:
 		for r in diplomacy.relations:
 			var kind: String = r.get("subject_type", r["type"])
-			if kind in VASSAL_TYPES:
+			if not (r["type"] in Diplomacy.SUBJECT_TYPES):
+				continue
+			var st := diplomacy.subject_type(kind)
+			if (float(st.get("pays_overlord", 0.0)) > 0.0) if not st.is_empty() else (kind in VASSAL_TYPES):
 				_overlord[r["second"]] = r["first"]
 				if not _vassals.has(r["first"]):
 					_vassals[r["first"]] = []
@@ -133,13 +161,29 @@ func _tax(tag: String) -> float:
 func vassal_fee(tag: String) -> float:
 	if not _overlord.has(tag):
 		return 0.0
-	return _tax(tag) * maxf(0.0, VASSAL_FEE + power.modifier(_overlord[tag], "vassal_income"))
+	if liberty and liberty.is_high(tag):   # SUBJECT_DISLOYAL_INCOME_DESC: súdito desleal não paga
+		return 0.0
+	var pays := 1.0
+	if diplomacy:                        # pays_overlord do tipo de súdito (1 = vassalo)
+		var ov := diplomacy.overlord(tag)
+		var st := diplomacy.subject_type(ov[1]) if ov.size() > 1 else {}
+		pays = float(st.get("pays_overlord", 1.0)) if not st.is_empty() else 1.0
+	return _tax(tag) * maxf(0.0, VASSAL_FEE + power.modifier(_overlord[tag], "vassal_income")) * pays
 
 
 ## Renda mensal: {"tax", "production", "trade", "gold", "vassals", "total"} (as outras linhas do EU4 são 0).
 func income(tag: String) -> Dictionary:
 	if _inc_cache.has(tag):
-		return _inc_cache[tag]
+		# o que os vassalos pagam depende dos impostos deles, que mudam fora deste cache
+		# (efeitos dos estamentos, estabilidade...): refeito a cada leitura, como as linhas do súdito
+		var c: Dictionary = _inc_cache[tag]
+		if _vassals.has(tag):
+			var v := 0.0
+			for x in _vassals[tag]:
+				v += vassal_fee(x)
+			c["total"] = float(c["total"]) - float(c["vassals"]) + v
+			c["vassals"] = v
+		return c
 	var b := _b(tag)
 	var tax := _tax(tag)
 	var prod: float = b["prod"] / 12.0 * maxf(0.0, 1.0 + power.modifier(tag, "production_efficiency"))
@@ -157,11 +201,12 @@ func income(tag: String) -> Dictionary:
 ## Esquece a renda guardada (efeitos do país mudaram; o suserano depende do imposto do vassalo).
 func invalidate(tag: String) -> void:
 	_inc_cache.erase(tag)
+	_fort_cache.erase(tag)
 	if _overlord.has(tag):
 		_inc_cache.erase(_overlord[tag])
 
 
-## Gastos mensais: {"advisors", "interest", "diplomatic", "corruption", "missionaries", "total"}.
+## Gastos mensais: {"advisors", "interest", "diplomatic", "corruption", "missionaries", "army", "total"}.
 func expenses(tag: String) -> Dictionary:
 	var adv := advisors.total_salary(tag) if advisors else 0.0     # já com a inflação
 	var interest := 0.0
@@ -170,8 +215,55 @@ func expenses(tag: String) -> Dictionary:
 	var dip := vassal_fee(tag)
 	var cor := root_out_cost(tag)
 	var mis := religion.cost(tag) if religion else 0.0
+	var arm := army.maintenance(tag) if army else 0.0
+	var forts := fort_maintenance(tag)
+	var flt := navy.maintenance(tag) if navy else 0.0
 	return {"advisors": adv, "interest": interest, "diplomatic": dip, "corruption": cor, "missionaries": mis,
-			"total": adv + interest + dip + cor + mis}
+			"army": arm, "forts": forts, "fleet": flt, "total": adv + interest + dip + cor + mis + arm + forts + flt}
+
+
+## Manutenção dos fortes por mês: Σ fort_level das construções × FORTRESS_COST (0,5, NMilitary:
+## castelo 1, bastião 2, forte estrela 3, fortaleza 4) × (1 + fort_maintenance_modifier + inflação ×
+## o fort_maintenance_modifier do modificador estático `inflation` (0,01 por ponto)),
+## só os fortes que o país controla (FORT_MAINTENANCE_LOCK_NONC); o +1 da capital não custa.
+## Fortes desativados (mothball) ainda não existem.
+func fort_maintenance(tag: String) -> float:
+	return float(_forts(tag)[1])
+
+
+## Quantos fortes do país estão desativados.
+func forts_mothballed(tag: String) -> int:
+	if army == null or army.siege == null:
+		return 0
+	var c: Array = army.siege.fort_counts(tag)
+	return int(c[1]) - int(c[0])
+
+
+## Quantos fortes o país paga.
+func forts_paid(tag: String) -> int:
+	return int(_forts(tag)[0])
+
+
+func _forts(tag: String) -> Array:
+	if _fort_cache.has(tag):
+		return _fort_cache[tag]
+	var n := 0
+	var lvl := 0.0
+	for p in map.provinces_of(tag):
+		var pid := int(p["id"])
+		var l := map.building_mod(p, "fort_level")
+		if l <= 0.0:
+			continue
+		if army and army.war and army.war.controller_of(pid) != tag:
+			continue
+		if army and army.siege and army.siege.mothballed.has(pid):
+			continue
+		n += 1
+		lvl += l
+	var m := lvl * float(Eu4Data.define("NMilitary", "FORTRESS_COST", 0.5)) \
+			* maxf(0.0, 1.0 + power.modifier(tag, "fort_maintenance_modifier") + inflation_of(tag) * _infl_fort)
+	_fort_cache[tag] = [n, m]
+	return _fort_cache[tag]
 
 
 func balance(tag: String) -> float:
@@ -284,7 +376,7 @@ func _add_inflation(tag: String, v: float) -> void:
 
 
 func reduce_inflation_cost(tag: String) -> int:
-	return roundi(REDUCE_INFLATION_COST * maxf(0.0, 1.0 + power.modifier(tag, "reduce_inflation_cost")))
+	return roundi(REDUCE_INFLATION_COST * maxf(0.0, 1.0 + power.power_cost(tag, "reduce_inflation_cost")))
 
 
 func can_reduce_inflation(tag: String) -> bool:
@@ -303,6 +395,103 @@ func reduce_inflation(tag: String) -> bool:
 
 func corruption_of(tag: String) -> float:
 	return float(corruption.get(tag, 0.0))
+
+
+## Efeitos da corrupção = modificador estático `corruption` × corrupção ÷ 100 (fora do cache do
+## MonarchPower, como o prestígio): +1% em todos os custos de pontos por ponto de corrupção...
+func effect(tag: String, key: String) -> float:
+	var c := corruption_of(tag)
+	var v := float(_cor_mods.get(key, 0.0)) * c / 100.0 if c > 0.0 else 0.0
+	if war_taxes.has(tag):
+		v += float(_wt_mods.get(key, 0.0))
+	return v
+
+
+func effects(tag: String) -> Dictionary:
+	var out := {}
+	var c := corruption_of(tag)
+	if c > 0.0:
+		for k in _cor_mods:
+			out[k] = float(_cor_mods[k]) * c / 100.0
+	if war_taxes.has(tag):
+		for k in _wt_mods:
+			out[k] = float(out.get(k, 0.0)) + float(_wt_mods[k])
+	return out
+
+
+# ------------------------------------------------------------------ impostos de guerra
+## Impostos de guerra (HINT_WARTAXES_TEXT): só em guerra; enquanto ativos valem os efeitos do modificador
+## estático `war_taxes` (manutenção −15%) e custam PS_RAISE_WAR_TAXES (2) pontos militares por mês
+## × (1 + war_taxes_cost_modifier) (APROXIMAÇÃO: o EU4 cobra por períodos — "50 a cada dois anos" na dica).
+## Acabam com a paz ou sem pontos (RAISEWARTAXESSTOPPED). A IA os usa em guerra se tiver ≥ 100 mil de sobra.
+func war_tax_cost(tag: String) -> int:
+	return maxi(0, int(round(float(Eu4Data.define("NCountry", "PS_RAISE_WAR_TAXES", 2))
+			* maxf(0.0, 1.0 + power.modifier(tag, "war_taxes_cost_modifier")))))
+
+
+func why_not_war_taxes(tag: String) -> String:
+	if war_taxes.has(tag):
+		return ""
+	if war == null or not war.at_war(tag):
+		return Loc.t("HINT_WARTAXES_TEXT", "Só em guerra.")
+	if power.points(tag, "mil") < war_tax_cost(tag):
+		return Loc.f("CV_RAISE_WARTAX_NOPOWER", {"POWER_COST": str(war_tax_cost(tag)), "POWER_AVAILABLE": str(power.points(tag, "mil"))},
+				"Pontos militares insuficientes.")
+	return ""
+
+
+## Liga ou desliga (CV_RAISE_WARTAX_DIALOG / CV_STOP_WARTAX_DIALOG).
+func toggle_war_taxes(tag: String) -> bool:
+	if war_taxes.has(tag):
+		war_taxes.erase(tag)
+	elif why_not_war_taxes(tag) == "":
+		war_taxes[tag] = true
+	else:
+		return false
+	_inc_cache.erase(tag)
+	if tag == power.player:
+		changed.emit(tag)
+	return true
+
+
+func _war_taxes_month() -> void:
+	for tag in war_taxes.keys():
+		if war == null or not war.at_war(tag) or power.points(tag, "mil") < war_tax_cost(tag):
+			war_taxes.erase(tag)
+			if tag == power.player:
+				notice.emit(Loc.t("RAISEWARTAXESSTOPPED_TITLE", "Impostos de guerra suspensos"))
+			continue
+		power.state[tag]["points"]["mil"] -= war_tax_cost(tag)
+	if war:
+		for tag in war.tags_at_war():
+			if tag != power.player and not war_taxes.has(tag) and power.state.has(tag) \
+					and power.points(tag, "mil") >= 100 + war_tax_cost(tag):
+				war_taxes[tag] = true
+
+
+## Dica da corrupção como a do EU4 (CORRUPTION_IRO: atual, mudança anual e as parcelas;
+## CORRUPTION_DRO e os efeitos). `fmt_mods` formata os efeitos (o da janela de ideias).
+func corruption_tooltip(tag: String, fmt_mods: Callable) -> String:
+	var yc := power.modifier(tag, "yearly_corruption")
+	var ro := -float(root_out.get(tag, 0.0))
+	var why := ""
+	if yc != 0.0:
+		why += "%s: %s\n" % [Loc.modifier("yearly_corruption"), AdvisorsWindow._n(yc, true)]
+	if ro != 0.0:
+		why += "%s: %s\n" % [Loc.s("Combate à corrupção", "Root out corruption"), AdvisorsWindow._n(ro, true)]
+	var t := Loc.rich("CORRUPTION_IRO", {"CURR": AdvisorsWindow._n(corruption_of(tag)),
+			"CHANGE": AdvisorsWindow._n(yc + ro, true), "WHY": why},
+			"Corrupção: $CURR$\nMuda $CHANGE$ por ano por:\n$WHY$")
+	var e := effects(tag)
+	for k in e.keys():                # como o EU4: só o que vale para o país
+		if k.ends_with("_loyalty_modifier"):
+			if power.estates == null or not power.estates.has(tag, "estate_" + k.trim_suffix("_loyalty_modifier")):
+				e.erase(k)
+		elif k in MECHANIC_ONLY or (k == "imperial_mandate" and map.celestial_emperor != tag):
+			e.erase(k)
+	if not e.is_empty() and fmt_mods.is_valid():
+		t += "\n" + Loc.t("CORRUPTION_DRO", "Este nível de corrupção dá os efeitos:") + "\n" + str(fmt_mods.call(e))
+	return t
 
 
 func can_debase(tag: String) -> bool:
@@ -356,9 +545,11 @@ func modifiers(tag: String) -> Dictionary:
 
 # ------------------------------------------------------------------ mês e ano
 func _on_month() -> void:
-	if map.owner_version != _counted_version:   # só recalcula quando algum dono muda
-		_recount()
+	_war_taxes_month()
+	if map.owner_version != _counted_version or (autonomy and autonomy.version != _counted_aut):
+		_recount()                                # só recalcula quando algum dono ou autonomia muda
 	_inc_cache.clear()
+	_fort_cache.clear()
 	if trade:
 		trade.recompute()
 	var today := _today()

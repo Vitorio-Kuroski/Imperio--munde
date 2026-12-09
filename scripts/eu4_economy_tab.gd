@@ -69,10 +69,9 @@ func setup(v: Eu4CountryView) -> bool:
 	root.add_child(_confirm)
 	var wt := root.find_child("raise_wartaxes", true, false) as BaseButton
 	if wt:
-		wt.disabled = true
-		wt.modulate = Color(0.75, 0.75, 0.75)
-		wt.tooltip_text = Loc.s("Impostos de guerra: só em guerra (o jogo ainda não tem guerras)",
-				"War taxes: only at war (the game has no wars yet)")
+		wt.pressed.connect(func():
+			if _tag == view.player and view.economy.toggle_war_taxes(_tag):
+				fill(_tag))
 	var rl := root.find_child("countryeconomyview_repayloan", true, false) as Control
 	if rl:
 		rl.hide()
@@ -182,6 +181,20 @@ func fill(tag: String) -> void:
 	var mine := tag == view.player
 	var c: Dictionary = map.countries[tag]
 	view._txt(root, "window_title", Loc.t("HEADER_ECONOMY", "Economia") + " — " + c["name"])
+	var wt := root.find_child("raise_wartaxes", true, false) as Eu4Gui.Button2
+	if wt:
+		var on: bool = eco.war_taxes.has(tag)
+		wt.set_frame(1 if on else 0)
+		Eu4Gui.set_enabled(wt, mine and eco.why_not_war_taxes(tag) == "")
+		var tip := Loc.t("HINT_WARTAXES_TITLE", "Impostos de guerra") + "\n" + Loc.t("HINT_WARTAXES_TEXT", "")
+		if on:
+			tip += "\n" + Loc.t("CV_STOP_WARTAX_DIALOG_DESC", "Parar os impostos de guerra?")
+		tip += "\n" + Loc.f("MIL_UPKEEP_WAR_TAXES", {"COST": str(eco.war_tax_cost(tag))}, "Custo: %d" % eco.war_tax_cost(tag)).strip_edges() \
+				+ Loc.s(" por mês", " per month")
+		var why := eco.why_not_war_taxes(tag)
+		if why != "" and not on:
+			tip += "\n§R" + why + "§!"
+		wt.tooltip_text = tip
 	var inc := eco.income(tag)
 	var exp := eco.expenses(tag)
 	var bt := 0
@@ -224,13 +237,19 @@ func fill(tag: String) -> void:
 			+ Loc.s(" (salário +0,5% por ano desde 1444, + inflação)", " (salary +0.5% per year since 1444, + inflation)"),
 			"interest": Loc.s("%d empréstimo(s), dívida de %s ducados", "%d loan(s), debt of %s ducats") \
 					% [eco.loan_count(tag), AdvisorsWindow._n(eco.debt(tag))],
+			"forts": Loc.rich("FORT_MAINTENANCE_ECO_IRO", {"PAID": str(eco.forts_paid(tag) + eco.forts_mothballed(tag)), "MOTH": str(eco.forts_mothballed(tag))},
+					"Pagamos a manutenção de $PAID$ fortes, $MOTH$ desativados."),
 			"diplomatic": Loc.t("EXPENSEVASSAL", "Taxa paga ao suserano") if eco.vassal_fee(tag) > 0.0 else Loc.s("Nenhum", "None"),
 			"corruption": Loc.s("Corrupção atual: %s (a barra cheia gasta 0,05 ducado por desenvolvimento e tira 1 por ano)",
 					"Current corruption: %s (a full bar costs 0.05 ducats per development and removes 1 per year)") \
 					% AdvisorsWindow._n(eco.corruption_of(tag)),
 			"missionaries": (Loc.s("%d missionário(s) convertendo (0,5 + 5%% do desenvolvimento da província por mês)",
 					"%d missionary(ies) converting (0.5 + 5%% of the province development per month)") \
-					% view.religion.missions.get(tag, {}).size()) if view.religion else ""}
+					% view.religion.missions.get(tag, {}).size()) if view.religion else "",
+			"army": (Loc.s("%d regimento(s), limite de força %s; com a barra cheia %s ducados/mês",
+					"%d regiment(s), force limit %s; %s ducats/month at full maintenance") % [view.army.regiments(tag),
+					AdvisorsWindow._n(view.army.force_limit(tag)), AdvisorsWindow._n(view.army.maintenance(tag, true))]) \
+					if view.army else ""}
 	for it in EXPENSES:
 		_line(expenses, Loc.t(it[3], it[1]), float(exp.get(it[0], 0.0)), "", BAD,
 				etips.get(it[0], Loc.s(NOT_YET[0], NOT_YET[1])))
@@ -253,6 +272,14 @@ func fill(tag: String) -> void:
 							"Missionaries: %d%% (less spending, slower conversion)") % roundi(sl.value * 100.0)
 					sl.value_changed.connect(func(v: float):
 						view.religion.set_budget(tag, v)
+						view.refresh())
+				elif sl and it[0] == "army" and view.army:
+					sl.set_value(view.army.budget_of(tag))
+					sl.editable = mine
+					sl.tooltip_text = Loc.s("Exército: %d%% (menos gasto, moral e reforço menores)",
+							"Army: %d%% (less spending, lower morale and reinforcement)") % roundi(sl.value * 100.0)
+					sl.value_changed.connect(func(v: float):
+						view.army.set_budget(tag, v)
 						view.refresh())
 				elif sl:
 					sl.tooltip_text = Loc.s("Manutenção: 100% (ainda não ajustável)", "Maintenance: 100% (not adjustable yet)")

@@ -161,8 +161,7 @@ func _slot(list: Control, tag: String, adopted: Array, slots: int, k: int) -> vo
 		view._txt(row, "txt", Loc.f("CV_IDEAS_UNLOCK_ADM_LEVEL", {"NAME": "%s (%d)" % [u[1], u[0]]}, "Liberada em\n%s (%d)" % [u[1], u[0]]) if not u.is_empty() \
 				else Loc.t("REFORM_LEVEL_LOCKED", "Bloqueada"))
 		if b:
-			b.disabled = true
-			b.modulate = Color(0.62, 0.62, 0.62)
+			Eu4Gui.set_enabled(b, false)
 			b.tooltip_text = Loc.s("Vaga liberada pela tecnologia administrativa %d", "Slot unlocked by administrative technology %d") % u[0] \
 					if not u.is_empty() else ""
 	if glow:

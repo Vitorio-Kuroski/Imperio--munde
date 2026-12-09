@@ -29,10 +29,21 @@ var idea_groups := {}            # id -> grupo (map.idea_groups)
 var national_ideas := {}         # id -> conjunto (map.national_ideas)
 var _mods_cache := {}            # tag -> modificadores somados
 var _slots_at := PackedInt32Array() # vagas de grupos de ideias por nível adm (acumulado)
+var succession: Succession         # main.gd define (consorte regente)
 var advisors: Advisors           # conselheiros somam nível aos pontos e efeitos aos modificadores
 var institutions: Institutions   # instituições não adotadas encarecem tecnologias; adotadas dão bônus
+var policies: Policies           # efeitos das políticas adotadas
 var economy: Economy             # falência encarece tecnologias, ideias e conselheiros
 var prestige: Prestige           # efeitos do prestígio (fora do cache: mudam todo mês) e do imperador
+var stability: Stability         # efeitos da estabilidade (fora do cache)
+var legitimacy: Legitimacy       # efeitos da legitimidade (fora do cache)
+var estates: Estates             # efeitos dos estamentos (fora do cache, mudam todo mês)
+var war_exhaustion: WarExhaustion  # efeitos do cansaço de guerra (fora do cache)
+var tradition: Tradition           # efeitos da tradição militar/naval (fora do cache)
+var cores: Cores                   # efeitos da sobre-extensão (fora do cache)
+var navy: Navy                     # efeitos do bloqueio (total_blockaded, fora do cache)
+var espionage: Espionage           # redes de espiões (custo da tecnologia, SPY_NETWORK_TECH_EFFECT)
+var effects: Eu4Effects          # modificadores de país dos efeitos do EU4 (decisões)
 
 
 func setup(m: MapView, c: GameClock) -> void:
@@ -65,11 +76,21 @@ func tech(tag: String, cat: String) -> int:
 
 ## Ganho mensal: base + nota do governante + nível do conselheiro (adm/dip/mil).
 func gain(tag: String, cat: String) -> int:
-	var m: Dictionary = map.countries.get(tag, {}).get("monarch", {})
-	return BASE_GAIN + int(m.get(cat, 0)) + (advisors.skill(tag, cat) if advisors else 0)
+	var m: Dictionary = succession.ruler_for_power(tag) if succession else map.countries.get(tag, {}).get("monarch", {})
+	# + country_admin/diplomatic/military_power (privilégios, reformas, eventos), como no EU4
+	var key: String = {"adm": "country_admin_power", "dip": "country_diplomatic_power", "mil": "country_military_power"}.get(cat, "")
+	var g := BASE_GAIN + int(m.get(cat, 0)) + (advisors.skill(tag, cat) if advisors else 0)
+	return g + int(roundf(modifier(tag, key))) if key != "" else g
 
 
 ## Esquece a soma de efeitos guardada (ideias ou conselheiros mudaram).
+## Esquece todos os modificadores somados (fim da inicialização: o cache pode ter sido montado
+## antes de todos os sistemas estarem ligados).
+func invalidate_all() -> void:
+	for t in _mods_cache.keys():
+		invalidate(t)
+
+
 func invalidate(tag: String) -> void:
 	_mods_cache.erase(tag)
 	if economy:
@@ -91,7 +112,7 @@ func tech_cost(tag: String, cat: String) -> int:
 	var g: String = map.countries.get(tag, {}).get("tech_group", "")
 	var mod := float(map.tech_groups[g]["cost_modifier"]) if map.tech_groups.has(g) else 0.0
 	var ahead := maxi(0, int(techs[nxt]["year"]) - clock.year)
-	var ideas_mod := modifier(tag, "technology_cost") + modifier(tag, cat + "_tech_cost_modifier")
+	var ideas_mod := power_cost(tag, "technology_cost") + modifier(tag, cat + "_tech_cost_modifier") 			+ (espionage.tech_bonus(tag, cat) if espionage else 0.0)
 	var inst_pen := institutions.tech_penalty(tag, techs[nxt]) if institutions else 0.0
 	return roundi(BASE_TECH_COST * (1.0 + mod) * (1.0 + AHEAD_PENALTY * ahead) * maxf(0.1, 1.0 + ideas_mod)
 			* (1.0 + inst_pen))
@@ -142,7 +163,7 @@ func national_unlocked(tag: String) -> int:
 
 
 func idea_cost(tag: String) -> int:
-	return roundi(IDEA_COST * maxf(0.1, 1.0 + modifier(tag, "idea_cost")))
+	return roundi(IDEA_COST * maxf(0.1, 1.0 + power_cost(tag, "idea_cost")))
 
 
 func can_adopt(tag: String, gid: String) -> bool:
@@ -186,18 +207,41 @@ func modifier(tag: String, key: String) -> float:
 	var v := float(_mods_cache[tag].get(key, 0.0))
 	if prestige:
 		v += prestige.effect(tag, key)
+	if estates:
+		v += estates.effect(tag, key)
+	if stability:
+		v += stability.effect(tag, key)
+	if legitimacy:
+		v += legitimacy.effect(tag, key)
+	if war_exhaustion:
+		v += war_exhaustion.effect(tag, key)
+	if tradition:
+		v += tradition.effect(tag, key)
+	if economy:
+		v += economy.effect(tag, key)
+	if cores:
+		v += cores.effect(tag, key)
+	if navy:
+		v += navy.effect(tag, key)
 	return v
+
+
+## all_power_cost (corrupção...) soma aos modificadores de custo de cada gasto de pontos.
+func power_cost(tag: String, key: String) -> float:
+	return modifier(tag, key) + modifier(tag, "all_power_cost")
 
 
 func all_modifiers(tag: String) -> Dictionary:
 	if not _mods_cache.has(tag):
 		_mods_cache[tag] = _sum_mods(tag)
-	if prestige == null:
+	if prestige == null and stability == null and legitimacy == null and estates == null and war_exhaustion == null and tradition == null and economy == null and cores == null and navy == null:
 		return _mods_cache[tag]
 	var out: Dictionary = _mods_cache[tag].duplicate()
-	var pe := prestige.effects(tag)
-	for k in pe:
-		out[k] = float(out.get(k, 0.0)) + float(pe[k])
+	for sys in [prestige, stability, legitimacy, estates, war_exhaustion, tradition, economy, cores, navy]:
+		if sys:
+			var pe: Dictionary = sys.effects(tag)
+			for k in pe:
+				out[k] = float(out.get(k, 0.0)) + float(pe[k])
 	return out
 
 
@@ -207,6 +251,8 @@ func _sum_mods(tag: String) -> Dictionary:
 		for k in d:
 			if d[k] is float or d[k] is int:
 				out[k] = float(out.get(k, 0.0)) + float(d[k])
+			elif d[k] is bool and d[k]:          # "x = yes" (cb_on_religious_enemies...): 1
+				out[k] = 1.0
 	var nat: Dictionary = national_ideas.get(map.countries.get(tag, {}).get("ideas", ""), {})
 	if not nat.is_empty():
 		add.call(nat["start"])
@@ -225,6 +271,8 @@ func _sum_mods(tag: String) -> Dictionary:
 		add.call(advisors.modifiers(tag))
 	if institutions:
 		add.call(institutions.modifiers(tag))
+	if policies:
+		add.call(policies.modifiers(tag))
 	if economy:
 		add.call(economy.modifiers(tag))
 	var rid: String = map.countries.get(tag, {}).get("religion", "")      # efeitos da religião do país
@@ -232,6 +280,31 @@ func _sum_mods(tag: String) -> Dictionary:
 		add.call(map.religions[rid].get("modifiers", {}))
 	if prestige:
 		add.call(prestige.static_modifiers(tag))
+		# súdito: pu_subject_bonus (união pessoal) e march_bonus (marca) de common/static_modifiers
+		if prestige.diplomacy:
+			var ov: Array = prestige.diplomacy.overlord(tag)
+			if ov.size() >= 2 and str(ov[1]) in ["union", "march"]:
+				var blk := "pu_subject_bonus" if str(ov[1]) == "union" else "march_bonus"
+				add.call(WarExhaustion._nums(Eu4Data.merged("common/static_modifiers").get(blk, [])))
+	if effects:
+		add.call(effects.modifiers(tag))
+	add.call(reform_modifiers(tag))
+	return out
+
+
+## Modificadores das reformas de governo do país e da reforma básica do governo (monarchy_mechanic...).
+func reform_modifiers(tag: String) -> Dictionary:
+	var c: Dictionary = map.countries.get(tag, {})
+	var reforms: Array = (c.get("reforms", []) as Array).duplicate()
+	var basic = Estates.tget(Eu4Data.merged("common/governments").get(str(c.get("government", "")), []), "basic_reform")
+	if basic != null:
+		reforms.append(str(basic))
+	var out := {}
+	var all := Eu4Data.merged("common/government_reforms")
+	for r in reforms:
+		var m := Estates._mods(Estates.tget(all.get(str(r), []), "modifiers"))
+		for k in m:
+			out[k] = float(out.get(k, 0.0)) + m[k]
 	return out
 
 

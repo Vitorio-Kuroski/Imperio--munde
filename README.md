@@ -1,6 +1,8 @@
 # Imperium Mundi
 
-Protótipo de grand strategy em Godot 4.x, inspirado em Europa Universalis IV.
+Jogo de grand strategy em Godot 4.7.2, inspirado em Europa Universalis IV. Com a instalação do EU4
+importada, o objetivo é ficar idêntico ao original (regras, telas e mapa lidos dos arquivos do EU4).
+A descrição completa de cada sistema está no [`CLAUDE.md`](CLAUDE.md).
 **Mapa-múndi** com **5270 províncias** (4535 de terra, 735 zonas marítimas), dividido a partir de uma imagem de províncias
 (estilo mapchart.net, 6000x3150 px), e **232 países de 1444** (Europa, Oriente Médio, África, Ásia e Américas).
 
@@ -9,15 +11,45 @@ Protótipo de grand strategy em Godot 4.x, inspirado em Europa Universalis IV.
 > exatos do EU4. Para ajustar, edite `tools/data/nations_1444.txt` e rode o gerador.
 
 ## Como abrir
-1. Abra o Godot 4.3 ou mais novo, clique em **Importar** e escolha `project.godot`.
-2. Aperte **F5**. Na primeira abertura o Godot importa as imagens do mapa.
+**Pelo editor:** abra o Godot 4.7.2, clique em **Importar**, escolha `project.godot` e aperte **F5**.
+Na primeira abertura o Godot importa as imagens do mapa.
+
+**Pelo terminal (PowerShell):**
+```
+& "C:\Users\vitor\godot\Godot_v4.7.2-stable_win64.exe" --path "C:\Users\vitor\Imperio--munde"
+```
+Troque o caminho do executável se o Godot estiver em outra pasta; a versão `_console.exe` mostra as
+mensagens e erros no terminal. Checar erros de script sem abrir o jogo:
+`--headless --editor --path . --quit-after 50`.
+
+O jogo abre em tela cheia (**F11** ou **Alt+Enter** alternam com a janela), passa pela tela de
+carregamento e pelo menu principal do EU4 (**Single Player** → escolha de país → **Jogar**;
+**Continue Game** carrega o último jogo salvo). No celular há o APK gerado pelo GitHub Actions
+(workflow "APK Android", a cada push).
+
+### Parte em C++ (opcional)
+Algumas partes pesadas (a busca de caminho de exércitos e frotas e as fronteiras em curvas lisas do
+mapa) têm uma versão em C++ pela GDExtension (`native/`, compilada para `bin/`). Sem a biblioteca
+compilada o jogo usa a versão em GDScript, mais lenta (e as fronteiras desenhadas pelos pixels). Para compilar no Windows: MinGW-w64 (WinLibs) e SCons (`pip install scons`), e o
+submódulo `native/godot-cpp` (`git submodule update --init`):
+```
+$env:PATH = "C:\Users\vitor\tools\mingw64\bin;$env:PATH"
+cd native
+python -m SCons platform=windows use_mingw=yes target=template_debug -j2
+```
+A primeira vez leva uns 18 minutos (compila o godot-cpp); depois, segundos. O APK do GitHub Actions
+compila a versão Android sozinho.
 
 ## Controles
 | Ação | Tecla / mouse |
 |---|---|
 | Selecionar província | Botão esquerdo |
-| Mover câmera | WASD, setas ou arrastar com botão direito/do meio |
-| Zoom | Roda do mouse |
+| Mover câmera | WASD, setas, arrastar com botão direito/do meio ou ponteiro na borda da tela |
+| Zoom | Roda do mouse (pinça no celular) ou botões do minimapa |
+| Selecionar exército / frota | Clicar no marcador no mapa |
+| Mandar marchar / navegar | Com o exército ou a frota selecionado, clicar (ou botão direito) na província |
+| Tirar a seleção | Esc |
+| Tela cheia | F11 ou Alt+Enter |
 | Pausar / continuar | Espaço |
 | Velocidade | `+` e `-` (1 a 5) |
 | Modo de mapa (político → terreno → cultura → religião* → produtos* → comércio* → regiões* → instituições* → diplomacia*) | `T` ou botão na barra superior |
@@ -28,7 +60,8 @@ Protótipo de grand strategy em Godot 4.x, inspirado em Europa Universalis IV.
 ## Estrutura
 - `scripts/main.gd` — câmera, interface, escolha de país e entrada.
 - `scripts/map_view.gd` — carrega o mapa, gerencia a paleta e a seleção.
-- `shaders/map.gdshader` — pinta províncias e bordas na GPU (costa e fronteiras fortes, divisas internas leves).
+- `shaders/map.gdshader` — pinta províncias e o terreno na GPU como o `pdxmap.shader` do EU4; a água, as
+  fronteiras (C++), os rios, as estações e a névoa são camadas próprias (ver o `CLAUDE.md`).
 - `scripts/game_clock.gd` — data (11 nov 1444), pausa, velocidades e sinais de dia/mês/ano.
 - `data/map.json` — províncias, países, centros e vizinhanças.
 - `assets/province_ids.png` — id de cada província (R = byte baixo, G = byte alto). É o que o jogo lê.
@@ -66,7 +99,8 @@ O Godot passa a usar essa pasta automaticamente (o mapa importado dentro do jogo
 - Com a pasta `localisation/` (ex.: um .zip da pasta do jogo inteira com `map/`, `history/`, `common/` e `localisation/`), os nomes oficiais em inglês aparecem onde não há tradução: províncias, países, culturas, áreas, ideias, unidades e tecnologias militares. Sem ela, os nomes são gerados a partir dos ids.
 - **Localização original:** a importação grava toda a localização inglesa do EU4 (`loc.txt`); com ela os nomes (províncias, países, culturas, religiões, produtos, nós, áreas, construções, ideias, tecnologias, unidades) e os textos das telas do EU4 ficam como no jogo original, em inglês (datas "11 November 1444", decimais com ponto). No mapa padrão, sem importação, tudo continua em português.
 - Nomes de países e províncias vêm da localização em inglês; o terreno vem do heightmap e do clima do jogo, e a cultura e a religião de cada província também são importadas. As religiões (cores e grupos) vêm de `common/religions`; os nomes ficam em português (`data/religioes_pt.json`) e aparecem no **modo de mapa religião**. Também vêm o produto de cada província (`common/tradegoods` e `common/prices`: cor e preço base; nomes em `data/produtos_pt.json`, **modo de mapa produtos**) e o desenvolvimento separado em imposto, produção e efetivo (mostrado no painel da província). Os 80 nós de comércio (`common/tradenodes`) formam o **modo de mapa comércio**, com setas mostrando para onde o comércio corre e um círculo na sede de cada nó; as construções (`common/buildings`: custo, tempo e efeitos) e as que já existem em 1444 (fortes, estaleiros) e o nível de centro de comércio aparecem no painel da província. Com a pasta `map/` completa (`terrain.txt`, `terrain.bmp`, `trees.bmp`, `rivers.bmp`, `area.txt`, `region.txt`, `superregion.txt`, `continent.txt`, `adjacencies.csv`) vêm também o terreno exato do EU4 (com custo de movimento, defesa e limite de suprimento), os rios desenhados no mapa, áreas/regiões/super-regiões/continentes (**modo de mapa regiões**) e os estreitos. Do `history/countries` + `common/governments` vem o **painel do país** (canto superior direito, mostra o dono da província clicada): governo e reformas, posto, capital, grupo tecnológico, cultura principal e aceitas, religião, foco nacional, governante e herdeiro com idade e adm/dip/mil, e o nível de tecnologia. O botão **Ver tecnologias** mostra as três árvores (administrativa, diplomática e militar; `common/technologies`) com ano, efeitos, construções/governos/unidades liberados e instituições esperadas, e a aba **Unidades** (`common/units`): as unidades do grupo tecnológico do país, artilharia e navios, com fogo/choque/moral/manobra ou casco/canhões/marinheiros/velocidade; o painel do país mostra o exército atual (melhor infantaria, cavalaria e artilharia já liberadas). **Pontos de monarca:** todo mês cada país ganha 3 + a nota do governante em adm, dip e mil (começa com 50, máximo 999; aparecem na barra superior e no painel do país). Eles pagam o próximo nível de cada árvore: 600 pontos × (1 + custo do grupo tecnológico), +10% por ano antes do ano da tecnologia. Você pesquisa pelo botão **Pesquisar** em cada aba da janela de tecnologias; os outros países pesquisam sozinhos. **Ideias** (`common/ideas`; botão **Ver ideias** no painel do país): cada país tem suas ideias nacionais (tradições, 7 ideias e ambição; ou as do seu grupo cultural/genéricas), e os 25 grupos de ideias (Administração, Comércio, Qualidade…) podem ser adotados quando houver vaga (a 1ª vem com a tecnologia administrativa 5, em 1466). Cada ideia custa 400 pontos da categoria do grupo; a cada 3 ideias de grupo, libera-se 1 ideia nacional. Os efeitos aparecem em português; por enquanto só os de custo de tecnologia e de ideias valem no jogo. **Tesouro e conselheiros:** cada país tem um tesouro em ducados (renda mensal de imposto e de produção, que as ideias e conselheiros aumentam). No botão **Ver conselheiros** você contrata um conselheiro por categoria (`common/advisortypes`; ★ = histórico de `history/advisors`, como Charles d'Orléans na França de 1444): ele soma o nível (1 a 3) aos pontos de monarca do mês e dá o seu efeito, e cobra nível² ducados por mês. **Instituições** (`common/institutions`): em 1444 o Feudalismo já está em boa parte da Eurásia; as outras surgem na data e no lugar históricos (Renascimento em 1450, em Florença) e se espalham de província em província (**modo de mapa instituições**). O país adota uma instituição pelo painel do país pagando ducados (precisa estar em 10% do seu desenvolvimento); cada instituição esperada por uma tecnologia e não adotada encarece a pesquisa (Feudalismo 50% → +50%). **Diplomacia** (`history/diplomacy`): as relações de 11/11/1444 — súditos (vassalos, uniões pessoais, marcas, apanágios), alianças, casamentos reais e garantias — aparecem no painel do país e no **modo de mapa diplomacia**, colorido em relação ao país mostrado no painel (verde-escuro = ele, verde-claro = súditos, azul = aliados, rosa = casamentos, laranja = suserano); o Sacro Império (membros em cinza dourado, imperador Habsburgo e eleitores) e o imperador celestial (Ming) também aparecem. De `history/wars` vêm as guerras dos últimos 10 anos (em 11/11/1444 nenhuma guerra está ativa no EU4: a Cruzada de Varna acaba nesse dia), com as batalhas: no painel do país ("Guerra recente: Crusade of Varna… — batalha de Varna, vitória"), no painel da província onde houve batalha e no modo diplomacia (inimigos recentes em vermelho-escuro; guerra ativa em vermelho).
-- Testado só com uma árvore de arquivos de exemplo no formato do EU4; se algo não bater na sua versão do jogo, me diga a mensagem de erro.
+- Testado com a instalação do EU4 do usuário (4941 províncias, 665 países em 1444); se algo não bater na sua versão do jogo, me diga a mensagem de erro.
+- Depois de uma mudança nos importadores, importe de novo para ganhar os arquivos novos.
 
 ## Dono de cada província (`tools/data/donos_1444.csv`)
 Cada província de terra tem o dono de 1444 definido numa linha da tabela, agrupada por país:
@@ -139,6 +173,24 @@ TAG|Nome|r,g,b|Capital,lat,lon;Cidade,lat,lon,alcance_km;...
 A primeira cidade é a capital. O alcance (padrão 75 km) amplia ou reduz a área de influência da cidade.
 Terra a mais de 200 km de qualquer âncora fica sem dono (Saara, Arábia, estepes).
 
+## O que o jogo já tem
+Com o EU4 importado: economia (impostos, produção, comércio pelos nós, empréstimos, inflação,
+corrupção), pontos de monarca, tecnologias, ideias, políticas, decisões e eventos do EU4, conselheiros,
+estamentos, instituições, religião e missionários, culturas aceitas, núcleos e sobre-extensão,
+autonomia, agitação e rebeldes, sucessão (herdeiros, consortes, regências, eleições), diplomacia
+(alianças, casamentos, rivais, espiões, súditos e desejo de liberdade), exércitos, generais e
+conquistadores, frota (combate naval, transporte, bloqueio, almirantes e exploradores), guerra
+(casus belli, combate, cercos, tratados de paz, expansão agressiva e coalizões), IA (guerra, paz,
+diplomacia, construção, espionagem, frota), Terra Incógnita e névoa de guerra, salvar e carregar,
+eventos do EU4 (pulsos, tempo médio e gatilhos como novo governante, início da partida e cercos) e um
+mundo que dá a volta (passando da borda leste do mapa aparece a oeste; exércitos e frotas atravessam o
+Pacífico).
+Os detalhes, as regras do EU4 usadas e as aproximações estão no [`CLAUDE.md`](CLAUDE.md).
+
 ## Próximos passos
-Economia (tesouro, renda mensal em `_on_month_passed`), exércitos e movimento,
-declaração de guerra e cerco, diplomacia, IA, eventos e salvamento de jogo.
+Missões do EU4: antes, as condições e efeitos que elas mais usam (`python tools/missoes_faltam.py
+"<pasta do EU4 importado>" .` conta o que falta nas 4809 missões). Também: desempenho do fim do mês,
+painel do EU4 da frota, alcance de visão exato e a IA respeitando a névoa, escolha de mercadores e da
+capital comercial, estados e colônias, eventos para a IA por MTTH/pulso, e o resto do visual do mapa
+do EU4 (água animada, colormaps por estação, texturas de detalhe do terreno, bordas). Ver
+[`docs/CONTINUAR.md`](docs/CONTINUAR.md).
