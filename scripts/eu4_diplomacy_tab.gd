@@ -952,7 +952,11 @@ func _fill_opinions(tag: String) -> void:
 		var t: String = others[i][0]
 		var row: Control = rows[i]
 		view._txt(row, "country_name", str(view.map.countries[t]["name"]))
-		_value(row, "country_opinion", _num(others[i][1]), others[i][1], DiploActions.breakdown_text(dip.breakdown(t, tag)))
+		_value(row, "country_opinion", _num(others[i][1]), others[i][1], "")
+		var ol := row.find_child("country_opinion", true, false) as Control
+		if ol:                             # dica com os modificadores só quando o mouse chega (Eu4Tooltip)
+			ol.mouse_filter = Control.MOUSE_FILTER_PASS
+			ol.set_meta("tooltip_call", func(): return DiploActions.breakdown_text(dip.breakdown(t, tag)))
 		view._txt(row, "country_opinion_2", "")
 		var f := row.find_child("country_flag", true, false) as TextureButton
 		if f:

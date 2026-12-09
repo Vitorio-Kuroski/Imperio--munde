@@ -16,6 +16,7 @@ var _panel: PanelContainer
 var _label: RichTextLabel
 var _owner: Control
 var _text := ""
+var _lazy := ""                       # texto da dica calculada sob demanda (meta "tooltip_call")
 var _time := 0.0
 var _max_width := 400.0
 var _colors := {}
@@ -92,7 +93,14 @@ func _process(delta: float) -> void:
 	var c := vp.gui_get_hovered_control()
 	var text := ""
 	if c and c.is_visible_in_tree():
-		text = c.get_tooltip(c.get_local_mouse_position())
+		if c.has_meta("tooltip_call"):
+			# dica calculada só quando o mouse chega no controle (meta "tooltip_call" = Callable que devolve o
+			# texto): as abas não montam centenas de dicas que ninguém vai ler
+			if c != _owner:
+				_lazy = str((c.get_meta("tooltip_call") as Callable).call())
+			text = _lazy
+		else:
+			text = c.get_tooltip(c.get_local_mouse_position())
 	if c != _owner or text != _text:
 		_owner = c
 		_text = text

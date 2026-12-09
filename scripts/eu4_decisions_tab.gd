@@ -243,18 +243,20 @@ func _fill_decisions(tag: String) -> void:
 			tl.tooltip_text = Loc.scope_names(Loc.raw(d["id"] + "_desc", "").replace("[Root.GetName]", str(view.map.countries[tag]["name"])))
 		var ok: bool = cbs.check(d["allow"], tag, tag) == true
 		var info := row.find_child("info_icon", true, false) as Control
-		if info:                        # o "?" mostra os requisitos
+		if info:                        # o "?" mostra os requisitos (calculados só quando o mouse chega: Eu4Tooltip)
 			info.mouse_filter = Control.MOUSE_FILTER_PASS
-			info.tooltip_text = _requirements(d["allow"], tag, cbs)
+			var allow: Array = d["allow"]
+			info.set_meta("tooltip_call", func(): return _requirements(allow, tag, cbs))
 		var sel := row.find_child("select_button", true, false) as BaseButton
-		if sel:                         # o envelope mostra os efeitos
-			var fx := _effects_text(d, tag)
+		if sel:                         # o envelope mostra os efeitos (também sob demanda)
+			var dd: Dictionary = d
 			var can := ok and tag == view.player and view.effects != null
 			sel.disabled = not can
-			sel.tooltip_text = fx
+			sel.set_meta("tooltip_call", func(): return _effects_text(dd, tag))
 			if can:
 				var did: String = d["id"]
 				sel.pressed.connect(func():
+					var fx := _effects_text(dd, tag)
 					_pending = did
 					_confirm.title = _title(did)
 					_confirm.dialog_text = Loc.s("Tomar a decisão «%s»?", "Take the decision \"%s\"?") % _title(did) + "\n\n" + fx

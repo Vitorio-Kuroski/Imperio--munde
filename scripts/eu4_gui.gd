@@ -243,13 +243,22 @@ func style_label(l: Label, font_name: String) -> void:
 
 
 # ------------------------------------------------------------------ montagem
-## Bloco windowType com esse nome em qualquer .gui carregado ([] se não houver).
+## Bloco windowType com esse nome em qualquer .gui carregado ([] se não houver). Em cache: a busca
+## varre todos os .gui (~16 ms) e as listas a faziam a cada linha (40 linhas = ~650 ms ao abrir uma aba).
+var _window_cache := {}
+
+
 func find_window(name: String) -> Array:
+	if _window_cache.has(name):
+		return _window_cache[name]
+	var found: Array = []
 	for f in files:
 		var w := _find(files[f], name)
 		if not w.is_empty():
-			return w
-	return []
+			found = w
+			break
+	_window_cache[name] = found
+	return found
 
 
 func _find(items: Array, name: String) -> Array:
@@ -294,13 +303,22 @@ func build(name: String) -> Control:
 ## Monta um elemento de qualquer tipo (botão, ícone, janela...) pelo nome, procurando em todos os
 ## .gui carregados, ou só em `file` (nome do .gui sem extensão) — nomes como "shield" se repetem.
 func build_element(name: String, file := "") -> Control:
-	for f in files:
-		if file != "" and f != file:
-			continue
-		var e := _find_any(files[f], name)
-		if not e.is_empty():
-			return _element((e[0] as String).to_lower(), e[1])
-	return null
+	var key := name + "|" + file
+	if not _element_cache.has(key):       # a busca varre os .gui: em cache como a de find_window
+		var found: Array = []
+		for f in files:
+			if file != "" and f != file:
+				continue
+			var e := _find_any(files[f], name)
+			if not e.is_empty():
+				found = e
+				break
+		_element_cache[key] = found
+	var e2: Array = _element_cache[key]
+	return _element((e2[0] as String).to_lower(), e2[1]) if not e2.is_empty() else null
+
+
+var _element_cache := {}
 
 
 func _find_any(items: Array, name: String) -> Array:

@@ -339,18 +339,38 @@ func _on_day() -> void:
 				_pulse(name, player)
 
 
-## Eventos MTTH que passam no filtro barato para o país (refeito uma vez por ano).
+## Eventos MTTH que passam no filtro barato para o país (refeito uma vez por ano). A lista nova do ano é
+## montada aos poucos, `REFILTER_DAYS` dias, enquanto a do ano anterior continua valendo (antes todos os
+## ~2.700 eventos eram testados no 1º dia do ano: pico de ~550 ms); só a 1ª vez é inteira.
+const REFILTER_DAYS := 60
+
+
 func _candidates(tag: String, kind: String) -> Array:
 	var key := tag + "|" + kind
-	var c: Array = _pre.get(key, [])
-	if not c.is_empty() and int(c[0]) == clock.year:
-		return c[1]
-	var ids := []
-	for id in (_mtth_country if kind == "country" else _mtth_province):
-		if _cheap_ok(event(id).get("trigger"), tag, kind == "province"):
-			ids.append(id)
-	_pre[key] = [clock.year, ids]
-	return ids
+	var all: Array = _mtth_country if kind == "country" else _mtth_province
+	var c: Array = _pre.get(key, [])          # [ano, ids, ids_novos, posição]
+	if c.size() < 4:                          # vazio ou do formato antigo [ano, ids] (jogo salvo antes)
+		var ids0 := []
+		for id in all:
+			if _cheap_ok(event(id).get("trigger"), tag, kind == "province"):
+				ids0.append(id)
+		_pre[key] = [clock.year, ids0, [], all.size()]
+		return ids0
+	if int(c[0]) != clock.year:
+		if int(c[3]) >= all.size():           # começa a lista do ano novo
+			c[2] = []
+			c[3] = 0
+		var step := maxi(1, ceili(float(all.size()) / REFILTER_DAYS))
+		var end := mini(all.size(), int(c[3]) + step)
+		for i in range(int(c[3]), end):
+			if _cheap_ok(event(all[i]).get("trigger"), tag, kind == "province"):
+				(c[2] as Array).append(all[i])
+		c[3] = end
+		if end >= all.size():                 # pronta: passa a valer
+			c[0] = clock.year
+			c[1] = c[2]
+			c[2] = []
+	return c[1]
 
 
 func _province_candidates(pid: int, base: Array) -> Array:

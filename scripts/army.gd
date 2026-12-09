@@ -574,7 +574,33 @@ func nearest_unknown(tag: String, from: int, max_steps := 60) -> int:
 ## país. Entre duas províncias da zona não se anda (só para fora dela, para o forte ou de volta à província
 ## de onde veio, PREV_NO_ZOC_FORT_ICON); quem recua ignora. APROXIMAÇÃO: a zona vale para os vizinhos de
 ## qualquer dono.
+## Preparação da busca por país, em cache até mudar o dia, um dono, as guerras ou as ocupações
+## (zona de controle e máscaras do ImPathfinder; antes refeitas a cada busca de cada exército, ~105 ms/mês).
+## APROXIMAÇÃO: uma aliança nova no meio do dia só entra nas buscas do dia seguinte.
+var _prep := {}                       # tag -> {stamp, zoc, zmask, ok, en}
+var _prep_stamp := ""
+
+
+func _prep_of(tag: String) -> Dictionary:
+	var stamp := "%d|%d|%d|%d|%d" % [(clock.year * 10000 + clock.month * 100 + clock.day) if clock else 0,
+			map.owner_version, war.wars.size() if war else 0, war.controller.size() if war else 0,
+			siege.mothballed.size() if siege else 0]
+	if stamp != _prep_stamp:
+		_prep.clear()
+		_prep_stamp = stamp
+	if not _prep.has(tag):
+		_prep[tag] = {}
+	return _prep[tag]
+
+
 func hostile_zoc(tag: String) -> Dictionary:
+	var pr := _prep_of(tag)
+	if not pr.has("zoc"):
+		pr["zoc"] = _hostile_zoc(tag)
+	return pr["zoc"]
+
+
+func _hostile_zoc(tag: String) -> Dictionary:
 	var z := {}
 	if war == null or war.enemies_of(tag).is_empty():
 		return z
@@ -611,17 +637,20 @@ func find_path(tag: String, from: int, to: int, prev := -1, zoc := true, army_id
 		if _native_owners != map.owner_version:
 			_native_owners = map.owner_version
 			_native.call("set_owners", owner_indices(map))
-		var zmask := PackedByteArray()
-		if zoc:
+		var pr := _prep_of(tag)
+		if not pr.has("ok"):              # máscaras do país, uma vez por dia (ver _prep_of)
+			var zm := PackedByteArray()
 			var z := hostile_zoc(tag)
 			if not z.is_empty():
-				zmask.resize(map.provinces.size())
+				zm.resize(map.provinces.size())
 				for x in z:
-					zmask[int(x)] = 1
+					zm[int(x)] = 1
+			pr["zmask"] = zm
+			pr["ok"] = country_mask(map, allowed_owners(tag).keys())
+			pr["en"] = country_mask(map, war.enemies_of(tag) if war else [])
 		var kn := discovery.known_of(tag) if discovery and discovery.available() else PackedByteArray()
-		var enemies := war.enemies_of(tag) if war else []
-		return Array(_native.call("find_path", from, to, country_mask(map, allowed_owners(tag).keys()),
-				country_mask(map, enemies), kn, conq, zmask, prev))
+		return Array(_native.call("find_path", from, to, pr["ok"], pr["en"], kn, conq,
+				pr["zmask"] if zoc else PackedByteArray(), prev))
 	var cut := []
 	if zoc:
 		var z := hostile_zoc(tag)

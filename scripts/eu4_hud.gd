@@ -150,6 +150,15 @@ func _tip(n: String, t: String) -> void:
 		c.tooltip_text = t
 
 
+## Dica calculada só quando o mouse chega (Eu4Tooltip, meta "tooltip_call"): a barra é refeita todo dia e
+## montar as dicas de estabilidade, prestígio, corrupção... a cada dia custava ~10 ms.
+func _lazy_tip(n: String, f: Callable) -> void:
+	var c := _node(n)
+	if c:
+		c.tooltip_text = ""
+		c.set_meta("tooltip_call", f)
+
+
 func _button(n: String, f: Callable, tip: String) -> void:
 	var b := _node(n) as BaseButton
 	if b:
@@ -189,13 +198,14 @@ func refresh() -> void:
 			_text(n, "")
 		return
 	_text("text_gold", str(int(economy.money(player))))
-	_tip("text_gold", Loc.s("Saldo: %s ducados/mês · %d empréstimo(s) · inflação %s%%%s",
+	var pl := player
+	_lazy_tip("text_gold", func(): return Loc.s("Saldo: %s ducados/mês · %d empréstimo(s) · inflação %s%%%s",
 			"Balance: %s ducats/month · %d loan(s) · inflation %s%%%s") % [
-			AdvisorsWindow._n(economy.balance(player), true), economy.loan_count(player),
-			AdvisorsWindow._n(economy.inflation_of(player)),
-			Loc.s(" · EM FALÊNCIA", " · BANKRUPT") if economy.is_bankrupt(player) else ""])
+			AdvisorsWindow._n(economy.balance(pl), true), economy.loan_count(pl),
+			AdvisorsWindow._n(economy.inflation_of(pl)),
+			Loc.s(" · EM FALÊNCIA", " · BANKRUPT") if economy.is_bankrupt(pl) else ""])
 	_text("text_corruption", AdvisorsWindow._n(economy.corruption_of(player)))
-	_tip("text_corruption", economy.corruption_tooltip(player, fmt_mods))
+	_lazy_tip("text_corruption", func(): return economy.corruption_tooltip(pl, fmt_mods))
 	for cat in ["adm", "dip", "mil"]:
 		_text("text_" + cat.to_upper(), str(power.points(player, cat)))
 	# ainda não simulados no jogo
@@ -204,8 +214,8 @@ func refresh() -> void:
 		_text(n, "—")
 	if manpower:          # efetivo atual (dica: máximo e recuperação por mês)
 		_text("text_manpower", Manpower.fmt(manpower.of(player)))
-		_tip("text_manpower", Loc.s("Efetivo: %s de %s (+%s por mês)", "Manpower: %s of %s (+%s per month)") % [
-				Manpower.fmt(manpower.of(player)), Manpower.fmt(manpower.max_of(player)), Manpower.fmt(manpower.monthly(player))])
+		_lazy_tip("text_manpower", func(): return Loc.s("Efetivo: %s de %s (+%s por mês)", "Manpower: %s of %s (+%s per month)") % [
+				Manpower.fmt(manpower.of(pl)), Manpower.fmt(manpower.max_of(pl)), Manpower.fmt(manpower.monthly(pl))])
 	# legitimidade (monarquias e tribais), tradição republicana ou devoção: só o do governo do país
 	var gk := legitimacy.kind(player) if legitimacy else ""
 	for k in Legitimacy.HUD:
@@ -216,19 +226,19 @@ func refresh() -> void:
 	if gk != "":
 		var names: Array = Legitimacy.HUD[gk]
 		_text(names[1], str(roundi(legitimacy.of(player))))
-		_tip(names[1], legitimacy.tooltip(player))
-		_tip(names[0], legitimacy.tooltip(player))
+		_lazy_tip(names[1], func(): return legitimacy.tooltip(pl))
+		_lazy_tip(names[0], func(): return legitimacy.tooltip(pl))
 	if stability:         # estabilidade (dica: custo de aumentar e efeitos)
 		_text("text_stability", Stability.fmt(stability.of(player)))
-		var tip := stability.tooltip(player)
-		if war_exhaustion and war_exhaustion.of(player) > 0.0:
-			tip += "
-" + Loc.t("WEXTITLE", "Cansaço de guerra") + ": %s/%d" % [
-					WarExhaustion.fmt(war_exhaustion.of(player)), roundi(war_exhaustion.max_value())]
-		_tip("text_stability", tip)
+		_lazy_tip("text_stability", func():
+			var tip := stability.tooltip(pl)
+			if war_exhaustion and war_exhaustion.of(pl) > 0.0:
+				tip += "\n" + Loc.t("WEXTITLE", "Cansaço de guerra") + ": %s/%d" % [
+						WarExhaustion.fmt(war_exhaustion.of(pl)), roundi(war_exhaustion.max_value())]
+			return tip)
 	if prestige:          # prestígio (dica: mudança por ano e efeitos)
 		_text("text_prestige", str(roundi(prestige.of(player))))
-		_tip("text_prestige", prestige.tooltip(player))
+		_lazy_tip("text_prestige", func(): return prestige.tooltip(pl))
 	# enviados como no EU4: livres/total (mercadores, colonos, diplomatas, missionários)
 	var base: Dictionary = map.trade_rules.get("base_values", {})
 	var tv: Trade = map.trade_view
