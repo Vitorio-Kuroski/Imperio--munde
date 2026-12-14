@@ -391,6 +391,14 @@ func _setup() -> void:
 		map.add_child(rl)
 		map.move_child(rl, army_layer.get_index())
 		rl.setup(map, camera)
+	var occ := OccupationLayer.new()    # listras de ocupação: sobre o mapa e a água, sob o resto
+	map.add_child(occ)
+	map.move_child(occ, 1 if map.water else 0)
+	if occ.setup(map, war):
+		map.occupation = occ
+		occ.set_map_mode(map.map_mode)
+	else:
+		occ.queue_free()
 	var bl := BorderLayer.new()         # fronteiras em curvas lisas (C++), sobre os rios
 	map.add_child(bl)
 	map.move_child(bl, army_layer.get_index())

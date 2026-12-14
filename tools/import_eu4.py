@@ -457,7 +457,7 @@ MAP_TEXTURES = ["normal.png", "height.png", "terrain_idx.png", "colormap.png", "
                 "terra_incognita.png", "fow_noise.png", "colormap_spring.png", "colormap_summer.png",
                 "colormap_autumn.png", "colormap_winter.png", "atlas0.png", "atlas_normal0.png",
                 "water_noise.png", "underwater.png", "reflection_up.png", "border0.png", "border1.png",
-                "border2.png", "river_surface.png", "river_bottom.png"]
+                "border2.png", "river_surface.png", "river_bottom.png", "occupation.png"]
 COLORMAPS = ["colormap_summer", "colormap_spring", "colormap_autumn", "colormap_winter"]
 
 
@@ -518,7 +518,8 @@ def map_textures(root, W, H, out_dir):
             ("atlas0", "atlas0.png", "RGBA"), ("atlas_normal0", "atlas_normal0.png", "RGB"),
             ("underwater_terrain", "underwater.png", "RGB"), ("noise-2d", "water_noise.png", "RGB"),
             ("border0", "border0.png", "RGBA"), ("border1", "border1.png", "RGBA"), ("border2", "border2.png", "RGBA"),
-            ("riversurface_diffuse", "river_surface.png", "RGBA"), ("riverbottom_diffuse", "river_bottom.png", "RGBA")]:
+            ("riversurface_diffuse", "river_surface.png", "RGBA"), ("riverbottom_diffuse", "river_bottom.png", "RGBA"),
+            ("occupation", "occupation.png", "RGBA")]:
         if name + ".dds" in files:
             im = load_rgba(os.path.join(tdir, files[name + ".dds"]), False)
             if im is not None:

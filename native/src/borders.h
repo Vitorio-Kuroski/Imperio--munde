@@ -42,7 +42,8 @@ public:
 	// As divisas entre donos diferentes (também a costa) são encadeadas em volta de cada país, de junção a
 	// junção, e cada contorno vira uma fita só do lado de dentro, larga `width` px do mapa, com cantos em
 	// esquadro nas junções (sem cortes onde três países se encontram). Devolve {"vertices", "uvs" (x = uma
-	// província do país, y = distância à divisa em px do mapa), "indices"}.
+	// província do país, y = distância à divisa em px do mapa), "indices"}; "colors" (rg = normal para
+	// dentro ÷ 8 em 0..1). Com só uma província > 0 em `owners` dá o contorno dela (a seleção).
 	Dictionary bands(const PackedInt32Array &owners, float width);
 };
 

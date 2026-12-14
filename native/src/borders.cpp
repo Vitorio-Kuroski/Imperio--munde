@@ -468,6 +468,7 @@ Dictionary ImBorders::bands(const PackedInt32Array &owners, float width) {
 	};
 
 	PackedVector2Array verts, uvs;
+	PackedColorArray cols;
 	PackedInt32Array idx;
 	// meias-divisas abertas por (canto de chegada, país): para voltar ao começo da cadeia
 	std::vector<std::pair<int64_t, int>> ends;
@@ -582,6 +583,10 @@ Dictionary ImBorders::bands(const PackedInt32Array &owners, float width) {
 			verts.push_back(p + Vector2((float)m.x, (float)m.y) * width);
 			uvs.push_back(Vector2(pid, 0.0f));
 			uvs.push_back(Vector2(pid, width));
+			// normal para dentro (com o canto em esquadro) ÷ 8 em 0..1: o shader pode alargar a fita de longe
+			const Color nc((float)(m.x * 0.125 + 0.5), (float)(m.y * 0.125 + 0.5), 0.0f, 1.0f);
+			cols.push_back(nc);
+			cols.push_back(nc);
 		}
 		const size_t segs = closed ? n : n - 1;
 		for (size_t i = 0; i < segs; i++) {
@@ -596,6 +601,7 @@ Dictionary ImBorders::bands(const PackedInt32Array &owners, float width) {
 	}
 	out["vertices"] = verts;
 	out["uvs"] = uvs;
+	out["colors"] = cols;
 	out["indices"] = idx;
 	return out;
 }

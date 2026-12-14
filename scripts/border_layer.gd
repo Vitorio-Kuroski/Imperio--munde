@@ -18,6 +18,8 @@ var _band_mesh: ArrayMesh            # faixas da cor de cada país (refeitas qua
 var _band_node: MeshInstance2D
 var _version := -1
 const BAND_WIDTH := 1.13             # px do mapa (medido nas capturas do EU4)
+const SEL_IN := 1.0                  # contorno da seleção por dentro / por fora (px do mapa, medido nas capturas)
+const SEL_OUT := 0.8
 
 
 ## false se não deu (sem a biblioteca ou sem dados).
@@ -105,6 +107,68 @@ func _rebuild_bands() -> void:
 			Mesh.ARRAY_FORMAT_VERTEX | Mesh.ARRAY_FORMAT_TEX_UV | Mesh.ARRAY_FORMAT_INDEX
 			| Mesh.ARRAY_FLAG_USE_2D_VERTICES)
 	_band_node.mesh = _band_mesh
+
+
+# ------------------------------------------------------------------ seleção
+var _sel_in: MeshInstance2D           # contorno da província selecionada: brilho por dentro
+var _sel_out: MeshInstance2D          # e a faixa da cor da seleção por fora
+var _selected := -1
+
+
+## Contorno da província selecionada (ImBorders.bands só com ela por dentro e só com as outras por fora; ver
+## shaders/selection_band.gdshader). -1 apaga.
+func set_selected(pid: int) -> void:
+	if _builder == null or pid == _selected:
+		return
+	_selected = pid
+	if _sel_in == null:
+		var sc: Variant = Eu4Data.define("NGraphics", "BORDER_COLOR_SELECTION_R", 1.0)
+		var col := Color(float(sc), float(Eu4Data.define("NGraphics", "BORDER_COLOR_SELECTION_G", 0.8)),
+				float(Eu4Data.define("NGraphics", "BORDER_COLOR_SELECTION_B", 0.0)),
+				float(Eu4Data.define("NGraphics", "BORDER_COLOR_SELECTION_A", 1.0)))
+		for inner in [true, false]:
+			var mi := MeshInstance2D.new()
+			var m := ShaderMaterial.new()
+			m.shader = load("res://shaders/selection_band.gdshader") as Shader
+			m.set_shader_parameter("inner", inner)
+			m.set_shader_parameter("sel_color", col)
+			m.set_shader_parameter("width", SEL_IN if inner else SEL_OUT)
+			mi.material = m
+			add_child(mi)
+			if inner:
+				_sel_in = mi
+			else:
+				_sel_out = mi
+	if pid < 0 or pid >= map.provinces.size() or map.provinces[pid]["sea"]:
+		_sel_in.mesh = null
+		_sel_out.mesh = null
+		return
+	var n := map.palette_image.get_width()
+	var only := PackedInt32Array()
+	only.resize(n)
+	only[pid] = 1
+	var others := PackedInt32Array()
+	others.resize(n)
+	others.fill(1)
+	others[pid] = 0
+	_sel_in.mesh = _band_mesh_of(_builder.call("bands", only, SEL_IN))
+	_sel_out.mesh = _band_mesh_of(_builder.call("bands", others, SEL_OUT))
+
+
+static func _band_mesh_of(r: Dictionary) -> ArrayMesh:
+	if r.is_empty() or (r["indices"] as PackedInt32Array).is_empty():
+		return null
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = r["vertices"]
+	arr[Mesh.ARRAY_TEX_UV] = r["uvs"]
+	arr[Mesh.ARRAY_COLOR] = r["colors"]
+	arr[Mesh.ARRAY_INDEX] = r["indices"]
+	var m := ArrayMesh.new()
+	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], {},
+			Mesh.ARRAY_FORMAT_VERTEX | Mesh.ARRAY_FORMAT_TEX_UV | Mesh.ARRAY_FORMAT_COLOR | Mesh.ARRAY_FORMAT_INDEX
+			| Mesh.ARRAY_FLAG_USE_2D_VERTICES)
+	return m
 
 
 func _process(_d: float) -> void:

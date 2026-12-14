@@ -243,7 +243,7 @@ func load_map(map_scale: float) -> void:
 		_link_seam()
 
 	# linhas 0-4 = províncias, linha 5 = paleta do terrain.bmp (por isso largura ≥ 256)
-	palette_image = Image.create(maxi(provinces.size(), 256), 11, false, Image.FORMAT_RGBA8)
+	palette_image = Image.create(maxi(provinces.size(), 256), 12, false, Image.FORMAT_RGBA8)
 	for p in provinces:
 		_write_palette(int(p["id"]))
 	palette_tex = ImageTexture.create_from_image(palette_image)
@@ -675,6 +675,7 @@ const BORDER_PROFILE := 64           # amostras do perfil de cada textura de bor
 var season: SeasonColormap           # colormap da estação (terreno)
 var water: WaterLayer                # o mar do EU4
 var devastation: Devastation        # main.gd define (efeitos da devastação no building_mod)
+var occupation: OccupationLayer     # listras de ocupação (linha 11 da paleta)
 var borders: BorderLayer             # fronteiras em curvas lisas (C++), senão as do map.gdshader
 var eu4_light := Vector3(-0.667, -0.667, 0.333)
 var light_dir := Vector3(0.67, 0.33, 0.67)
@@ -702,6 +703,8 @@ func set_map_mode(mode: MapMode) -> void:
 	mat.set_shader_parameter("border_mode", bm)
 	if borders:
 		borders.set_border_mode(bm)
+	if occupation:
+		occupation.set_map_mode(mode)
 	mat.set_shader_parameter("terrain_view", mode == MapMode.TERRENO and has_terrain_textures)
 	for p in provinces:
 		_write_palette(int(p["id"]))
@@ -849,7 +852,11 @@ func gfx_texture(rel: String) -> Texture2D:
 
 func select(pid: int) -> void:
 	selected_id = pid
-	mat.set_shader_parameter("selected_id", pid)
+	if borders:                              # contorno do EU4 (BorderLayer); sem clarear a província
+		borders.set_selected(pid)
+		mat.set_shader_parameter("selected_id", -1)
+	else:
+		mat.set_shader_parameter("selected_id", pid)
 
 
 ## Retorna o id da província sob a posição do mouse (ou -1).

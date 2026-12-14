@@ -11,6 +11,7 @@ shader_type canvas_item;
 //             Linha 5 = cores da paleta do terrain.bmp (x = índice 0..255; a textura tem largura ≥ 256).
 //             Linhas 6, 7, 8 = perfil (de um lado ao outro, 64 amostras) das texturas border0/1/2.dds.
 //             Linha 10 = cor do país dono (a = 1 se tem dono): as faixas das fronteiras de perto.
+//             Linha 11 = cor de quem ocupa a província (a = 1 se ocupada): listras da OccupationLayer.
 //             Linha 9 = R: inverno da província (map/climate.txt: MILD/NORMAL/SEVERE_WINTER_VALUE ÷ 255).
 //             No renderizador de compatibilidade (celular) só cabem 8 texturas próprias por shader:
 //             por isso a paleta do terreno vive aqui e não numa textura separada.
