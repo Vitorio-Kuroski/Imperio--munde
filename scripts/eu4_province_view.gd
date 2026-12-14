@@ -488,6 +488,9 @@ func _state_row(row: Control, q: Dictionary, owner: String) -> void:
 			if n == "sp_unrest" and unrest:
 				l.text = ("%.1f" % unrest.of(int(q["id"]))).replace(".", Loc.dec)
 				l.tooltip_text = unrest.tooltip(int(q["id"]))
+			elif n == "sp_devastation" and map.devastation:
+				l.text = str(roundi(map.devastation.of(int(q["id"]))))
+				l.tooltip_text = map.devastation.tooltip(int(q["id"]))
 			else:
 				l.text = ("%.1f" % 0.0).replace(".", Loc.dec) if n == "sp_unrest" else "0"
 				l.tooltip_text = _off

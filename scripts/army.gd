@@ -731,8 +731,13 @@ func hop_days(tag: String, from: int, to: int, id := -1) -> int:
 	var d := map.wrap_distance(_center(from), _center(to))     # pela emenda, se for mais perto
 	var fm := float(Eu4Data.define("NMilitary", "FORCE_MARCH_FACTOR", 0.5)) \
 			if id >= 0 and bool(armies.get(id, {}).get("force_march", false)) else 0.0
+	var tp: Dictionary = map.provinces[to]
+	var local := 0.0                         # local_hostile/friendly_movement_speed da chegada (devastação, terra arrasada)
+	if not tp["sea"] and tp["owner"] != "":
+		local = map.building_mod(tp, "local_hostile_movement_speed" if war and war.hostile(tag, tp["owner"])
+				else "local_friendly_movement_speed")
 	var speed := _rule("infantry_speed", 0.7) * PX_PER_SPEED * maxf(0.1, 1.0 + power.modifier(tag, "movement_speed")
-			+ (leaders.army_mod(id, "movement_speed") if leaders and id >= 0 else 0.0) + fm)
+			+ (leaders.army_mod(id, "movement_speed") if leaders and id >= 0 else 0.0) + fm + local)
 	return maxi(1, roundi(d / speed * float(_terrain.get(map.provinces[to].get("terrain", ""), 1.0))))
 
 

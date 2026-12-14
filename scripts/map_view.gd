@@ -340,6 +340,11 @@ func building_mod(p: Dictionary, key: String) -> float:
 		s += float(_good_mods[g].get(key, 0.0))
 	if p.has("state_mods"):                  # édito, prosperidade e território (`States`)
 		s += float(p["state_mods"].get(key, 0.0))
+	if devastation:
+		if p.has("devastation"):             # modificador estático `devastation` × devastação ÷ 100
+			s += float(devastation.static_mod("devastation").get(key, 0.0)) * float(p["devastation"]) / 100.0
+		if key != "local_monthly_devastation" and devastation.is_scorched(int(p["id"])):
+			s += float(devastation.static_mod("scorched_earth").get(key, 0.0))
 	return s
 
 
@@ -669,6 +674,7 @@ func set_religion_of(pid: int, rid: String) -> void:
 const BORDER_PROFILE := 64           # amostras do perfil de cada textura de borda (linhas 6–8 da paleta)
 var season: SeasonColormap           # colormap da estação (terreno)
 var water: WaterLayer                # o mar do EU4
+var devastation: Devastation        # main.gd define (efeitos da devastação no building_mod)
 var borders: BorderLayer             # fronteiras em curvas lisas (C++), senão as do map.gdshader
 var eu4_light := Vector3(-0.667, -0.667, 0.333)
 var light_dir := Vector3(0.67, 0.33, 0.67)

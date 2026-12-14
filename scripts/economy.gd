@@ -237,7 +237,7 @@ func income(tag: String) -> Dictionary:
 				v += vassal_fee(x)
 			c["total"] = float(c["total"]) - float(c["vassals"]) + v
 			c["vassals"] = v
-		return c
+		return _with_spoils(tag, c)
 	var b := _b(tag)
 	var tax := _tax(tag)
 	var prod: float = b["prod"] / 12.0 * maxf(0.0, 1.0 + power.modifier(tag, "production_efficiency"))
@@ -255,13 +255,25 @@ func income(tag: String) -> Dictionary:
 			rep += reparation_due(l)
 	out["reparations"] = rep
 	out["total"] += rep
-	return out
+	out["spoils"] = 0.0
+	return _with_spoils(tag, out)
+
+
+## Os espólios mudam durante o mês (o saque é mensal, fora do cache): somados a cada leitura.
+func _with_spoils(tag: String, c: Dictionary) -> Dictionary:
+	var sp := float(spoils.get(tag, 0.0))
+	c["total"] = float(c["total"]) - float(c.get("spoils", 0.0)) + sp
+	c["spoils"] = sp
+	return c
 
 
 ## Reparações de guerra (po_war_reparations): quem perde -> [quem recebe, data AAAAMMDD em que acabam].
 ## WAR_REPARATIONS_FACTOR (10%) da renda própria por mês, por WAR_REPARATIONS_YEARS (10) anos ou até uma guerra entre
 ## os dois; saem nos gastos diplomáticos de quem paga.
 var reparations := {}
+var spoils := {}                     # tag -> ducados saqueados neste mês (receita "espólios de guerra", `Devastation`)
+var plundered := {}                  # tag -> ducados saqueados dele neste mês (gastos diplomáticos)
+var devastation: Devastation         # main.gd define (a falência devasta as províncias)
 
 
 func reparation_due(tag: String) -> float:
@@ -294,7 +306,7 @@ func expenses(tag: String) -> Dictionary:
 	var interest := 0.0
 	for l in loans.get(tag, []):
 		interest += float(l["amount"]) * float(l["rate"]) / 100.0 / 12.0
-	var dip := vassal_fee(tag) + reparation_due(tag)
+	var dip := vassal_fee(tag) + reparation_due(tag) + float(plundered.get(tag, 0.0))
 	var cor := root_out_cost(tag)
 	var mis := religion.cost(tag) if religion else 0.0
 	var arm := army.maintenance(tag) if army else 0.0
@@ -610,6 +622,8 @@ func declare_bankruptcy(tag: String) -> void:
 		inflation[tag] = inflation_of(tag) * 0.75
 	treasury[tag] = 0.0
 	bankrupt_until[tag] = _today() + BANKRUPTCY_YEARS * 10000
+	if devastation:
+		devastation.on_bankruptcy(tag)
 	if advisors:
 		while advisors.dismiss_most_expensive(tag):
 			pass
@@ -659,6 +673,8 @@ func _month_of(tag: String) -> void:
 	var today := _today()
 	var inc := income(tag)
 	treasury[tag] = money(tag) + float(inc["total"]) - float(expenses(tag)["total"])
+	spoils.erase(tag)                         # o saque do mês já entrou
+	plundered.erase(tag)
 	# ouro gera inflação conforme a parte dele na receita
 	if float(inc["total"]) > 0.0 and float(inc["gold"]) > 0.0:
 		var mod := 1.0 + power.modifier(tag, "monthly_gold_inflation_modifier")

@@ -213,6 +213,8 @@ func _on_month() -> void:
 				var cap := int(map.countries.get(owner, {}).get("capital", 0))
 				if cap > 0 and arr[cap] >= 100.0:
 					gain += SPREAD_CAPITAL
+			# local_institution_spread da província (devastação −200% a 100, ocupação, cerco)
+			gain *= maxf(0.0, 1.0 + map.building_mod(map.provinces[pid], "local_institution_spread"))
 			arr[pid] = minf(100.0, arr[pid] + gain)
 			if arr[pid] >= 100.0:
 				done.append(pid)

@@ -37,6 +37,7 @@ var espionage := Espionage.new()
 var liberty := Liberty.new()           # desejo de liberdade dos súditos
 var cores := Cores.new()
 var siege := Siege.new()
+var devastation := Devastation.new()      # devastação, saque e terra arrasada
 var war_ai := WarAI.new()
 var cbs := CasusBelli.new()
 var estates := Estates.new()      # estamentos do EU4 (clero, nobreza, burgueses...)
@@ -250,6 +251,8 @@ func _setup() -> void:
 	combat.setup(map, clock, power, army, war, prestige)
 	siege.setup(map, clock, army, war)
 	siege.power = power
+	devastation.setup(map, clock, power, war, siege, army, navy, economy)
+	economy.devastation = devastation
 	autonomy.setup(map, clock, power, war)
 	cores.setup(map, clock, power, war)
 	cbs.unrest = unrest
@@ -753,6 +756,7 @@ func _setup_eu4_hud() -> void:
 	ui.add_child(unit_panel)
 	ui.move_child(unit_panel, 4)
 	unit_panel.leaders = leaders
+	unit_panel.devastation = devastation
 	unit_panel.fmt_mods = ideas_window.fmt_mods
 	if unit_panel.setup(g, map, army):
 		unit_panel.closed.connect(func(): _select_army(-1))

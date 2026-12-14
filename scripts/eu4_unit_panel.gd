@@ -27,7 +27,7 @@ signal selected_changed(id: int)   # próximo/anterior exército (main marca no 
 
 ## Botões da coluna da direita que ainda não fazem nada (aparecem apagados, como no EU4 sem a opção).
 const TODO_BUTTONS := ["allow_attach", "reorganize_units_button", "detach_marines_button", "consolidate_button",
-		"attacknatives_button", "scorch_button", "burncolony_button",
+		"attacknatives_button", "burncolony_button",
 		"seizecolony_button", "refill_garrison_button", "supply_depot_button",
 		"army_drill_button", "enable_carpet_siege"]
 const MAIN_KEEP := ["regiment_bg", "lu_unit_type_1", "lu_unit_type_1_count", "lu_unit_type_1_value",
@@ -35,7 +35,7 @@ const MAIN_KEEP := ["regiment_bg", "lu_unit_type_1", "lu_unit_type_1_count", "lu
 		"lu_build_unit_2_button", "lu_unit_type_3", "lu_unit_type_3_count", "lu_unit_type_3_value",
 		"lu_build_unit_3_button", "subunitlist", "attach_unit_button", "goto_siege_button",
 		"next_unit_button", "prev_unit_button", "rebel_suppression_icon", "rebel_suppression",
-		"enable_rebel_button", "enable_rebel_button_glow"] + TODO_BUTTONS
+		"enable_rebel_button", "enable_rebel_button_glow", "scorch_button"] + TODO_BUTTONS
 const CARD_KEEP := ["unitpanel_bg_pc", "land_units", "unit1_type", "unit1_count", "unit2_type", "unit2_count",
 		"unit3_type", "unit3_count", "unitstrength_land", "unitlocation", "unit_destination", "disbandbutton",
 		"newunitbutton02", "unitattrition", "unit_attrition_icon", "unit_morale_bar_bg", "unit_morale",
@@ -54,6 +54,7 @@ var gui: Eu4Gui
 var map: MapView
 var army: Army
 var leaders: Leaders               # main.gd define (general do exército)
+var devastation: Devastation       # main.gd define (terra arrasada)
 var fmt_mods: Callable              # efeitos -> texto (traços dos generais)
 var player := ""
 var id := -1
@@ -140,6 +141,9 @@ func setup(g: Eu4Gui, m: MapView, a: Army) -> bool:
 			refresh(), "")
 	_button(_main, "enable_rebel_button", func():
 		if army.toggle_hunt_rebels(id):
+			refresh(), "")
+	_button(_main, "scorch_button", func():
+		if devastation and devastation.scorch(id):
 			refresh(), "")
 	_button(_card, "select_army_button", func(): _goto(), "")
 	var sel := _find(_card, "select_army_button")
@@ -368,6 +372,12 @@ func refresh() -> void:
 		var hunting: bool = a.get("hunt_rebels", false)
 		hb.tooltip_text = (Loc.t("HUNT_REBELS_MISSION_DESC", "Caçando rebeldes") if hunting
 				else Loc.t("ENABLE_REBEL_SUPPRESSION", "Caçar rebeldes")) + "\n" + Loc.t("REBEL_SUPPRESSION_DESC", "")
+	var sc := _find(_main, "scorch_button") as BaseButton
+	if sc:
+		sc.visible = mine
+		if devastation:
+			_set_enabled(sc, devastation.why_not_scorch(id) == "")
+			sc.tooltip_text = Loc.t("SCORCH_EARTH_TITLE", "Terra arrasada") + "\n" + devastation.scorch_tooltip(id)
 	var hg := _find(_main, "enable_rebel_button_glow")
 	if hg:
 		hg.visible = mine and bool(a.get("hunt_rebels", false))

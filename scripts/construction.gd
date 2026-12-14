@@ -337,7 +337,7 @@ func dev_cost(tag: String, pid: int) -> int:
 	for d in range(10, dev + 1):            # 3% por ponto acima de 9, dobrando a cada 10
 		scaled += DEV_SCALED * float(1 + (d - 10) / 10)
 	var terr := float(map.terrains.get(p.get("terrain", ""), {}).get("local_development_cost", 0.0))
-	var mod := power.power_cost(tag, "development_cost") + terr + local_mod(pid, "local_development_cost") + scaled
+	var mod := power.power_cost(tag, "development_cost") + terr + map.building_mod(map.provinces[pid], "local_development_cost") + scaled
 	return maxi(1, roundi(DEV_BASE_COST * maxf(0.1, 1.0 + mod)))
 
 
@@ -358,6 +358,8 @@ func develop(tag: String, pid: int, kind: String, refresh := true) -> bool:
 	p[DEV_KINDS[kind][0]] = int(p.get(DEV_KINDS[kind][0], 0)) + 1
 	p["development"] = int(p["development"]) + 1
 	p["times_improved"] = int(p.get("times_improved", 0)) + 1      # condição num_of_times_improved
+	if map.devastation:
+		map.devastation.on_develop(pid)                              # desenvolver tira devastação
 	power.notify(tag)
 	if refresh:
 		_province_changed(tag)
