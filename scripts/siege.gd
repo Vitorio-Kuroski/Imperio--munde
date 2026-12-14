@@ -6,19 +6,19 @@ extends RefCounted
 ##  - Um exército parado (sem batalha, sem retirada) numa província controlada por um inimigo cerca
 ##    se tiver ao menos SIEGE_FORCE_NEEDED_MULTIPLIER (3) × a guarnição. Província sem forte é
 ##    ocupada em meia fase (15 dias).
-##  - Com forte: a cada DAYS_PER_SIEGE_PHASE (30) dias rola 1–14 + situação do cerco + artilharia
-##    (1 por regimento de artilharia ÷ nível do forte, até 5); com SIEGE_WIN (20) ou mais a província
-##    cai. Senão o dado muda a situação como no EU4: 6–7 falta de suprimentos (SIEGE_BONUS_SUPPLIES_
-##    SHORTAGE +1), 8–9 falta de comida (+2), 10–11 falta de água (+3), 12–13 deserção (+2), até
-##    SIEGE_MEMORY (11). Uma batalha na província não desfaz o cerco.
+##  - Com forte (wiki do EU4, Land warfare#Sieges): a cada fase (`phase_days`: 30 dias × (1 + defesa do forte e do terreno −
+##    capacidade de cerco − 25% por ponto de táticas a mais)) rola 1–14 + situação + general + artilharia (homens ÷ nível, até 5)
+##    + brechas − nível do forte + forte obsoleto + guarnição abaixo da metade − 2 num porto sem bloqueio (−1 se é do dono);
+##    com SIEGE_WIN (20) cai. Dado 1 = doença (−5% dos homens, sem avanço). Dado + artilharia ÷ 2 + obsoleto ÷ 2 ≥ 14 = brecha
+##    (+1, até 3, e +2 na situação). Senão, pelo total: 5–11 +1, 12–13 +2, 14–15 +3, 16–19 +2, com 1/3/5/10% da guarnição a
+##    menos. A situação vai até SIEGE_MEMORY + nível ÷ 2; sem ninguém cercando, cai 1 por dia.
 ##  - Ocupada, `War.controller[pid]` passa ao país do exército (a província de um aliado volta ao
 ##    dono). Província própria ocupada pelo inimigo é retomada do mesmo jeito.
-##  - Brecha (HINT_BREACH_TEXT): um dado 14 abre uma brecha (+1, até MAX_BREACH 3), que soma ao dado
-##    das fases seguintes (APROXIMAÇÃO: o EU4 também dá brecha por artilharia/forte obsoleto, regra do motor).
-##    Barragem de artilharia (`barrage`, ORDER_ARTILLERY_BARRAGE_IRO): PS_ARTILLERY_BARRAGE (50) mil ×
-##    (1 + artillery_barrage_cost), cria a brecha; precisa de artilharia no cerco (APROXIMAÇÃO: o EU4
-##    pede artilharia ≥ nível do forte) e sem brecha (NOAB_ALREADY_BREACH).
-##  - Ainda sem zona de controle, assalto e bloqueio naval.
+##  - Barragem de artilharia (`barrage`): PS_ARTILLERY_BARRAGE (50) mil × (1 + artillery_barrage_cost), abre 3 brechas; precisa de
+##    um regimento de artilharia por nível do forte e nenhuma brecha (NOAB_ALREADY_BREACH).
+##  - Província ocupada sem forte ao lado de um forte ativo do dono volta a ele no fim do mês se não há exército do ocupante
+##    nela nem cerco ao forte (`_revert`).
+##  - Ainda sem surtida da guarnição.
 
 signal captured(pid: int, by: String, from: String)
 
@@ -34,6 +34,7 @@ var diplomacy: Diplomacy          # main.gd define (fronteiras amigas da IA)
 var leaders: Leaders              # main.gd define (pontos de cerco do general somam ao dado)
 var espionage: Espionage          # main.gd define (rede de espiões: SPY_NETWORK_SIEGE_EFFECT)
 var _rules := {}
+var _left := {}                    # pid -> {tag, status, breach, garrison}: cerco interrompido (a situação cai 1 por dia)
 var _rng := RandomNumberGenerator.new()
 
 
@@ -46,6 +47,7 @@ func setup(m: MapView, c: GameClock, a: Army, w: War) -> void:
 	_rng.randomize()
 	army.siege = self
 	clock.day_passed.connect(_on_day)
+	clock.month_passed.connect(_revert)
 	clock.day_passed.connect(_ai_forts)          # cada país no seu dia (GameClock.spread_day)
 
 
@@ -128,24 +130,28 @@ func _ai_forts() -> void:
 		if tag == (power.player if power else "") or (absi(hash(tag)) % 12 + 1) != clock.month \
 				or GameClock.spread_day(tag, "fort") != clock.day:
 			continue
-		if at_war.has(tag):
-			set_all_mothballed(tag, false)
-			continue
-		if economy.balance(tag) >= 0.0:
-			continue
-		var friends := {tag: true}
-		if diplomacy:
-			for t in diplomacy.allies(tag):
-				friends[t] = true
-			for s in diplomacy.subjects(tag):
-				friends[s[0] if s is Array else s] = true
-			var ov: Array = diplomacy.overlord(tag)
-			if not ov.is_empty():
-				friends[ov[0]] = true
-		for p in map.provinces_of(tag):
-			var pid := int(p["id"])
-			if has_fort_building(pid) and not mothballed.has(pid) and not _near_foreign(pid, friends, dist):
-				set_mothballed(tag, pid, true)
+		clock.steps([_ai_forts_of.bind(tag, at_war.has(tag), dist)])
+
+
+func _ai_forts_of(tag: String, at_war: bool, dist: int) -> void:
+	if at_war:
+		set_all_mothballed(tag, false)
+		return
+	if economy.balance(tag) >= 0.0:
+		return
+	var friends := {tag: true}
+	if diplomacy:
+		for t in diplomacy.allies(tag):
+			friends[t] = true
+		for s in diplomacy.subjects(tag):
+			friends[s[0] if s is Array else s] = true
+		var ov: Array = diplomacy.overlord(tag)
+		if not ov.is_empty():
+			friends[ov[0]] = true
+	for p in map.provinces_of(tag):
+		var pid := int(p["id"])
+		if has_fort_building(pid) and not mothballed.has(pid) and not _near_foreign(pid, friends, dist):
+			set_mothballed(tag, pid, true)
 
 
 ## Há província de terra de um país fora de `friends` a até `dist` passos?
@@ -187,13 +193,135 @@ func phase_progress(pid: int) -> float:
 
 
 ## Capacidade de cerco de `tag` contra o dono da província: siege_ability + a rede de espiões nele
-## (SPY_NETWORK_SIEGE_EFFECT × tamanho ÷ 100). Cada dia de cerco vale 1 + isso
-## (APROXIMAÇÃO: no EU4 a capacidade encurta as fases; a escala pela rede é do motor).
+## (SPY_NETWORK_SIEGE_EFFECT × tamanho ÷ 100; APROXIMAÇÃO da escala, que é do motor).
 func siege_ability(tag: String, pid: int) -> float:
 	var v := power.modifier(tag, "siege_ability") if power else 0.0
 	if espionage:
 		v += espionage.siege_bonus(tag, str(map.provinces[pid]["owner"]))
 	return v
+
+
+## Defesa do terreno (local_defensiveness de map/terrain.txt: colinas e planaltos 10%, montanhas 25%).
+const TERRAIN_DEF := {"hills": 0.1, "highlands": 0.1, "mountain": 0.25}
+
+
+func defensiveness(pid: int) -> float:
+	var p: Dictionary = map.provinces[pid]
+	return map.building_mod(p, "local_defensiveness") + (power.modifier(war.controller_of(pid), "defensiveness") if power else 0.0) \
+			+ float(TERRAIN_DEF.get(str(map.terrains.get(p.get("terrain", ""), {}).get("eu4", "")), 0.0))
+
+
+## Dias de uma fase (as táticas contam sem a disciplina).
+func phase_days(tag: String, pid: int) -> float:
+	var f := 1.0 + defensiveness(pid) - siege_ability(tag, pid)
+	if army.combat:
+		f -= 0.25 * (army.combat.tech_value(tag, "military_tactics") - army.combat.tech_value(war.controller_of(pid), "military_tactics"))
+	return _rule("days_per_siege_phase", 30) * maxf(0.1, f)
+
+
+## Quanto cada dia de cerco avança numa fase padrão de 30 dias.
+func speed(tag: String, pid: int) -> float:
+	return _rule("days_per_siege_phase", 30) / phase_days(tag, pid)
+
+
+## Grau (1–4) do melhor forte que o país sabe construir; o da província = nível da construção ÷ 2 (0 = só a capital).
+func _fort_tier(tag: String) -> int:
+	var lvl := TechWindow.level_of(map, tag, "mil", power)
+	var best := 0
+	for t in map.technologies.get("mil", []):
+		if int(t["level"]) > lvl:
+			break
+		for bid in t.get("buildings", []):
+			best = maxi(best, int(map.buildings.get(bid, {}).get("modifiers", {}).get("fort_level", 0)) / 2)
+	return best
+
+
+func _obsolete(tag: String, pid: int) -> int:
+	return maxi(0, _fort_tier(tag) - int(map.building_mod(map.provinces[pid], "fort_level")) / 2)
+
+
+func _max_status(lvl: int) -> int:
+	return int(_rule("siege_memory", 11) + float(Eu4Data.define("NMilitary", "SIEGE_MEMORY_SCALED", 0.5)) * maxi(2, lvl))
+
+
+## Vencer uma batalha na província cercada dá um dado do cerco na hora.
+func battle_won(pid: int, ids: Array) -> void:
+	if not sieges.has(pid) or int(sieges[pid]["level"]) <= 0:
+		return
+	var tag: String = sieges[pid]["tag"]
+	var list := []
+	for id in ids:
+		var a: Dictionary = army.armies.get(int(id), {})
+		if not a.is_empty() and a["tag"] == tag:
+			list.append(a)
+	if not list.is_empty():
+		_roll(pid, sieges[pid], list)
+
+
+## Um dado do cerco; true se o forte caiu.
+func _roll(pid: int, s: Dictionary, list: Array) -> bool:
+	var tag: String = s["tag"]
+	if garrison_men(pid) < float(Eu4Data.define("NMilitary", "SIEGE_GARRISON_SURRENDER", 100)):
+		_capture(pid, tag)
+		return true
+	var roll := _rng.randi_range(1, 14)
+	s["last_roll"] = roll
+	var parts := {}
+	var bonus := 0
+	for x in bonus_parts(pid):
+		parts[x[0]] = int(x[1])
+		bonus += int(x[1])
+	var total := roll + int(s["status"]) + bonus
+	s["last_total"] = total
+	s["last_breach"] = false
+	if total >= int(_rule("siege_win", 20)):
+		_capture(pid, tag)
+		return true
+	var mx := _max_status(int(s["level"]))
+	if roll == 1:                         # doença no cerco
+		for a in list:
+			for r in a["regs"]:
+				r["str"] = float(r["str"]) * (1.0 - float(Eu4Data.define("NMilitary", "SIEGE_DISEASE_IMPACT", 0.05)))
+		army.mark_dirty()
+		return false
+	if roll + int(parts["artillery"]) / 2 + _obsolete(tag, pid) / 2 >= 14 and int(s.get("breach", 0)) < int(Eu4Data.define("NMilitary", "MAX_BREACH", 3)):
+		s["breach"] = int(s.get("breach", 0)) + 1
+		s["status"] = mini(mx, int(s["status"]) + 2)
+		s["last_breach"] = true
+		return false
+	var add := 0
+	var gone := 0.0
+	if total >= 16:
+		add = int(_rule("siege_bonus_defenders_desert", 2))
+		gone = 0.1
+	elif total >= 14:
+		add = int(_rule("siege_bonus_water_shortage", 3))
+		gone = 0.05
+	elif total >= 12:
+		add = int(_rule("siege_bonus_food_shortage", 2))
+		gone = 0.03
+	elif total >= 5:
+		add = int(_rule("siege_bonus_supplies_shortage", 1))
+		gone = 0.01
+	s["status"] = mini(mx, int(s["status"]) + add)
+	if gone > 0.0:
+		s["garrison"] = maxf(0.0, garrison_men(pid) - gone * garrison(pid) * 1000.0)
+	return false
+
+
+## No mês: a província ocupada, sem forte e vizinha de um forte ativo do lado do dono, volta a ele se o ocupante saiu.
+func _revert() -> void:
+	for pid in war.controller.keys():
+		var by: String = war.controller[pid]
+		var p: Dictionary = map.provinces[pid]
+		if map.building_mod(p, "fort_level") > 0.0 or army.armies_at(pid).any(func(a): return not war.hostile(a["tag"], by)):
+			continue
+		for n in p.get("neighbors", []):
+			var q := int(n)
+			if not map.provinces[q]["sea"] and has_fort_building(q) and not mothballed.has(q) and not sieges.has(q) \
+					and war.controller_of(q) == p["owner"]:
+				_capture(pid, p["owner"])
+				break
 
 
 func _on_day() -> void:
@@ -214,7 +342,14 @@ func _on_day() -> void:
 		by_loc[pid].append(a)
 	for pid in sieges.keys():
 		if not by_loc.has(pid) and not (army.combat and army.combat.battles.has(pid)):
-			sieges.erase(pid)            # o cerco acabou (saíram, perderam, paz)
+			if int(sieges[pid]["level"]) > 0:
+				_left[pid] = {"tag": sieges[pid]["tag"], "status": sieges[pid]["status"], "breach": sieges[pid].get("breach", 0),
+						"garrison": garrison_men(pid)}
+			sieges.erase(pid)            # o cerco parou (saíram, perderam, paz)
+	for pid in _left.keys():
+		_left[pid]["status"] = int(_left[pid]["status"]) - 1
+		if int(_left[pid]["status"]) < 0:
+			_left.erase(pid)
 	for pid in by_loc:
 		if army.combat and army.combat.battles.has(pid):
 			continue
@@ -231,10 +366,15 @@ func _on_day() -> void:
 			continue
 		if not sieges.has(pid):
 			sieges[pid] = {"tag": tag, "days": 0, "status": 0, "level": lvl, "last_roll": 0, "breach": 0}
+			var old: Dictionary = _left.get(pid, {})
+			if lvl > 0 and not old.is_empty() and not war.hostile(tag, old["tag"]):      # retoma o cerco de pouco antes
+				for k in ["status", "breach", "garrison"]:
+					sieges[pid][k] = old[k]
+			_left.erase(pid)
 		var s: Dictionary = sieges[pid]
 		s["days"] = int(s["days"]) + 1
 		var before := float(s.get("prog", 0.0))
-		s["prog"] = before + maxf(0.1, 1.0 + siege_ability(tag, pid))
+		s["prog"] = before + speed(tag, pid)
 		# IA: assalta assim que há brecha e pode (APROXIMAÇÃO da decisão da IA do EU4)
 		if power and tag != power.player and int(s.get("breach", 0)) > 0 and not s.get("assault", false) 				and why_not_assault(tag, pid) == "":
 			assault(tag, pid)
@@ -248,32 +388,7 @@ func _on_day() -> void:
 			continue
 		if floori(float(s["prog"]) / phase) == floori(before / phase):
 			continue
-		var roll := _rng.randi_range(1, 14)
-		var bonus := mini(5, art / maxi(1, lvl)) + int(s.get("breach", 0)) + blockade_bonus(pid)
-		if leaders:
-			var ids := []
-			for a in list:
-				ids.append(int(a["id"]))
-			var best := 0
-			for id in ids:
-				best = maxi(best, int(leaders.of_army(id).get("siege", 0)))
-			bonus += best
-		s["last_roll"] = roll
-		if roll == 14:
-			s["breach"] = mini(int(Eu4Data.define("NMilitary", "MAX_BREACH", 3)), int(s.get("breach", 0)) + 1)
-		if roll + int(s["status"]) + bonus >= int(_rule("siege_win", 20)):
-			_capture(pid, tag)
-		else:
-			var add := 0
-			if roll >= 12:
-				add = int(_rule("siege_bonus_defenders_desert", 2))
-			elif roll >= 10:
-				add = int(_rule("siege_bonus_water_shortage", 3))
-			elif roll >= 8:
-				add = int(_rule("siege_bonus_food_shortage", 2))
-			elif roll >= 6:
-				add = int(_rule("siege_bonus_supplies_shortage", 1))
-			s["status"] = mini(int(_rule("siege_memory", 11)), int(s["status"]) + add)
+		_roll(pid, s, list)
 
 
 # ------------------------------------------------------------------ brecha e barragem
@@ -298,8 +413,8 @@ func why_not_barrage(tag: String, pid: int) -> String:
 		return Loc.s("A província não tem forte", "The province has no fort")
 	if int(s.get("breach", 0)) > 0:
 		return Loc.t("NOAB_ALREADY_BREACH", "O forte já tem uma brecha.")
-	if artillery_at(pid, tag) <= 0:
-		return Loc.s("Precisa de artilharia no cerco", "Needs artillery in the siege")
+	if artillery_at(pid, tag) < int(s["level"]):
+		return Loc.s("Precisa de um regimento de artilharia por nível do forte (%d)", "Needs one artillery regiment per fort level (%d)") % int(s["level"])
 	if power and power.points(tag, "mil") < barrage_cost(tag):
 		return Loc.s("Pontos militares insuficientes (%d)", "Not enough military power (%d)") % barrage_cost(tag)
 	return ""
@@ -309,7 +424,7 @@ func barrage(tag: String, pid: int) -> bool:
 	if why_not_barrage(tag, pid) != "":
 		return false
 	power.state[tag]["points"]["mil"] -= barrage_cost(tag)
-	sieges[pid]["breach"] = 1
+	sieges[pid]["breach"] = int(Eu4Data.define("NMilitary", "MAX_BREACH", 3))
 	return true
 
 
@@ -440,23 +555,34 @@ func bonus_parts(pid: int) -> Array:
 		for a in army.armies_at(pid):
 			if a["tag"] == s["tag"]:
 				best = maxi(best, int(leaders.of_army(int(a["id"])).get("siege", 0)))
-	return [["artillery", mini(5, artillery_at(pid, s["tag"]) / lvl)], ["leader", best], ["breach", int(s.get("breach", 0))],
-			["blockade", blockade_bonus(pid)]]
+	var guns := 0.0                       # milhares de artilheiros
+	for a in army.armies_at(pid):
+		if not war.hostile(a["tag"], s["tag"]):
+			for r in a["regs"]:
+				if r["type"] == "artillery":
+					guns += float(r["str"])
+	var cap := int(_rules.get("base_values", {}).get("artillery_levels_available_vs_fort", 5)) \
+			+ (int(power.modifier(s["tag"], "artillery_levels_available_vs_fort")) if power else 0)
+	return [["artillery", 0 if guns <= 0.0 else clampi(floori(guns / lvl), 1, cap)], ["leader", best], ["breach", int(s.get("breach", 0))],
+			["blockade", blockade_bonus(pid)], ["fort", -lvl], ["obsolete", _obsolete(s["tag"], pid)],
+			["garrison", 1 if garrison_men(pid) < garrison(pid) * 500.0 else 0]]
 
 
-## Porto (província costeira) que não está bloqueado: −1 no dado do cerco (SIEGE_BONUS_NOBLOCKADE);
-## bloqueado (`Navy.is_blockaded`): 0 (APROXIMAÇÃO do valor do motor).
+## Porto que não está bloqueado: −2 no dado do cerco, −1 se quem cerca é o dono (SIEGE_BONUS_NOBLOCKADE).
 var navy: Navy                     # main.gd define (bloqueio)
 
 
 func blockade_bonus(pid: int) -> int:
 	if not bool(map.provinces[pid].get("coastal", false)):
 		return 0
-	return 0 if navy and navy.is_blockaded(pid) else -1
+	if navy and navy.is_blockaded(pid):
+		return 0
+	return -1 if str(sieges.get(pid, {}).get("tag", "")) == str(map.provinces[pid]["owner"]) else -2
 
 
 func _capture(pid: int, tag: String) -> void:
 	sieges.erase(pid)
+	_left.erase(pid)
 	var owner: String = map.provinces[pid]["owner"]
 	var from := war.controller_of(pid)
 	if owner == tag or not war.hostile(tag, owner):

@@ -174,21 +174,24 @@ func _random_age() -> int:
 func _on_month() -> void:
 	if not enabled():
 		return
-	for tag in map.countries:
-		if tag == power.player or get_hired_count(tag) == 3:
+	clock.each(map.countries.keys(), _month_of)
+
+
+func _month_of(tag: String) -> void:
+	if tag == power.player or get_hired_count(tag) == 3:
+		return
+	var bal := economy.balance(tag)
+	if bal <= 1.0 or economy.money(tag) <= 0.0:
+		return
+	for cat in CATS:
+		if not get_hired(tag, cat).is_empty():
 			continue
-		var bal := economy.balance(tag)
-		if bal <= 1.0 or economy.money(tag) <= 0.0:
-			continue
-		for cat in CATS:
-			if not get_hired(tag, cat).is_empty():
-				continue
-			var c := candidates(tag, cat)
-			var best := -1
-			for i in c.size():
-				if best < 0 or int(c[i]["skill"]) < int(c[best]["skill"]):
-					best = i
-			# a IA só contrata se o saldo mensal continuar positivo
-			if best >= 0 and bal > salary(tag, c[best]):
-				bal -= salary(tag, c[best])
-				hire(tag, cat, best)
+		var c := candidates(tag, cat)
+		var best := -1
+		for i in c.size():
+			if best < 0 or int(c[i]["skill"]) < int(c[best]["skill"]):
+				best = i
+		# a IA só contrata se o saldo mensal continuar positivo
+		if best >= 0 and bal > salary(tag, c[best]):
+			bal -= salary(tag, c[best])
+			hire(tag, cat, best)

@@ -212,11 +212,89 @@ func _on_month() -> void:
 		if int(claim_until[k]) <= _now():
 			var kp := (k as String).split("|")
 			var pid := int(kp[0])
-			claim_until.erase(k)
-			if pid >= 0 and pid < map.provinces.size():
-				map.provinces[pid].get("claims", []).erase(kp[1])
+			var o := str(map.provinces[pid].get("owner", ""))
+			# vale enquanto a província é nossa ou estamos em guerra com o dono (mantém o prazo original)
+			if o == kp[1] or (war and o != "" and not war.war_between(kp[1], o).is_empty()):
+				continue
+			remove_claim(kp[1], pid)
 	if building.has(power.player):
 		changed.emit()
+
+
+# ------------------------------------------------------------------ reivindicações
+## Temporárias e permanentes (wiki do EU4, Claim): `p["claims"]` tem todas, `p["permanent_claims"]` só as
+## permanentes (não acabam, núcleo 25% mais barato em vez de 10%); as temporárias acabam em CLAIM_LOSE (25)
+## anos (`claim_until`). Somem com o núcleo criado ou se o país deixa de existir. Quem reivindica (ou tem
+## núcleo) em terra de outro tem opinião pior do dono: have_claim −10 ou have_core −20 (`grudge`).
+var claims_version := 0
+var _grudge := {}                   # "A>B" -> "have_claim" / "have_core"
+var _grudge_key := ""
+
+
+func add_claim(a: String, pid: int, permanent := false) -> void:
+	var p: Dictionary = map.provinces[pid]
+	if p.get("sea", false) or _is_core(a, p):
+		return
+	var cl: Array = p.get("claims", [])
+	var key := "%d|%s" % [pid, a]
+	if permanent:
+		var pc: Array = p.get("permanent_claims", [])
+		if not (a in pc):
+			pc.append(a)
+		p["permanent_claims"] = pc
+		claim_until.erase(key)
+	elif not (a in cl) or claim_until.has(key):      # nova, ou renova o prazo de uma temporária
+		claim_until[key] = _now() + int(_claim_years() * 12.0)
+	if not (a in cl):
+		cl.append(a)
+	p["claims"] = cl
+	claims_version += 1
+
+
+func remove_claim(a: String, pid: int) -> void:
+	var p: Dictionary = map.provinces[pid]
+	p.get("claims", []).erase(a)
+	p.get("permanent_claims", []).erase(a)
+	claim_until.erase("%d|%s" % [pid, a])
+	claims_version += 1
+
+
+## O país deixou de existir: as reivindicações dele somem.
+func forget_claims(a: String) -> void:
+	for p in map.provinces:
+		if a in p.get("claims", []):
+			remove_claim(a, int(p["id"]))
+
+
+## "have_core", "have_claim" ou "": o que pesa na opinião de `a` sobre `b` (dono da terra). O núcleo não soma
+## com a reivindicação, e o número de províncias não muda o valor.
+func grudge(a: String, b: String) -> String:
+	var key := "%d|%d" % [map.owner_version, claims_version]
+	if key != _grudge_key:
+		_grudge_key = key
+		_grudge.clear()
+		for p in map.provinces:
+			var o := str(p.get("owner", ""))
+			if o == "" or p.get("sea", false):
+				continue
+			for t in p.get("claims", []):
+				if t != o and not _grudge.has(t + ">" + o):
+					_grudge[t + ">" + o] = "have_claim"
+			for t in p.get("cores", []):
+				if t != o:
+					_grudge[t + ">" + o] = "have_core"
+	return str(_grudge.get(a + ">" + b, ""))
+
+
+## " (permanente)" ou " (até 11 November 1469)" para a dica do escudo na tela da província.
+func claim_text(a: String, pid: int) -> String:
+	if a in map.provinces[pid].get("permanent_claims", []):
+		return Loc.s(" (permanente)", " (permanent)")
+	var k := "%d|%s" % [pid, a]
+	if not claim_until.has(k):
+		return ""
+	var m := int(claim_until[k]) - 1
+	return Loc.s(" (até %s)", " (until %s)") % Loc.date(m / 12, m % 12 + 1, 1)
 
 
 # ------------------------------------------------------------------ fabricar reivindicação
@@ -230,8 +308,8 @@ func claims_on(a: String, b: String) -> int:
 
 
 func fabricate_cost(a: String, b: String) -> float:
-	return _d("FABRICATE_CLAIM_COST", 20.0) * maxf(0.0, 1.0 + _d("FABRICATE_CLAIM_COST_MODIFIER_PER_CLAIM", 0.25)
-			* claims_on(a, b) + power.modifier(a, "fabricate_claims_cost"))
+	return clampf(_d("FABRICATE_CLAIM_COST", 20.0) * (1.0 + _d("FABRICATE_CLAIM_COST_MODIFIER_PER_CLAIM", 0.25)
+			* claims_on(a, b) + power.modifier(a, "fabricate_claims_cost")), 2.0, 90.0)     # limites da wiki (Claim)
 
 
 ## Dica do custo (FABRICATE_CLAIM_ENTRY_TT com FABRICATE_CLAIM_BASE e FABRICATE_ALREADY_CLAIMS).
@@ -289,6 +367,29 @@ func _straits() -> Dictionary:
 	return _strait_map
 
 
+## Vizinhas por estreito ou por uma única zona de mar (wiki do EU4, Claim#Fabrication), montado uma vez.
+var _across := {}
+
+
+func _near() -> Dictionary:
+	if _across.is_empty():
+		for pid in _straits():
+			_across[pid] = _strait_map[pid].duplicate()
+		for s in map.provinces:
+			if not s.get("sea", false):
+				continue
+			var coast := []
+			for n in s.get("neighbors", []):
+				if not map.provinces[int(n)].get("sea", false):
+					coast.append(int(n))
+			for x in coast:
+				var l: Array = _across.get_or_add(x, [])
+				for y in coast:
+					if x != y and not (y in l):
+						l.append(y)
+	return _across
+
+
 ## Há província de `b` onde `a` pode fabricar? (parte das nossas fronteiras; mais rápido que `candidates`)
 func has_candidate(a: String, b: String) -> bool:
 	var ours := _ours(a)
@@ -296,7 +397,7 @@ func has_candidate(a: String, b: String) -> bool:
 	for t in ours:
 		for p in map.provinces_of(t):
 			var pid := int(p["id"])
-			for n in p.get("neighbors", []) + _straits().get(pid, []):
+			for n in p.get("neighbors", []) + _near().get(pid, []):
 				var q := int(n)
 				if seen.has(q):
 					continue
@@ -328,7 +429,7 @@ func why_not_at(a: String, pid: int, ours := []) -> String:
 		var q: Dictionary = map.provinces[int(n)]
 		if not q.get("sea", false) and str(q.get("owner", "")) in ours:
 			return ""
-	for other in _straits().get(pid, []):
+	for other in _near().get(pid, []):
 		if str(map.provinces[other].get("owner", "")) in ours:
 			return ""
 	return Loc.t("FABRICATECLAIMDESC", "Fabrique uma reivindicação numa província vizinha.")
@@ -375,10 +476,7 @@ func fabricate(a: String, pid: int, checked := false) -> bool:
 		return false
 	var b := str(map.provinces[pid]["owner"])
 	network[a + ">" + b] = size(a, b) - fabricate_cost(a, b)
-	var cl: Array = map.provinces[pid].get("claims", [])
-	cl.append(a)
-	map.provinces[pid]["claims"] = cl
-	claim_until["%d|%s" % [pid, a]] = _now() + int(_claim_years() * 12.0)
+	add_claim(a, pid)
 	if a == power.player:
 		changed.emit()
 	return true

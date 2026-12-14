@@ -26,6 +26,7 @@ var diplo: DiploActions
 var rivals: Rivals
 var cbs: CasusBelli
 var war: War
+var mind: AIMind                   # main.gd define (atitudes)
 var _rng := RandomNumberGenerator.new()
 
 
@@ -118,6 +119,12 @@ func alliance_score(tag: String, other: String) -> float:
 				break
 	if _allied_to_rival(tag, other):
 		s -= _ai("RIVAL_ALLIANCE_PENALTY", 50.0)
+	if mind:                           # attitude_friendly/threatened: procuram a aliança; hostis, não
+		match mind.attitude(tag, other):
+			"friendly", "threatened":
+				s += _ai("DIPLOMATIC_ACTION_IMPROVE_RELATIONS_BEFRIEND_FACTOR", 50.0)
+			"hostile", "rivalry", "outraged", "domineering":
+				s -= 100.0
 	return s
 
 
@@ -134,8 +141,7 @@ func _on_month() -> void:
 	if todo.is_empty():
 		return
 	_refresh_alive()
-	for tag in todo:
-		_think(tag)
+	clock.each(todo, _think)
 
 
 func _think(tag: String) -> void:
@@ -152,7 +158,8 @@ func _think(tag: String) -> void:
 	var best_ally_s := -INF
 	var best_refused := ""
 	var best_refused_s := -INF
-	if diplomacy.allies(tag).size() < MAX_ALLIANCES:
+	var room := diplo.relations_used(tag) < diplo.relation_slots(tag)
+	if room and diplomacy.allies(tag).size() < MAX_ALLIANCES:
 		for t in cands:
 			if t in diplomacy.allies(tag):
 				continue
@@ -170,7 +177,7 @@ func _think(tag: String) -> void:
 				best_refused_s = s
 	if best_ally != "":
 		diplo.act("alliance", tag, best_ally)
-	if diplomacy.marriages(tag).size() < MAX_MARRIAGES:
+	if diplo.relations_used(tag) < diplo.relation_slots(tag) and diplomacy.marriages(tag).size() < MAX_MARRIAGES:
 		var best_m := ""
 		var best_ms := -INF
 		for t in cands:
@@ -183,6 +190,12 @@ func _think(tag: String) -> void:
 				best_ms = s
 		if best_m != "":
 			diplo.act("royal_marriage", tag, best_m)
+	# attitude_protective: garante a independência (uma garantia por país — APROXIMAÇÃO do limite)
+	if mind and diplomacy.guarantees(tag).is_empty():
+		for t in cands:
+			if mind.attitude(tag, t) == "protective" and diplo.why_not("guarantee", tag, t) == "":
+				diplo.act("guarantee", tag, t)
+				break
 	# diplomata livre: melhorar relações com o aliado desejado que ainda recusaria
 	if best_refused != "" and diplo.free_diplomats(tag) > 0 and not diplo.is_improving(tag, best_refused) \
 			and diplo.why_not("improve", tag, best_refused) == "":

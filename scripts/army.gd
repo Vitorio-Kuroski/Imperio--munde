@@ -62,6 +62,7 @@ var war_exhaustion: WarExhaustion # main.gd define (perdas por atrito somam cans
 var combat: Combat                # Combat.setup define
 var siege: Siege                  # Siege.setup define
 var autonomy: Autonomy            # main.gd define (limite de força × (1 − autonomia))
+var rebels: Rebels                # main.gd define (agitação no prazo do recrutamento)
 var leaders: Leaders              # main.gd define (traços dos generais: movement_speed, land_attrition)
 var discovery: Discovery          # main.gd define (Terra Incógnita: só entra em terra de inimigo)
 var _day := 0                     # dias desde o início (ordem de chegada nas províncias)
@@ -92,33 +93,53 @@ func _rule(k: String, default: float) -> float:
 
 
 # ------------------------------------------------------------------ limite de força e custos
+## Limite de força (wiki do EU4, Force limit): (6 de base + Σ províncias (0,1 por desenvolvimento + construções + cereais) ×
+## (1 − autonomia) + parte dos súditos + efeitos (súdito −3, +1 por vassalo ou marca, imperador +0,5 por membro)) × (1 +
+## land_forcelimit_modifier).
 func force_limit(tag: String) -> float:
 	var ver := map.owner_version * 100000 + (autonomy.version if autonomy else 0)
 	if _fl_version != ver:
 		_fl_version = ver
 		_fl.clear()
+	if not _fl.has(tag):                  # só o país pedido (todos de uma vez pesavam a cada mudança)
 		var per_dev := float(_rules.get("statics", {}).get("development", {}).get("land_forcelimit", 0.1))
-		for p in map.provinces:
-			var o: String = p["owner"]
-			if o != "" and not p["sea"]:
-				_fl[o] = float(_fl.get(o, 0.0)) + float(p["development"]) * per_dev \
-						* (1.0 - clampf(float(p.get("local_autonomy", 0.0)) / 100.0, 0.0, 1.0))
-	return (BASE_FORCELIMIT + float(_fl.get(tag, 0.0)) + power.modifier(tag, "land_forcelimit")) \
-			* maxf(0.0, 1.0 + power.modifier(tag, "land_forcelimit_modifier"))
+		var sum := 0.0
+		for p in map.provinces_of(tag):
+			if not p["sea"]:
+				sum += (float(p["development"]) * per_dev + map.building_mod(p, "land_forcelimit")) \
+						* (1.0 - clampf(float(p.get("local_autonomy", 0.0)) / 100.0, 0.0, 1.0))      # construções, cereais
+		_fl[tag] = sum
+	var subs := power.subject_mods.force_limit_from(tag, "forcelimit_to_overlord", "land_forcelimit", force_limit,
+			power.modifier(tag, "vassal_forcelimit_bonus")) if power.subject_mods else 0.0
+	return maxf(1.0, (BASE_FORCELIMIT + float(_fl.get(tag, 0.0)) + subs + power.modifier(tag, "land_forcelimit")) \
+			* maxf(0.0, 1.0 + power.modifier(tag, "land_forcelimit_modifier")))
 
 
-## [regimentos, Σ custo] de cada país numa passada só (a economia pede de todos todo mês).
+## [regimentos, Σ custo] do país: os regimentos por tipo são contados numa passada só (`_counts`), o custo
+## (que lê modificadores) é feito só para o país pedido.
+var _counts := {}                 # tag -> {tipo: [regimentos, força somada]}
+
+
 func _stat(tag: String) -> Array:
 	if _dirty:
 		_dirty = false
 		_stats.clear()
+		_counts.clear()
 		for a in armies.values():
-			var st: Array = _stats.get(a["tag"], [0, 0.0])
+			var ct: Dictionary = _counts.get_or_add(a["tag"], {})
 			for r in a["regs"]:
-				st[0] += 1
-				st[1] += reg_cost(a["tag"], r["type"])
-			_stats[a["tag"]] = st
-	return _stats.get(tag, [0, 0.0])
+				var c: Array = ct.get_or_add(r["type"], [0, 0.0])
+				c[0] += 1
+				c[1] += float(r["str"])
+	if not _stats.has(tag):
+		var n := 0
+		var cost := 0.0
+		var by: Dictionary = _counts.get(tag, {})
+		for t in by:
+			n += by[t][0]
+			cost += by[t][1] * reg_cost(tag, t)
+		_stats[tag] = [n, cost]
+	return _stats[tag]
 
 
 func regiments(tag: String) -> int:
@@ -134,14 +155,29 @@ func queued(tag: String) -> int:
 	return n
 
 
-func reg_cost(tag: String, type: String) -> float:
+## Preço do regimento (wiki do EU4, Army): base × (1 + <tipo>_cost + global_regiment_cost + 1% por ponto de inflação +
+## local_regiment_cost da província), no mínimo 20%.
+func reg_cost(tag: String, type: String, pid := -1) -> float:
 	var base := _rule(type + "_cost", {"infantry": 10.0, "cavalry": 25.0, "artillery": 30.0}[type])
-	return base * maxf(0.0, 1.0 + power.modifier(tag, type + "_cost"))
+	var f := 1.0 + power.modifier(tag, type + "_cost") + power.modifier(tag, "global_regiment_cost") + economy.inflation_of(tag) * 0.01
+	if pid >= 0:
+		f += map.building_mod(map.provinces[pid], "local_regiment_cost")
+	return base * maxf(0.2, f)
 
 
-func reg_days(tag: String, type: String) -> int:
+## Prazo: base × (1 + global_regiment_recruit_speed do país (cansaço +2% por ponto, ideias...) + da província: −2% por imposto
+## base, +10% por ponto de agitação positiva, +20% com o porto bloqueado, construções).
+func reg_days(tag: String, type: String, pid := -1) -> int:
 	var base := _rule(type + "_time", {"infantry": 60.0, "cavalry": 90.0, "artillery": 120.0}[type])
-	return maxi(1, roundi(base * maxf(0.0, 1.0 + power.modifier(tag, "recruitment_time"))))
+	var f := 1.0 + power.modifier(tag, "global_regiment_recruit_speed")
+	if pid >= 0:
+		var p: Dictionary = map.provinces[pid]
+		f += map.building_mod(p, "regiment_recruit_speed") - 0.02 * float(p.get("base_tax", 0))
+		if rebels and rebels.unrest:
+			f += 0.1 * maxf(0.0, rebels.unrest.of(pid))
+		if economy.navy and economy.navy.is_blockaded(pid):
+			f += 0.2
+	return maxi(1, roundi(base * maxf(0.05, f)))
 
 
 func budget_of(tag: String) -> float:
@@ -162,13 +198,12 @@ func maintenance(tag: String, full := false) -> float:
 		return 0.0
 	var m := s * _rule("land_maintenance_factor", 0.25) / 12.0
 	m *= 1.0 + _rule("land_tech_maintenance_impact", 0.02) * TechWindow.level_of(map, tag, "mil", power)
-	m *= maxf(0.0, 1.0 + power.modifier(tag, "land_maintenance_modifier"))
+	m *= maxf(0.1, 1.0 + power.modifier(tag, "land_maintenance_modifier"))
 	var fl := force_limit(tag)
 	var n := float(_stat(tag)[0])
 	if fl > 0.0 and n > fl:
 		m *= 1.0 + _rule("land_forcelimit_extra_cost_factor", 2.0) * (n - fl) / fl
-	m *= 1.0 + economy.inflation_of(tag) / 100.0
-	return m if full else m * budget_of(tag)
+	return m if full else m * budget_of(tag)          # a inflação já está no preço do regimento
 
 
 func max_morale(tag: String) -> float:
@@ -179,7 +214,7 @@ func max_morale(tag: String) -> float:
 		base += float(techs[i].get("modifiers", {}).get("land_morale", 0.0))
 	if base == 0.0:
 		base = 2.0
-	return base * maxf(0.0, 1.0 + power.modifier(tag, "land_morale")) * budget_of(tag)
+	return maxf(_rule("unit_type_change_max_morale", 0.51), base * (power.modifier(tag, "land_morale") + budget_of(tag)))
 
 
 ## Melhor unidade de cada tipo que o país já liberou: tipo -> {id, name, ...}.
@@ -334,10 +369,12 @@ func why_not(tag: String, pid: int, type: String) -> String:
 		return Loc.s("A província está ocupada", "The province is occupied")
 	if war and _enemy_at(tag, pid):
 		return Loc.s("Há um exército inimigo na província", "There is an enemy army in the province")
+	if map.provinces[pid].has("cores") and not (tag in map.provinces[pid]["cores"]):
+		return Loc.s("A província não é um núcleo nosso", "The province is not one of our cores")
 	if not units(tag).has(type):
 		return Loc.s("Nenhuma unidade desse tipo liberada", "No unit of this type unlocked")
-	if economy.money(tag) < reg_cost(tag, type):
-		return Loc.s("Faltam ducados (%d)", "Not enough ducats (%d)") % ceili(reg_cost(tag, type))
+	if economy.money(tag) < reg_cost(tag, type, pid):
+		return Loc.s("Faltam ducados (%d)", "Not enough ducats (%d)") % ceili(reg_cost(tag, type, pid))
 	if manpower and manpower.of(tag) < _rule("inf_regiment_manpower_cost", 1.0):
 		return Loc.s("Falta efetivo (1000 homens)", "Not enough manpower (1000 men)")
 	return ""
@@ -364,11 +401,11 @@ func _safe_province(tag: String) -> int:
 func recruit(tag: String, pid: int, type: String) -> bool:
 	if why_not(tag, pid, type) != "":
 		return false
-	var cost := reg_cost(tag, type)
+	var cost := reg_cost(tag, type, pid)
 	economy.spend(tag, cost)
 	if manpower:
 		manpower.current[tag] = manpower.of(tag) - _rule("inf_regiment_manpower_cost", 1.0)
-	var d := reg_days(tag, type)
+	var d := reg_days(tag, type, pid)
 	if not queue.has(pid):
 		queue[pid] = []
 	queue[pid].append({"tag": tag, "type": type, "left": d, "total": d, "paid": cost})
@@ -430,6 +467,18 @@ func merge_here(id: int) -> void:
 		if b["id"] != id and b["tag"] == a["tag"] and b["path"].is_empty():
 			a["regs"].append_array(b["regs"])
 			armies.erase(b["id"])
+	moved.emit()
+	_changed(a["tag"])
+
+
+## Junta o exército `id` ao exército `to`, do mesmo país e na mesma província (IA).
+func merge_into(id: int, to: int) -> void:
+	var a: Dictionary = armies.get(id, {})
+	var b: Dictionary = armies.get(to, {})
+	if a.is_empty() or b.is_empty() or a["tag"] != b["tag"] or a["loc"] != b["loc"] or id == to:
+		return
+	b["regs"].append_array(a["regs"])
+	armies.erase(id)
 	moved.emit()
 	_changed(a["tag"])
 
@@ -583,7 +632,7 @@ var _prep_stamp := ""
 
 func _prep_of(tag: String) -> Dictionary:
 	var stamp := "%d|%d|%d|%d|%d" % [(clock.year * 10000 + clock.month * 100 + clock.day) if clock else 0,
-			map.owner_version, war.wars.size() if war else 0, war.controller.size() if war else 0,
+			map.border_version, war.wars.size() if war else 0, war.controller.size() if war else 0,
 			siege.mothballed.size() if siege else 0]
 	if stamp != _prep_stamp:
 		_prep.clear()
@@ -634,8 +683,8 @@ func find_path(tag: String, from: int, to: int, prev := -1, zoc := true, army_id
 		return []
 	var conq := leaders != null and leaders.explores(army_id)   # conquistador: entra na Terra Incógnita
 	if _native:                        # C++: decide onde pode entrar sem desligar ponto por ponto
-		if _native_owners != map.owner_version:
-			_native_owners = map.owner_version
+		if _native_owners != map.border_version:
+			_native_owners = map.border_version
 			_native.call("set_owners", owner_indices(map))
 		var pr := _prep_of(tag)
 		if not pr.has("ok"):              # máscaras do país, uma vez por dia (ver _prep_of)
@@ -750,6 +799,8 @@ func move(id: int, to: int) -> bool:
 	var a: Dictionary = armies.get(id, {})
 	if a.is_empty() or a.get("retreat", false) or (combat and combat.in_battle(id)) or a.has("aboard"):
 		return false
+	if low_morale(a):
+		return false
 	if to == int(a["loc"]):
 		a["path"] = []
 		moved.emit()
@@ -764,6 +815,11 @@ func move(id: int, to: int) -> bool:
 		a["need"] = hop_days(a["tag"], int(a["loc"]), int(path[0]), int(a["id"]))
 	moved.emit()
 	return true
+
+
+## Moral abaixo de LOW_MORALE_THRESHOLD (0,5): não recebe ordem de marcha até se recuperar (LOW_MORALE_DESC).
+func low_morale(a: Dictionary) -> bool:
+	return morale(a) < Eu4Data.define("NMilitary", "LOW_MORALE_THRESHOLD", 0.5)
 
 
 ## Dias até chegar ao fim do caminho.
@@ -826,7 +882,9 @@ func _on_day() -> void:
 				break
 		if target.is_empty():
 			target = _new_army(q["tag"], pid)
-		target["regs"].append(_reg(q["tag"], q["type"], pid))
+		var nr := _reg(q["tag"], q["type"], pid)
+		nr["morale"] = float(nr["morale"]) * 0.5          # o recruta começa com metade da moral
+		target["regs"].append(nr)
 		any = true
 		_changed(q["tag"])
 	if any:
@@ -835,19 +893,27 @@ func _on_day() -> void:
 
 func _on_month() -> void:
 	_dirty = true                     # custos dependem de efeitos que mudam (ideias, tecnologia)
-	_attrition()
-	_recover_morale()
-	_ai_recruit()
+	clock.steps([_attrition, _recover_morale, _ai_recruit, _reinforce])
+
+
+## Reforço por mês (wiki do EU4, Army#Reinforcement speed): MONTHLY_REINFORCE (10%) × barra de manutenção × (1 +
+## reinforce_speed) × o fator da província: 1 em terra própria, 0,5 fora (0,1 sem dono), + 0,1 por ponto de manobra do general,
+## até 1. Em batalha não reforça.
+func _reinforce() -> void:
 	if manpower == null:
 		return
 	var rates := {}                   # por país, uma vez (manpower.of refaz o máximo a cada chamada)
 	var pool := {}
 	for a in armies.values():
 		var tag: String = a["tag"]
+		if a.has("aboard") or (combat and combat.in_battle(int(a["id"]))):
+			continue
 		if not rates.has(tag):
 			rates[tag] = _rule("monthly_reinforce", 0.1) * maxf(0.0, 1.0 + power.modifier(tag, "reinforce_speed")) * budget_of(tag)
 			pool[tag] = manpower.of(tag)
-		var rate: float = rates[tag]
+		var o: String = map.provinces[int(a["loc"])]["owner"]
+		var local := 1.0 if o == tag else minf(1.0, (0.5 if o != "" else 0.1) + 0.1 * _maneuver(a))
+		var rate: float = rates[tag] * local
 		for r in a["regs"]:
 			var miss := 1.0 - float(r["str"])
 			if miss <= 0.0:
@@ -859,8 +925,13 @@ func _on_month() -> void:
 			pool[tag] = float(pool[tag]) - add
 	for tag in pool:
 		manpower.current[tag] = float(pool[tag])
+	_dirty = true
 	if power.player != "":
 		_changed(power.player)
+
+
+func _maneuver(a: Dictionary) -> float:
+	return float(leaders.of_army(int(a["id"])).get("maneuver", 0)) if leaders else 0.0
 
 
 # ------------------------------------------------------------------ retirada, paz, moral, atrito
@@ -925,54 +996,127 @@ func send_home_after_peace() -> void:
 	moved.emit()
 
 
-## Limite de suprimento (em regimentos) da província para o país.
+## Clima das províncias (map/climate.txt): pid -> [nomes], montado uma vez.
+var _climate := {}
+const CLIMATES := ["tropical", "arid", "arctic", "mild_winter", "normal_winter", "severe_winter"]
+var _blocks := {}
+var _equator := -1.0
+
+
+func _static_of(name: String) -> Dictionary:
+	if not _blocks.has(name):
+		_blocks[name] = WarExhaustion._nums(Eu4Data.merged("common/static_modifiers").get(name, []))
+	return _blocks[name]
+
+
+## É inverno na província? No norte, de 1º de dezembro a 28 de fevereiro (map/seasons.txt); no sul, seis meses depois
+## (APROXIMAÇÃO). O equador vem de equator_y_on_province_image.
+func winter_at(pid: int) -> bool:
+	if clock == null:
+		return false
+	var south: bool = _equator > 0.0 and _center(pid).y > map.map_h - _equator
+	return (clock.month in [6, 7, 8]) if south else (clock.month in [12, 1, 2])
+
+
+## Climas e invernos que valem agora na província.
+func climate_of(pid: int) -> Array:
+	if _climate.is_empty():
+		_climate[-1] = []
+		for top in Eu4Data.folder("map").get("climate", []):
+			var k := str(top[0])
+			if k in CLIMATES and top[1] is Array:
+				for kv in top[1]:
+					_climate.get_or_add(int(str(kv[1])), []).append(k)
+			elif k == "equator_y_on_province_image":
+				_equator = float(str(top[1]))
+	var out: Array = _climate.get(pid, [])
+	return out if winter_at(pid) else out.filter(func(k): return not k.ends_with("winter"))
+
+
+## Limite de suprimento da província para o país (wiki do EU4, Army#Supply limit): o do terreno × (1 + 2% por
+## desenvolvimento + 50% na costa + 25% do dono ou 10% de aliado, súdito, ocupante ou quem tem núcleo + clima e inverno +
+## 50% nas tecnologias mil 5, 12, 17, 19, 27 e 31 + modificadores da província e do país).
 func supply_limit(pid: int, tag: String) -> float:
 	var p: Dictionary = map.provinces[pid]
 	var t: Dictionary = map.terrains.get(p.get("terrain", ""), {})
 	var base := float(t.get("supply_limit", _rule("supplylimit_base_multiplier", 6.0)))
-	var per_dev := float(_rules.get("statics", {}).get("development", {}).get("supply_limit_modifier", 0.02))
-	var tech := combat.tech_value(tag, "supply_limit") if combat else 0.0
-	return base * (1.0 + per_dev * float(p["development"])) + tech
+	var f := 1.0 + float(_static_of("development").get("supply_limit_modifier", 0.02)) * float(p["development"])
+	f += map.building_mod(p, "supply_limit_modifier") + power.modifier(tag, "supply_limit") + power.modifier(tag, "global_supply_limit_modifier")
+	if bool(p.get("coastal", false)):
+		f += float(_static_of("coastal").get("supply_limit_modifier", 0.5))
+	var o: String = p.get("owner", "")
+	if o == tag:
+		f += 0.25
+	elif o != "" and (tag in p.get("cores", []) or (war and war.controller_of(pid) == tag) or allowed_friend(tag, o)):
+		f += 0.1
+	for k in climate_of(pid):
+		f += float(_static_of(k).get("supply_limit_modifier", 0.0))
+	f += combat.tech_value(tag, "supply_limit") if combat else 0.0
+	return maxf(1.0, base * maxf(0.1, f))
 
 
-## Atrito (% por mês) dos exércitos na província `pid` (todos os regimentos ali contam).
-func attrition_at(pid: int, tag: String) -> float:
-	var n := 0
+## Aliado, súdito ou suserano (passagem livre).
+func allowed_friend(tag: String, o: String) -> bool:
+	return diplomacy != null and (o in diplomacy.allies(tag) or diplomacy.top_overlord(tag) == diplomacy.top_overlord(o))
+
+
+## Peso do exército no suprimento: mil homens = 1, menos 1 por ponto de manobra do general.
+func supply_weight(a: Dictionary) -> float:
+	return maxf(0.0, strength(a) - _maneuver(a))
+
+
+## Peso de todos os exércitos não hostis a `tag` na província.
+func weight_at(pid: int, tag: String) -> float:
+	var s := 0.0
 	for a in armies_at(pid):
-		n += a["regs"].size()
-	return _attrition_for(pid, tag, n)
+		if not a.has("aboard") and not (war and war.hostile(tag, a["tag"])):
+			s += supply_weight(a)
+	return s
 
 
-## Atrito com `n` regimentos na província (contados por quem chama).
-func _attrition_for(pid: int, tag: String, n: int) -> float:
-	var lim := supply_limit(pid, tag)
-	var att := 0.0
-	if n > lim and lim > 0.0:
-		att = minf(5.0, float(n) / lim)
-	if siege and siege.sieges.has(pid) and siege.sieges[pid]["tag"] == tag:
-		att += _rule("siege_attrition", 1.0)
-	return att
+## Atrito (% por mês) dos exércitos de `tag` na província.
+func attrition_at(pid: int, tag: String) -> float:
+	return _attrition_for(pid, tag, weight_at(pid, tag))
+
+
+## Atrito com `w` de peso (wiki do EU4, Army#Attrition): (peso + 1 se cerca terra inimiga − limite) × 10 ÷ limite; em terra
+## inimiga + o atrito do clima, do inverno, da província e do dono; no mínimo 1% cercando, no máximo 5% + max_hostile_attrition
+## do dono. O land_attrition do país e do general entra depois, em `_attrition`.
+func _attrition_for(pid: int, tag: String, w: float) -> float:
+	var p: Dictionary = map.provinces[pid]
+	var o: String = p.get("owner", "")
+	var lim := floorf(supply_limit(pid, tag))
+	var hostile := war != null and o != "" and war.hostile(tag, o)
+	var sieging: bool = hostile and siege != null and siege.sieges.has(pid) and siege.sieges[pid]["tag"] == tag
+	var att := maxf(0.0, (w + (_rule("siege_attrition", 1.0) if sieging else 0.0) - lim) * 10.0 / maxf(1.0, lim))
+	var top := 5.0
+	if hostile:
+		att += map.building_mod(p, "local_hostile_attrition") + power.modifier(o, "hostile_attrition")
+		for k in climate_of(pid):
+			att += float(_static_of(k).get("local_hostile_attrition", 0.0))
+		top += power.modifier(o, "max_hostile_attrition")
+	if sieging:
+		att = maxf(1.0, att)
+	return clampf(att, 0.0, top)
 
 
 func _attrition() -> void:
-	var regs_at := {}                 # regimentos por província (todos os exércitos ali contam)
-	for a in armies.values():
-		if a.has("aboard"):
-			continue
-		var pid := int(a["loc"])
-		regs_at[pid] = int(regs_at.get(pid, 0)) + a["regs"].size()
 	var done := {}
 	for a in armies.values():
-		if a.has("aboard"):
-			continue                  # embarcado (APROXIMAÇÃO: sem atrito no mar)
-		var key := "%d|%s" % [int(a["loc"]), a["tag"]]
-		if not done.has(key):
-			done[key] = _attrition_for(int(a["loc"]), a["tag"], regs_at[int(a["loc"])])
-		var att: float = done[key]
+		if a.has("aboard") or (combat and combat.in_battle(int(a["id"]))):
+			continue                  # embarcado (APROXIMAÇÃO: sem atrito no mar) ou em batalha: sem atrito
+		var att := 0.0
+		if a["tag"] != power.player:      # a IA conta só o próprio exército (wiki, Artificial intelligence)
+			att = _attrition_for(int(a["loc"]), a["tag"], supply_weight(a))
+		else:
+			var pid := int(a["loc"])
+			if not done.has(pid):
+				done[pid] = attrition_at(pid, a["tag"])
+			att = done[pid]
 		if att <= 0.0:
 			continue
-		# land_attrition do país e do traço do general
-		att *= maxf(0.0, 1.0 + power.modifier(a["tag"], "land_attrition")
+		# land_attrition do país e do traço do general (no máximo −90%)
+		att *= maxf(0.1, 1.0 + power.modifier(a["tag"], "land_attrition")
 				+ (leaders.army_mod(int(a["id"]), "land_attrition") if leaders else 0.0))
 		var lost := 0.0
 		for r in a["regs"]:
@@ -1012,25 +1156,18 @@ func morale(a: Dictionary) -> float:
 func _ai_recruit() -> void:
 	if war == null:
 		return
-	# contagens feitas uma vez: recruit() marca _dirty e regiments() refaria tudo a cada país (0,7 s/mês)
-	_stat("")
-	var counts := {}
-	for t in _stats:
-		counts[t] = int(_stats[t][0])
-	for pid in queue:
-		for q in queue[pid]:
-			counts[q["tag"]] = int(counts.get(q["tag"], 0)) + 1
 	var done := {}
 	for w in war.wars.values():
 		for tag in w["attackers"] + w["defenders"]:
 			if tag == power.player or done.has(tag):
 				continue
 			done[tag] = true
-			if int(counts.get(tag, 0)) >= force_limit(tag) or economy.money(tag) < reg_cost(tag, "infantry") * 3.0:
-				continue
-			var pid := _safe_province(tag)
-			if pid >= 0:
-				recruit(tag, pid, "infantry")
+	clock.each(done.keys(), func(tag):
+		if regiments(tag) >= force_limit(tag) or economy.money(tag) < reg_cost(tag, "infantry") * 3.0:
+			return
+		var pid := _safe_province(tag)
+		if pid >= 0:
+			recruit(tag, pid, "infantry"))
 
 
 ## IA: em paz a barra de manutenção fica no que a renda paga (como a IA do EU4, que baixa a

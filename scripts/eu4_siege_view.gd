@@ -193,21 +193,22 @@ func refresh() -> void:
 			+ Loc.t("REGIMENTS_NEEDED_DESC", ""))
 	# situação: quadro pelo último dado (o EU4 mostra a última mudança)
 	var roll := int(s.get("last_roll", 0))
+	var tot := int(s.get("last_total", 0)) if roll > 1 else 0
 	var frame := 0
 	var st_key := "STATUS_QUO"
-	if roll == 14:
+	if s.get("last_breach", false):
 		frame = 5
 		st_key = "BREACH"
-	elif roll >= 12:
+	elif tot >= 16:
 		frame = 4
 		st_key = "DEFENDERS_DESERT"
-	elif roll >= 10:
+	elif tot >= 14:
 		frame = 3
 		st_key = "WATER_SHORTAGE"
-	elif roll >= 8:
+	elif tot >= 12:
 		frame = 2
 		st_key = "FOOD_SHORTAGE"
-	elif roll >= 6:
+	elif tot >= 5:
 		frame = 1
 		st_key = "SUPPLIES_SHORTAGE"
 	var ds := _n("defender_status")
@@ -219,14 +220,17 @@ func refresh() -> void:
 	var parts := {}
 	for x in siege.bonus_parts(pid):
 		parts[x[0]] = int(x[1])
-	var mem := int(siege._rule("siege_memory", 11))
+	var mem := siege._max_status(lvl)
 	_txt("modifier_progress_value", _sgn(int(s["status"])), Loc.f("SIEGE_PROGRESS_DESC", {"MIN": "0", "MEMORY": str(mem)}, ""))
 	_txt("modifier_leader_value", _sgn(parts.get("leader", 0)), Loc.t("SIEGE_BONUS_LEADER", ""))
 	_txt("modifier_art_value", _sgn(parts.get("artillery", 0)), Loc.t("SIEGE_BONUS_ARTILLERY", ""))
 	_txt("modifier_breach_value", _sgn(breach), Loc.t("SIEGE_BONUS_BREACH", "") + "\n" + Loc.t("HINT_BREACH_TEXT", ""))
 	var bl: int = parts.get("blockade", 0)
 	_txt("modifier_noblockade_value", _sgn(bl), Loc.t("SIEGE_BONUS_NOBLOCKADE" if bl < 0 else "SIEGE_BONUS_BLOCKADED", ""))
-	_txt("modifier_fort_value", "0", Loc.t("SIEGE_BONUS_FORT", ""))
+	_txt("modifier_fort_value", _sgn(int(parts.get("fort", 0)) + int(parts.get("obsolete", 0)) + int(parts.get("garrison", 0))),
+			Loc.t("SIEGE_BONUS_FORT", "") + "\n" + Loc.s("Nível do forte: %+d\nForte obsoleto: %+d\nGuarnição abaixo da metade: %+d",
+			"Fort level: %+d\nObsolete fort: %+d\nGarrison below half: %+d")
+			% [int(parts.get("fort", 0)), int(parts.get("obsolete", 0)), int(parts.get("garrison", 0))])
 	_txt("modifier_roll_value", str(roll), Loc.t("SIEGE_BONUS_DICE", ""))
 	for n: String in ["modifier_progress_icon", "modifier_leader_icon", "modifier_art_icon", "modifier_breach_icon",
 			"modifier_noblockade_icon", "modifier_fort_icon", "modifier_roll_icon"]:
@@ -237,7 +241,7 @@ func refresh() -> void:
 	# dias até a próxima fase (cada dia vale 1 + capacidade de cerco, `Siege.siege_ability`)
 	var phase := siege._rule("days_per_siege_phase", 30) * (1.0 if lvl > 0 else 0.5)
 	var prog := float(s.get("prog", s["days"]))
-	var per_day := maxf(0.1, 1.0 + siege.siege_ability(str(s["tag"]), pid))
+	var per_day := siege.speed(str(s["tag"]), pid)
 	var left := ceili((phase - fmod(prog, phase)) / per_day) if lvl > 0 else maxi(0, ceili((phase - prog) / per_day))
 	var chance := siege.win_chance(pid)
 	_txt("siege_chance_value", "%d%%" % int(round(chance * 100.0)),

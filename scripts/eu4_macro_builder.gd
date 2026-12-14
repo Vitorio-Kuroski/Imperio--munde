@@ -423,7 +423,7 @@ func _building_row(row: Control, p: Dictionary) -> void:
 		_txt(row, "improvement_text", str(map.buildings.get(q["id"], {}).get("name", "")))
 		col = Color(1, 0.9, 0.55)
 	else:
-		_txt(row, "building_cost", _n(construction.cost(player, bid)) if bid != "" else "—")
+		_txt(row, "building_cost", _n(construction.cost(player, bid, pid)) if bid != "" else "—")
 		_txt(row, "improvement_text", _gain_text(p, bid) if why == "" else why)
 		col = Color.WHITE if why == "" else Color(0.65, 0.65, 0.65)
 	for n in ["province_name", "free_slots", "building_cost", "improvement_text"]:

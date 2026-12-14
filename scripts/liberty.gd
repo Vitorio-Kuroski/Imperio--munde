@@ -77,6 +77,7 @@ func parts(sub: String) -> Array:
 	var c: Variant = _cache.get(sub)
 	if c is Array and int(c[0]) == _now():
 		return c[1]
+	_cache[sub] = [_now(), []]        # a renda do suserano lê o desejo do súdito: evita o círculo
 	var out := _compute(sub)
 	_cache[sub] = [_now(), out]
 	return out
@@ -99,7 +100,7 @@ func _compute(sub: String) -> Array:
 	var dev := _dev(sub)
 	if ratio != 0.0:
 		out.append([Loc.clean(Loc.f("LIBERTY_DESIRE_FROM_DEVELOPMENT_VASSAL", {"AMOUNT": str(roundi(dev)), "VAL": ""},
-				"Por $AMOUNT$ de desenvolvimento:")), ratio * dev])
+				"Por $AMOUNT$ de desenvolvimento:")), ratio * dev * (1.0 + power.modifier(ov, "liberty_desire_from_subject_development"))])
 		if dev > 300.0:
 			out.append([Loc.clean(Loc.f("LIBERTY_DESIRE_FROM_GREAT_POWER_VASSAL", {"AMT": "300", "VAL": ""},
 					"Tem mais de $AMT$ de desenvolvimento:")), _d("LIBERTY_DESIRE_GREAT_POWER_VASSAL", 50.0)])
@@ -122,6 +123,14 @@ func _compute(sub: String) -> Array:
 		out.append([Loc.clean(Loc.f(key, {"OVERLORD": oname, "AMT": str(roundi(rel * 100.0)), "VAL": "",
 				"COUNTED": ", ".join(counted.map(func(x): return map.country_name(x)))},
 				"Poder militar relativo a $OVERLORD$ ($AMT$%):")), _d("LIBERTY_DESIRE_RELATIVE_POWER", 75.0) * rel])
+		if economy:                          # poder econômico: renda mensal (APROXIMAÇÃO da medida do motor)
+			var rich := 0.0
+			for t in counted:
+				rich += float(economy.income(t)["total"])
+			var er := rich / maxf(0.1, float(economy.income(ov)["total"]))
+			out.append([Loc.clean(Loc.f(key + "_ECONOMY", {"OVERLORD": oname, "AMT": str(roundi(er * 100.0)), "VAL": "",
+					"COUNTED": ", ".join(counted.map(func(x): return map.country_name(x)))},
+					"Poder econômico relativo a $OVERLORD$ ($AMT$%):")), _d("LIBERTY_DESIRE_RELATIVE_POWER", 75.0) * er])
 	if diplo:
 		var op := float(diplo.opinion(sub, ov))
 		if op != 0.0:
@@ -151,11 +160,11 @@ func _compute(sub: String) -> Array:
 		out.append([Loc.clean(Loc.f("LIBERTY_DESIRE_NEGATIVE_PRESTIGE", {"OVERLORD": oname, "VAL": ""}, "$OVERLORD$ tem prestígio negativo:")),
 				-pr * np])
 	var we := float(war_exhaustion.value.get(ov, 0.0)) if war_exhaustion else 0.0
-	if we > 0.0:
+	if we > 0.0 and bool(st.get("has_colonial_parent", false)):      # só colônias (wiki, Subject nation)
 		out.append([Loc.clean(Loc.f("LIBERTY_DESIRE_FROM_WAR_EXHAUSTION", {"OVERLORD": oname, "VAL": ""}, "Cansaço de guerra de $OVERLORD$:")),
 				we * _d("LIBERTY_DESIRE_WAR_EXHAUSTION", 1.0)])
 	var merc := float(oc.get("mercantilism", 0.0))
-	if merc > 0.0:
+	if merc > 0.0 and bool(st.get("has_colonial_parent", false)):
 		out.append([Loc.clean(Loc.f("LIBERTY_DESIRE_FROM_MERCANTILISM", {"OVERLORD": oname, "VAL": ""}, "Mercantilismo de $OVERLORD$:")),
 				merc * _d("LIBERTY_DESIRE_MERCANTILISM", 0.25)])
 	if legitimacy and str(sc.get("government", "")) == "tribal" and legitimacy.kind_for(sub) == "":
@@ -218,9 +227,7 @@ func _on_month() -> void:
 				temp[sub] = v
 	for sub in agitated:
 		temp[sub] = minf(cap, float(temp.get(sub, 0.0)) + rate)
-	_clean_support()
-	_ai_offer()
-	_ai_independence()
+	clock.steps([_clean_support, _ai_offer, _ai_independence])
 
 
 ## IA (alert_high_liberty_desire: desleal "pode declarar guerra de independência"): súdito da IA com desejo ≥

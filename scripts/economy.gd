@@ -110,6 +110,7 @@ func _recount() -> void:
 	_inc_cache.clear()
 	_fort_cache.clear()
 	_base.clear()
+	_tol.clear()
 	for p in map.provinces:
 		var tag: String = p["owner"]
 		if tag == "" or p["sea"]:
@@ -117,13 +118,14 @@ func _recount() -> void:
 		# construções: local_tax_modifier, local_production_efficiency e trade_goods_size (manufaturas)
 		# autonomia local (local_autonomy_multiplicative: × (1 − autonomia))
 		var aut := 1.0 - clampf(float(p.get("local_autonomy", 0.0)) / 100.0, 0.0, 1.0)
-		var tax := float(p.get("base_tax", float(p["development"]) / 3.0)) * (1.0 + map.building_mod(p, "local_tax_modifier")) * aut
+		var bt := float(p.get("base_tax", float(p["development"]) / 3.0)) * aut
 		var goods := map.goods_produced(p)
 		var prod_eff := (1.0 + map.building_mod(p, "local_production_efficiency")) * aut
 		var gid: String = p.get("trade_goods", "")
 		if not _base.has(tag):
-			_base[tag] = {"tax": 0.0, "prod": 0.0, "gold": 0.0, "dev": 0.0}
-		_base[tag]["tax"] += tax
+			_base[tag] = {"tax": 0.0, "tax_base": 0.0, "prod": 0.0, "gold": 0.0, "dev": 0.0}
+		_base[tag]["tax"] += bt * local_tax_efficiency(p)
+		_base[tag]["tax_base"] += bt
 		_base[tag]["dev"] += float(p["development"])
 		if gid == "gold":
 			_base[tag]["gold"] += goods
@@ -154,7 +156,59 @@ func development(tag: String) -> float:
 
 
 func _tax(tag: String) -> float:
-	return float(_b(tag)["tax"]) / 12.0 * maxf(0.0, 1.0 + power.modifier(tag, "global_tax_modifier"))
+	var b := _b(tag)
+	var nat := float(b.get("tax_base", 0.0)) * power.modifier(tag, "global_tax_modifier")
+	return (maxf(0.0, float(b["tax"]) + nat) + national_tax(tag)) / 12.0
+
+
+## Renda nacional por ano, fora das províncias (wiki do EU4, Tax): 12 de base para todo país, −6 nos súditos
+## (os valores não estão nos arquivos).
+const NATIONAL_TAX := 12.0
+const NATIONAL_TAX_FREE_CITY := 3.0
+
+
+func national_tax(tag: String) -> float:
+	if float(_b(tag)["dev"]) <= 0.0:
+		return 0.0
+	return NATIONAL_TAX \
+			+ (NATIONAL_TAX_FREE_CITY if "free_city" in map.countries.get(tag, {}).get("reforms", []) else 0.0) \
+			+ power.modifier(tag, "global_tax_income")      # súdito −6 (subject_nation); imperador +2 por cidade livre
+
+
+## Eficiência local do imposto (wiki do EU4, Tax): as parcelas SOMAM a partir de zero — cidade 25% + núcleo do
+## dono 75% + construções e modificadores − cultura não aceita (15% no grupo, 33% fora) − 10% por ponto de
+## intolerância religiosa (valores de common/static_modifiers); a nacional soma a esta em `_tax`.
+var _tax_mods := {}
+
+
+func _tax_static(block: String, default: float) -> float:
+	if not _tax_mods.has(block):
+		_tax_mods[block] = float(WarExhaustion._nums(Eu4Data.merged("common/static_modifiers").get(block, [])).get("local_tax_modifier", default))
+	return _tax_mods[block]
+
+
+func local_tax_efficiency(p: Dictionary) -> float:
+	var o := str(p.get("owner", ""))
+	var f := _tax_static("city", 0.25) + map.building_mod(p, "local_tax_modifier")
+	if not p.has("cores") or o in p["cores"]:
+		f += _tax_static("core", 0.75)
+	var c: Dictionary = map.countries.get(o, {})
+	var cul := str(p.get("culture", ""))
+	var prim := str(c.get("primary_culture", ""))
+	if cul != "" and prim != "" and cul != prim and not (cul in c.get("accepted_cultures", [])):
+		var g := str(map.cultures.get(cul, {}).get("group", ""))
+		f += _tax_static("same_culture_group", -0.15) if g != "" and g == str(map.cultures.get(prim, {}).get("group", "")) \
+				else _tax_static("non_accepted_culture", -0.33)
+	var rid := str(p.get("religion", ""))
+	if religion and rid != "" and rid != str(c.get("religion", "")):
+		var k := o + "|" + rid
+		if not _tol.has(k):
+			_tol[k] = minf(0.0, religion.tolerance(o, rid))
+		f += _tax_static("intolerance", 0.1) * float(_tol[k])
+	return maxf(0.0, f)
+
+
+var _tol := {}                        # "país|religião" -> tolerância negativa (refeito com `_recount`)
 
 
 ## Taxa mensal que o vassalo `tag` paga ao suserano (0 se não for vassalo).
@@ -192,10 +246,38 @@ func income(tag: String) -> Dictionary:
 	for v in _vassals.get(tag, []):
 		vas += vassal_fee(v)
 	var tr := trade.income(tag) if trade else 0.0
-	var out := {"tax": tax, "production": prod, "trade": tr, "gold": gold, "vassals": vas,
+	var rep := 0.0
+	var out := {"tax": tax, "production": prod, "trade": tr, "gold": gold, "vassals": vas, "reparations": 0.0,
 			"total": tax + prod + tr + gold + vas}
-	_inc_cache[tag] = out
+	_inc_cache[tag] = out                  # antes das reparações: quem paga pode receber de outro
+	for l in reparations:
+		if reparations[l][0] == tag:
+			rep += reparation_due(l)
+	out["reparations"] = rep
+	out["total"] += rep
 	return out
+
+
+## Reparações de guerra (po_war_reparations): quem perde -> [quem recebe, data AAAAMMDD em que acabam].
+## WAR_REPARATIONS_FACTOR (10%) da renda própria por mês, por WAR_REPARATIONS_YEARS (10) anos ou até uma guerra entre
+## os dois; saem nos gastos diplomáticos de quem paga.
+var reparations := {}
+
+
+func reparation_due(tag: String) -> float:
+	if not reparations.has(tag):
+		return 0.0
+	var inc := income(tag)
+	return (float(inc["total"]) - float(inc.get("reparations", 0.0))) \
+			* float(map.diplomacy_data.get("defines", {}).get("WAR_REPARATIONS_FACTOR", 0.1))
+
+
+func _check_reparations() -> void:
+	for l in reparations.keys():
+		var to: String = reparations[l][0]
+		if int(reparations[l][1]) <= _today() or not map.owns_any(l) or not map.owns_any(to) \
+				or (war and not war.war_between(l, to).is_empty()):
+			reparations.erase(l)
 
 
 ## Esquece a renda guardada (efeitos do país mudaram; o suserano depende do imposto do vassalo).
@@ -212,14 +294,15 @@ func expenses(tag: String) -> Dictionary:
 	var interest := 0.0
 	for l in loans.get(tag, []):
 		interest += float(l["amount"]) * float(l["rate"]) / 100.0 / 12.0
-	var dip := vassal_fee(tag)
+	var dip := vassal_fee(tag) + reparation_due(tag)
 	var cor := root_out_cost(tag)
 	var mis := religion.cost(tag) if religion else 0.0
 	var arm := army.maintenance(tag) if army else 0.0
 	var forts := fort_maintenance(tag)
 	var flt := navy.maintenance(tag) if navy else 0.0
+	var sta := power.states.total_maintenance(tag) if power.states else 0.0
 	return {"advisors": adv, "interest": interest, "diplomatic": dip, "corruption": cor, "missionaries": mis,
-			"army": arm, "forts": forts, "fleet": flt, "total": adv + interest + dip + cor + mis + arm + forts + flt}
+			"army": arm, "forts": forts, "fleet": flt, "states": sta, "total": adv + interest + dip + cor + mis + arm + forts + flt + sta}
 
 
 ## Manutenção dos fortes por mês: Σ fort_level das construções × FORTRESS_COST (0,5, NMilitary:
@@ -545,53 +628,73 @@ func modifiers(tag: String) -> Dictionary:
 
 # ------------------------------------------------------------------ mês e ano
 func _on_month() -> void:
-	_war_taxes_month()
+	clock.steps([_war_taxes_month, _month_base, _month_trade, _month_countries])
+
+
+func _month_base() -> void:
 	if map.owner_version != _counted_version or (autonomy and autonomy.version != _counted_aut):
 		_recount()                                # só recalcula quando algum dono ou autonomia muda
+
+
+func _month_trade() -> void:
+	_check_reparations()
 	_inc_cache.clear()
 	_fort_cache.clear()
 	if trade:
 		trade.recompute()
+
+
+func _month_countries() -> void:
+	# um país por vez pela fila do relógio (o do jogador primeiro): sem travar a virada do mês
+	var tags := treasury.keys()
+	if treasury.has(power.player):
+		tags.erase(power.player)
+		tags.push_front(power.player)
+	clock.each(tags, _month_of)
+
+
+func _month_of(tag: String) -> void:
+	if not treasury.has(tag):
+		return
 	var today := _today()
-	for tag in treasury:
-		var inc := income(tag)
-		treasury[tag] = money(tag) + float(inc["total"]) - float(expenses(tag)["total"])
-		# ouro gera inflação conforme a parte dele na receita
-		if float(inc["total"]) > 0.0 and float(inc["gold"]) > 0.0:
-			var mod := 1.0 + power.modifier(tag, "monthly_gold_inflation_modifier")
-			_add_inflation(tag, GOLD_INFLATION / 12.0 * float(inc["gold"]) / float(inc["total"]) * maxf(0.0, mod))
-		# combate à corrupção: no máximo −1 por ano
-		if float(root_out.get(tag, 0.0)) > 0.0:
-			corruption[tag] = maxf(0.0, corruption_of(tag) - float(root_out[tag]) / 12.0)
-		# vencimento dos empréstimos: paga se puder, senão renova
-		var ls: Array = loans.get(tag, [])
-		for l in ls.duplicate():
-			if int(l["expires"]) <= today:
-				if money(tag) >= float(l["amount"]):
-					treasury[tag] = money(tag) - float(l["amount"])
-					ls.erase(l)
-				else:
-					l["expires"] = int(l["expires"]) + LOAN_YEARS * 10000
-					_add_inflation(tag, LOAN_INFLATION)
-		# no vermelho: empréstimos; sem poder pedir mais, falência
-		while treasury[tag] < 0.0:
-			if not take_loan(tag):
-				declare_bankruptcy(tag)
-				break
-		# IA paga empréstimos quando sobra dinheiro
-		if tag != power.player:
-			while loan_count(tag) > 0 and money(tag) >= float(loans[tag][0]["amount"]) * AI_REPAY_MARGIN:
-				repay_loan(tag, 0)
-		if bankrupt_until.has(tag) and int(bankrupt_until[tag]) <= today:
-			bankrupt_until.erase(tag)
-			power.invalidate(tag)
-		if tag == power.player:
-			if not history.has(tag):
-				history[tag] = PackedFloat32Array()
-			history[tag].append(inflation_of(tag))
-			if history[tag].size() > 120:
-				history[tag] = history[tag].slice(history[tag].size() - 120)
-	changed.emit(power.player)
+	var inc := income(tag)
+	treasury[tag] = money(tag) + float(inc["total"]) - float(expenses(tag)["total"])
+	# ouro gera inflação conforme a parte dele na receita
+	if float(inc["total"]) > 0.0 and float(inc["gold"]) > 0.0:
+		var mod := 1.0 + power.modifier(tag, "monthly_gold_inflation_modifier")
+		_add_inflation(tag, GOLD_INFLATION / 12.0 * float(inc["gold"]) / float(inc["total"]) * maxf(0.0, mod))
+	# combate à corrupção: no máximo −1 por ano
+	if float(root_out.get(tag, 0.0)) > 0.0:
+		corruption[tag] = maxf(0.0, corruption_of(tag) - float(root_out[tag]) / 12.0)
+	# vencimento dos empréstimos: paga se puder, senão renova
+	var ls: Array = loans.get(tag, [])
+	for l in ls.duplicate():
+		if int(l["expires"]) <= today:
+			if money(tag) >= float(l["amount"]):
+				treasury[tag] = money(tag) - float(l["amount"])
+				ls.erase(l)
+			else:
+				l["expires"] = int(l["expires"]) + LOAN_YEARS * 10000
+				_add_inflation(tag, LOAN_INFLATION)
+	# no vermelho: empréstimos; sem poder pedir mais, falência
+	while treasury[tag] < 0.0:
+		if not take_loan(tag):
+			declare_bankruptcy(tag)
+			break
+	# IA paga empréstimos quando sobra dinheiro
+	if tag != power.player:
+		while loan_count(tag) > 0 and money(tag) >= float(loans[tag][0]["amount"]) * AI_REPAY_MARGIN:
+			repay_loan(tag, 0)
+	if bankrupt_until.has(tag) and int(bankrupt_until[tag]) <= today:
+		bankrupt_until.erase(tag)
+		power.invalidate(tag)
+	if tag == power.player:
+		if not history.has(tag):
+			history[tag] = PackedFloat32Array()
+		history[tag].append(inflation_of(tag))
+		if history[tag].size() > 120:
+			history[tag] = history[tag].slice(history[tag].size() - 120)
+		changed.emit(tag)
 
 
 func _on_year() -> void:

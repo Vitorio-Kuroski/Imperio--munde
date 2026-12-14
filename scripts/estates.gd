@@ -211,6 +211,71 @@ func _estate_of_privilege(p: String) -> String:
 	return ""
 
 
+# ------------------------------------------------------------------ mudanças por eventos e decisões
+## Modificadores com prazo (add_estate_loyalty_modifier muda o equilíbrio, add_estate_influence_modifier a
+## influência): tag -> [{estate, kind "loyalty"/"influence", desc, value, until}], until em `Eu4Effects.day`
+## (−1 = para sempre).
+var timed := {}
+
+
+## Estamentos do país a que o efeito se refere ("all" = todos).
+func targets(tag: String, id: String) -> Array:
+	if id == "all":
+		return (of.get(tag, []) as Array).duplicate()
+	return [id] if has(tag, id) else []
+
+
+func add_loyalty(tag: String, id: String, n: float) -> void:
+	for e in targets(tag, id):
+		loyalty[tag][e] = clampf(loyalty_of(tag, e) + n, 0.0, 100.0)
+	_refresh(tag)
+
+
+func add_timed(tag: String, id: String, kind: String, desc: String, value: float, days: int) -> void:
+	for e in targets(tag, id):
+		var l: Array = (timed.get(tag, []) as Array).filter(func(x): return not (x["estate"] == e and x["kind"] == kind and x["desc"] == desc))
+		l.append({"estate": e, "kind": kind, "desc": desc, "value": value, "until": _today() + days if days >= 0 else -1})
+		timed[tag] = l
+	_refresh(tag)
+
+
+func _today() -> int:
+	return eu4_effects.day if eu4_effects else 0
+
+
+func _live(x: Dictionary) -> bool:
+	return int(x["until"]) < 0 or int(x["until"]) > _today()
+
+
+func timed_sum(tag: String, id: String, kind: String) -> float:
+	var s := 0.0
+	for x in timed.get(tag, []):
+		if x["estate"] == id and x["kind"] == kind and _live(x):
+			s += float(x["value"])
+	return s
+
+
+## has_estate_loyalty_modifier / has_estate_influence_modifier = { estate modifier }.
+func has_timed(tag: String, id: String, kind: String, desc: String) -> bool:
+	for x in timed.get(tag, []):
+		if (x["estate"] == id or id == "any") and x["kind"] == kind and x["desc"] == desc and _live(x):
+			return true
+	return false
+
+
+## change_estate_land_share: o estamento ganha (da coroa) ou perde (para a coroa) `n`% das terras; "all" =
+## cada um. Se a coroa não tem o bastante, o que ela tem é dividido igualmente (APROXIMAÇÃO).
+func add_land(tag: String, id: String, n: float) -> void:
+	var ids := targets(tag, id)
+	if ids.is_empty() or not land.has(tag):
+		return
+	if n > 0.0:
+		n = minf(n, crown_land(tag) / ids.size())
+	for e in ids:
+		land[tag][e] = maxf(0.0, land_of(tag, e) + n)
+	_refresh(tag)
+
+
 # ------------------------------------------------------------------ valores
 func has(tag: String, id: String) -> bool:
 	return id in of.get(tag, [])
@@ -265,7 +330,7 @@ func influence(tag: String, id: String) -> float:
 		return 0.0
 	var per := float(Eu4Data.define("NCountry", "ESTATE_INFLUENCE_PER_DEV", 0.5)) * _num(defs[id], "influence_from_dev_modifier", 1.0)
 	var from_land := minf(land_of(tag, id) * per, float(Eu4Data.define("NCountry", "ESTATE_MAX_INFLUENCE_FROM_DEV", 100.0)))
-	return clampf(_influence_base(tag, id) + from_land, 0.0, 100.0)
+	return clampf(_influence_base(tag, id) + from_land + timed_sum(tag, id, "influence"), 0.0, 100.0)
 
 
 func equilibrium(tag: String, id: String) -> float:
@@ -283,6 +348,7 @@ func equilibrium(tag: String, id: String) -> float:
 	for p in privileges.get(tag, []):
 		if _estate_of_privilege(p) == id:
 			v += _num(privs[p], "loyalty", 0.0) * 100.0
+	v += timed_sum(tag, id, "loyalty")
 	_eq_cache[key] = clampf(v, 0.0, 100.0)
 	return _eq_cache[key]
 
@@ -519,31 +585,45 @@ func _on_day() -> void:
 	for t in of:
 		if t == power.player or _slot(t) != _month % 12 or GameClock.spread_day(t, "est") != clock.day:
 			continue
-		for id in of[t]:
-			_base_cache.erase("%s|%s" % [t, id])
-			_eq_cache.erase("%s|%s" % [t, id])
-		_eff[t] = _compute(t)
+		clock.steps([_refresh_ai.bind(t)])
+
+
+func _refresh_ai(t: String) -> void:
+	for id in of.get(t, []):
+		_base_cache.erase("%s|%s" % [t, id])
+		_eq_cache.erase("%s|%s" % [t, id])
+	_eff[t] = _compute(t)
 
 
 func _on_month() -> void:
 	_month += 1
+	clock.each(of.keys(), _month_of)       # um país por vez, pela fila do relógio
+
+
+func _month_of(t: String) -> void:
+	if not of.has(t):
+		return
+	if timed.has(t):                  # modificadores com prazo que acabaram
+		var left: Array = (timed[t] as Array).filter(_live)
+		if left.size() != (timed[t] as Array).size():
+			timed[t] = left
+			_refresh(t)
 	var lo_rate := float(Eu4Data.define("NCountry", "ESTATE_LOYALTY_DECAY_BASE_MIN", 2.0))
 	var hi_rate := float(Eu4Data.define("NCountry", "ESTATE_LOYALTY_DECAY_BASE_MAX", 5.0))
-	for t in of:
-		var fresh: bool = t == power.player
-		if fresh:
-			for id in of[t]:
-				_base_cache.erase("%s|%s" % [t, id])
-				_eq_cache.erase("%s|%s" % [t, id])
+	var fresh: bool = t == power.player
+	if fresh:
 		for id in of[t]:
-			var cur := loyalty_of(t, id)
-			var eq := equilibrium(t, id)
-			var diff := eq - cur
-			if absf(diff) < 0.001:
-				continue
-			var rate := lerpf(lo_rate, hi_rate, clampf(absf(diff) / 50.0, 0.0, 1.0)) / 12.0
-			loyalty[t][id] = cur + clampf(diff, -rate, rate)
-		if fresh or not _eff.has(t):
-			_eff[t] = _compute(t)
-		if t == power.player:
-			changed.emit(t)
+			_base_cache.erase("%s|%s" % [t, id])
+			_eq_cache.erase("%s|%s" % [t, id])
+	for id in of[t]:
+		var cur := loyalty_of(t, id)
+		var eq := equilibrium(t, id)
+		var diff := eq - cur
+		if absf(diff) < 0.001:
+			continue
+		var rate := lerpf(lo_rate, hi_rate, clampf(absf(diff) / 50.0, 0.0, 1.0)) / 12.0
+		loyalty[t][id] = cur + clampf(diff, -rate, rate)
+	if fresh or not _eff.has(t):
+		_eff[t] = _compute(t)
+	if t == power.player:
+		changed.emit(t)

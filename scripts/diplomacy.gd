@@ -33,6 +33,9 @@ const CB_NAMES := {"cb_conquest": "conquista", "cb_border_war": "guerra de front
 		"cb_crusade": "cruzada", "cb_holy_war": "guerra santa", "cb_restore_personal_union": "união pessoal"}
 
 
+signal released(sub: String, kind: String)      # um súdito ficou livre
+
+
 func setup(m: MapView) -> void:
 	map = m
 	relations = map.diplomacy
@@ -83,6 +86,15 @@ func add_relation(type: String, a: String, b: String) -> void:
 	_changed()
 
 
+## `b` vira súdito de `a` do tipo `kind` ("union", "tributary_state", "march"...), como nas relações de 1444.
+func add_subject(kind: String, a: String, b: String) -> void:
+	var type := kind if kind in SUBJECT_TYPES else "dependency"
+	relations.append({"type": type, "first": a, "second": b, "subject_type": kind})
+	_overlord[b] = [a, kind]
+	_add(_subjects, a, [b, kind])
+	_changed()
+
+
 ## Desfaz a relação (nos dois sentidos para aliança e casamento; a garantia é de `a` para `b`).
 func remove_relation(type: String, a: String, b: String) -> void:
 	relations = relations.filter(func(r): return not (r["type"] == type and ((r["first"] == a and r["second"] == b) \
@@ -105,11 +117,13 @@ func release(sub: String) -> void:
 	if not _overlord.has(sub):
 		return
 	var ov: String = _overlord[sub][0]
+	var was := str(_overlord[sub][1])
 	_overlord.erase(sub)
 	_subjects[ov] = _subjects.get(ov, []).filter(func(x): return x[0] != sub)
 	relations = relations.filter(func(r): return not (r["second"] == sub and r["first"] == ov
 			and not (r["type"] in ["alliance", "royal_marriage", "guarantee"])))
 	_changed()
+	released.emit(sub, was)
 
 
 func _changed() -> void:

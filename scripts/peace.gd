@@ -2,10 +2,10 @@ class_name Peace
 extends RefCounted
 ## Tratados de paz pelo placar da guerra, regras do EU4 (constantes do bloco NDiplomacy do
 ## common/defines.lua, em `map.diplomacy_data.defines`):
-##  - Termos (`options`): tomar província (desenvolvimento × PEACE_COST_DEMAND_PROVINCE 0,8;
-##    × 1,1 se quem recebe não a ocupa — PEACE_COST_DEMAND_NON_OCCUPIED_PROVINCE_MULT; × 1,2 se for a
-##    capital; × peace_cost_factor do objetivo de guerra quando a província está nos allowed_provinces
-##    dele), vassalizar (desenvolvimento do país × PEACE_COST_BECOME_VASSAL 0,8), ouro (cada
+##  - Termos: tomar província (valor da província, `province_value`, × PEACE_COST_DEMAND_PROVINCE 0,8;
+##    × 1,1 se quem recebe não a ocupa — PEACE_COST_DEMAND_NON_OCCUPIED_PROVINCE_MULT; × peace_cost_factor do
+##    objetivo de guerra quando a província está nos allowed_provinces dele), vassalizar (Σ dos valores ×
+##    PEACE_COST_BECOME_VASSAL 0,8), os de `treaties`, ouro (cada
 ##    "empréstimo" do tamanho dos do país que paga custa PEACE_COST_GOLD_STEP 5, até
 ##    PEACE_COST_GOLD_MAX 5) e conceder derrota (PEACE_COST_CONCEDE 10, +10 de prestígio).
 ##  - Dá para pedir província ocupada pelo seu lado, vizinha das suas terras ou onde você tem núcleo
@@ -24,6 +24,7 @@ extends RefCounted
 ##    ≤ 10 − PEACE_COALITION_FACTOR (30). Tomar províncias gera expansão agressiva (`Coalition`).
 
 signal offered(deal: Dictionary)        # proposta da IA para o jogador
+var unions: Unions                     # main.gd define
 signal signed(deal: Dictionary)
 
 var map: MapView
@@ -37,6 +38,7 @@ var prestige: Prestige
 var cbs: CasusBelli
 var coalition: Coalition          # main.gd define (expansão agressiva ao assinar)
 var war_exhaustion: WarExhaustion
+var mind: AIMind                     # main.gd define (entusiasmo de guerra)
 var rivals: Rivals                   # main.gd define (interesse em anular tratados)
 var country_maker: CountryMaker      # main.gd define (libertar países anexados) # main.gd define (a IA cansada aceita paz mais fácil)
 var _defs := {}
@@ -92,17 +94,130 @@ func is_full_peace(w: Dictionary, a: String, b: String) -> bool:
 
 
 # ------------------------------------------------------------------ termos e custos
+## Valor da província na paz (wiki do EU4, Warfare#Province cost): (5 + desenvolvimento até 30 + 0,2 × poder
+## comercial básico, + 20% de 5 + desenvolvimento se é capital) × 1,2 com manufatura × (1 − 33% × autonomia) ×
+## (1 − 1% a cada 15 de desenvolvimento do dono, até 33%) × modificadores de quem recebe. Cada termo multiplica este
+## valor (0,8 tomar/devolver/libertar, 0,4 renunciar/soltar súdito). APROXIMAÇÃO: sem grandes projetos, colônias e
+## eficiência administrativa (não existem).
+const PROV_BASE := 5.0
+const PROV_DEV_CAP := 30.0
+
+
+func province_value(pid: int, receiver := "") -> float:
+	var p: Dictionary = map.provinces[pid]
+	var dev := float(p["development"])
+	var tp := float(economy.trade.base_power.get(pid, 0.0)) if economy.trade else 0.0
+	var v := PROV_BASE + minf(PROV_DEV_CAP, dev) + 0.2 * tp
+	var o := str(p.get("owner", ""))
+	if int(map.countries.get(o, {}).get("capital", -1)) == pid:
+		v += (_d("PEACE_COST_DEMAND_CAPITAL_MULT", 1.2) - 1.0) * (PROV_BASE + dev)
+	for b in p.get("buildings", []):
+		if map.buildings.get(b, {}).has("goods"):
+			v *= 1.2
+	v *= 1.0 - _d("AUTONOMY_WARSCORE_COST_MODIFIER", 0.33) * clampf(float(p.get("local_autonomy", 0.0)) / 100.0, 0.0, 1.0)
+	v *= 1.0 - minf(0.33, economy.development(o) / 1500.0)
+	if receiver != "":
+		v *= maxf(0.1, 1.0 + power.modifier(receiver, "province_warscore_cost"))
+		var rr := str(map.countries.get(receiver, {}).get("religion", ""))
+		if str(p.get("religion", "")) != rr:
+			v *= maxf(0.1, 1.0 + power.modifier(receiver, "warscore_cost_vs_other_religion"))
+	return v
+
+
+func country_value(tag: String, receiver := "") -> float:
+	var v := 0.0
+	for p in map.provinces_of(tag):
+		v += province_value(int(p["id"]), receiver)
+	return v
+
+
 ## Custo (placar) de tomar a província `pid` para `receiver` na guerra `w`.
 func province_cost(w: Dictionary, pid: int, receiver: String) -> float:
-	var p: Dictionary = map.provinces[pid]
-	var c := float(p["development"]) * _d("PEACE_COST_DEMAND_PROVINCE", 0.8)
-	var rside := side_of(w, receiver)
-	if not (war.controller.get(pid, "") in w.get(rside, [])):
+	var c := province_value(pid, receiver) * _d("PEACE_COST_DEMAND_PROVINCE", 0.8)
+	if not (war.controller.get(pid, "") in w.get(side_of(w, receiver), [])):
 		c *= _d("PEACE_COST_DEMAND_NON_OCCUPIED_PROVINCE_MULT", 1.1)
-	if int(map.countries.get(p["owner"], {}).get("capital", -1)) == pid:
-		c *= _d("PEACE_COST_DEMAND_CAPITAL_MULT", 1.2)
-	var f := _goal_factor(w, pid, receiver)
-	return c * f
+	elif int(w.get("goal_pid", -1)) == pid and str(cbs.goals.get(w.get("war_goal", ""), {}).get("type", "")) != "take_capital":
+		c *= _d("WARGOAL_PEACE_FRACTION", 0.66)        # a província do objetivo, ocupada, sai por um terço menos
+	return c * _goal_factor(w, pid, receiver)
+
+
+# ------------------------------------------------------------------ o que o casus belli permite
+## Bloco (attacker/defender) do objetivo de guerra que vale para `receiver`, só se ele negocia com o líder do
+## outro lado (em paz separada não há casus belli).
+func _goal_block(w: Dictionary, receiver: String, giver: String) -> Array:
+	var gid := str(w.get("war_goal", ""))
+	if gid == "" or cbs == null or not cbs.goals.has(gid) or leader(w, side_of(w, giver)) != giver:
+		return []
+	return cbs.goals[gid].get("attacker" if receiver in w["attackers"] else "defender", [])
+
+
+## O termo `opt` (po_demand_provinces, po_become_vassal...) está nas peace_options do objetivo?
+func has_option(w: Dictionary, receiver: String, giver: String, opt: String) -> bool:
+	for kv in _goal_block(w, receiver, giver):
+		if kv[0] == "peace_options" and kv[1] is Array:
+			for x in kv[1]:
+				if str(x[1]) == opt or str(x[0]) == opt:
+					return true
+	return false
+
+
+## Exigências injustificadas (wiki do EU4, Warfare#Unjustified demands): tomar ou devolver província, soltar súdito,
+## libertar país e vassalizar, quando não fazem parte do objetivo de guerra, custam PS_DEMAND_NON_WARGOAL_PEACE
+## (2,5) pontos diplomáticos por desenvolvimento × (1 + unjustified_demands + all_power_cost − 33% se é de rival − 20%
+## com núcleo − 10% com reivindicação, só ao tomar). Ofertas (quem perde propõe) não custam nada.
+func dip_cost(deal: Dictionary) -> int:
+	var w: Dictionary = war.wars.get(int(deal["war"]), {})
+	if w.is_empty() or deal.get("offer", false):
+		return 0
+	var rec: String = deal["receiver"]
+	var giv: String = deal["giver"]
+	var c := 0.0
+	for pid in deal.get("provinces", []):
+		c += province_dip(w, int(pid), rec, giv)
+	for x in deal.get("return_cores", []):
+		c += term_dip(w, rec, giv, "po_return_cores", float(map.provinces[int(x[0])]["development"]))
+	for t in deal.get("release", []):
+		c += term_dip(w, rec, giv, "po_release_vassals", economy.development(str(t)))
+	for t in deal.get("release_nations", {}):
+		for pid in deal["release_nations"][t]:
+			c += term_dip(w, rec, giv, "po_release_annexed", float(map.provinces[int(pid)]["development"]))
+	if deal.get("vassal", false):
+		c += vassal_dip(w, rec, giv)
+	return ceili(c - 0.001)
+
+
+func province_dip(w: Dictionary, pid: int, rec: String, giv: String) -> float:
+	var p: Dictionary = map.provinces[pid]
+	if has_option(w, rec, giv, "po_demand_provinces") and _allowed(w, pid, rec):
+		return 0.0
+	var f := 0.0
+	if rivals and rivals.is_rival(rec, str(p.get("owner", ""))):
+		f -= 0.33
+	if rec in p.get("cores", []):
+		f += _d("CORE_PEACE_COST_DIP_FRACTION", -0.2)
+	elif rec in p.get("claims", []):
+		f += _d("CLAIM_PEACE_COST_DIP_FRACTION", -0.1)
+	return minf(float(Eu4Data.define("NCountry", "PS_DEMAND_NON_WARGOAL_PROVINCE", 50)), _dip(rec, float(p["development"]), f))
+
+
+func vassal_dip(w: Dictionary, rec: String, giv: String) -> float:
+	if has_option(w, rec, giv, "po_subjugate_vassal"):
+		return 0.0
+	return minf(200.0, term_dip(w, rec, giv, "po_become_vassal", economy.development(giv)))     # teto da wiki
+
+
+func term_dip(w: Dictionary, rec: String, giv: String, opt: String, dev: float) -> float:
+	return 0.0 if has_option(w, rec, giv, opt) else _dip(rec, dev, 0.0)
+
+
+func _dip(rec: String, dev: float, f: float) -> float:
+	return dev * float(Eu4Data.define("NCountry", "PS_DEMAND_NON_WARGOAL_PEACE", 2.0)) \
+			* maxf(0.0, 1.0 + f + power.power_cost(rec, "unjustified_demands"))
+
+
+func can_pay(deal: Dictionary) -> bool:
+	var c := dip_cost(deal)
+	return c <= 0 or power.points(deal["receiver"], "dip") >= c
 
 
 ## peace_cost_factor do objetivo de guerra se a província está nos allowed_provinces dele.
@@ -120,20 +235,26 @@ func _goal_value(w: Dictionary, pid: int, receiver: String, key: String, unrestr
 	var gid: String = w.get("war_goal", "")
 	if gid == "" or cbs == null or not cbs.goals.has(gid):
 		return 1.0
-	var block_name := "attacker" if receiver in w["attackers"] else "defender"
-	var block: Array = cbs.goals[gid].get(block_name, [])
-	var factor := 1.0
-	var allowed: Array = []
-	for it in block:
-		if it[0] == key and str(it[1]).is_valid_float():
-			factor = float(it[1])
-		elif it[0] == "allowed_provinces" and it[1] is Array:
-			allowed = it[1]
-	if allowed.is_empty():
+	var block: Array = cbs.goals[gid].get("attacker" if receiver in w["attackers"] else "defender", [])
+	var v: Variant = Estates.tget(block, key)
+	var factor := float(str(v)) if v != null and str(v).is_valid_float() else 1.0
+	var allowed: Variant = Estates.tget(block, "allowed_provinces")
+	if not (allowed is Array) or allowed.is_empty():
 		return factor if unrestricted else 1.0
-	var root := leader(w, "attackers") if block_name == "attacker" else leader(w, "defenders")
-	var from := leader(w, "defenders") if block_name == "attacker" else leader(w, "attackers")
-	return factor if cbs.check_province(allowed, pid, root, from) == true else 1.0
+	return factor if factor == 1.0 or _allowed(w, pid, receiver) else 1.0
+
+
+## A província está nas allowed_provinces do objetivo para quem recebe? (sem lista, todas)
+func _allowed(w: Dictionary, pid: int, receiver: String) -> bool:
+	var gid := str(w.get("war_goal", ""))
+	if gid == "" or cbs == null or not cbs.goals.has(gid):
+		return false
+	var att: bool = receiver in w["attackers"]
+	var allowed: Variant = Estates.tget(cbs.goals[gid].get("attacker" if att else "defender", []), "allowed_provinces")
+	if not (allowed is Array) or allowed.is_empty():
+		return true
+	# ROOT é sempre o líder atacante e FROM o defensor (take_claim: o bloco do defensor usa is_claim = FROM)
+	return cbs.check_province(allowed, pid, leader(w, "attackers"), leader(w, "defenders")) == true
 
 
 ## Províncias que `receiver` pode pedir de `giver` (e do bloco dele).
@@ -155,7 +276,10 @@ func demandable(w: Dictionary, receiver: String, giver: String) -> Array:
 						break
 			if ok:
 				out.append(pid)
-	out.sort_custom(func(a, b): return province_cost(w, a, receiver) > province_cost(w, b, receiver))
+	var val := {}                        # uma vez por província: o custo é caro de calcular na ordenação
+	for pid in out:
+		val[pid] = province_cost(w, pid, receiver)
+	out.sort_custom(func(a, b): return val[a] > val[b])
 	return out
 
 
@@ -182,7 +306,7 @@ func returnable(w: Dictionary, receiver: String, giver: String) -> Array:
 
 
 func return_cost(pid: int) -> float:
-	return float(map.provinces[pid]["development"]) * _d("PEACE_COST_RETURN_CORE", 0.8)
+	return province_value(pid) * _d("PEACE_COST_RETURN_CORE", 0.8)
 
 
 ## Renunciar aos núcleos (GIVE_UP_CORES, REVOKE_CORE_TOOLTIP): quem entrega perde os núcleos que tem nas
@@ -190,8 +314,9 @@ func return_cost(pid: int) -> float:
 ## PO_REVOKE_CORES_PRESTIGE (0,1) por desenvolvimento.
 func revocable(receiver: String, giver: String) -> Array:
 	var out := []
-	for p in map.provinces_of(receiver):
-		if giver in p.get("cores", []):
+	var cul := str(map.countries.get(giver, {}).get("primary_culture", ""))
+	for p in map.provinces_of(receiver):           # não nas províncias da cultura principal de quem entrega
+		if giver in p.get("cores", []) and str(p.get("culture", "")) != cul:
 			out.append(int(p["id"]))
 	return out
 
@@ -199,7 +324,7 @@ func revocable(receiver: String, giver: String) -> Array:
 func revoke_cost(receiver: String, giver: String) -> float:
 	var c := 0.0
 	for pid in revocable(receiver, giver):
-		c += float(map.provinces[pid]["development"]) * _d("PEACE_COST_REVOKE_CORE", 0.4)
+		c += province_value(pid) * _d("PEACE_COST_REVOKE_CORE", 0.4)
 	return c
 
 
@@ -222,7 +347,7 @@ func releasable(giver: String) -> Array:
 
 
 func release_cost(sub: String) -> float:
-	return economy.development(sub) * _d("PEACE_COST_RELEASE_VASSAL", 0.4)
+	return country_value(sub) * _d("PEACE_COST_RELEASE_VASSAL", 0.4)
 
 
 ## Anular tratados (PEACE_ANNUL, ANNUL_TREATY_WITH): quem entrega rompe a aliança e as garantias com o
@@ -266,17 +391,119 @@ func releasable_nations(w: Dictionary, giver: String) -> Dictionary:
 func release_nation_cost(pids: Array) -> float:
 	var c := 0.0
 	for pid in pids:
-		c += float(map.provinces[int(pid)]["development"]) * _d("PEACE_COST_RELEASE_ANNEXED", 0.8)
+		c += province_value(int(pid)) * _d("PEACE_COST_RELEASE_ANNEXED", 0.8)
 	return c
 
 
-func vassal_cost(giver: String) -> float:
-	return minf(100.0, economy.development(giver) * _d("PEACE_COST_BECOME_VASSAL", 0.8))
+## Custo de tornar `giver` vassalo: 0,8 × o valor do país; acima de 100 não dá para pedir, salvo com o casus belli de
+## subjugação (PEACE_COST_SUBJUGATE, no máximo 90).
+func vassal_cost(giver: String, w := {}, receiver := "") -> float:
+	var c := country_value(giver, receiver) * _d("PEACE_COST_BECOME_VASSAL", 0.8)
+	if not w.is_empty() and has_option(w, receiver, giver, "po_subjugate_vassal"):
+		return minf(_d("PEACE_COST_SUBJUGATE", 90), c)
+	return c
 
 
 func can_vassalize(w: Dictionary, receiver: String, giver: String) -> bool:
-	return diplomacy.overlord(giver).is_empty() and not diplomacy.overlord(receiver).size() > 0 \
+	return _can_subject(w, receiver, giver) and vassal_cost(giver, w, receiver) <= 100.0
+
+
+func _can_subject(w: Dictionary, receiver: String, giver: String) -> bool:
+	return diplomacy.overlord(giver).is_empty() and diplomacy.overlord(receiver).is_empty() \
 			and giver != leader(w, side_of(w, receiver))
+
+
+## Os outros tratados: {id: [custo, prestígio]} dos que `receiver` pode pedir de `giver`.
+##  - claims: desistir das reivindicações nas terras de quem recebe (também os súditos de quem entrega);
+##  - reparations: reparações de guerra (`Economy.reparations`); trade: transferir poder comercial (`Trade.transfers`);
+##  - religion: adotar a religião de quem recebe (mesmo grupo religioso), no país e na capital;
+##  - union: união pessoal, só com o casus belli que a permite, entre monarquias;
+##  - tributary: estado tributário, só para o imperador celestial, hordas ou com o casus belli próprio.
+func treaties(w: Dictionary, receiver: String, giver: String) -> Dictionary:
+	var out := {}
+	var dev := economy.development(giver)
+	if not _claims_of(receiver, giver).is_empty():
+		out["claims"] = [_d("PEACE_COST_GIVE_UP_CLAIM", 20), _d("PO_GIVE_UP_CLAIM_PRESTIGE", 2)]
+	if not economy.reparations.has(giver):
+		out["reparations"] = [_d("PEACE_COST_WAR_REPARATIONS", 10), _d("PO_WAR_REPARATIONS_PRESTIGE", 2)]
+	if economy.trade and not economy.trade.transfers.has(giver):
+		for i in economy.trade.node_power.size():
+			if economy.trade.node_power[i].has(giver) and economy.trade.node_power[i].has(receiver):
+				out["trade"] = [_d("PEACE_COST_TRADE_POWER", 30), _d("PO_TRADE_POWER_PRESTIGE", 2)]
+				break
+	var rr := str(map.countries.get(receiver, {}).get("religion", ""))
+	var gr := str(map.countries.get(giver, {}).get("religion", ""))
+	if rr != gr and map.religions.has(rr) and map.religions.has(gr) and map.religions[rr]["group"] == map.religions[gr]["group"] \
+			and diplomacy.overlord(giver).is_empty():
+		out["religion"] = [country_value(giver, receiver) * _d("PEACE_COST_CONVERSION", 0.8), _d("PO_CHANGE_RELIGION_PRESTIGE", 5)]
+	if _can_subject(w, receiver, giver):
+		if has_option(w, receiver, giver, "po_form_personal_union") and _monarchy(receiver) and _monarchy(giver):
+			out["union"] = [_d("PEACE_COST_UNION", 60) * _treaty_factor(w, receiver), dev * _d("PO_FORM_PU_PRESTIGE", 0.25)]
+		if map.celestial_emperor == receiver or "steppe_horde" in map.countries.get(receiver, {}).get("reforms", []) \
+				or has_option(w, receiver, giver, "po_become_tributary_state"):
+			out["tributary"] = [country_value(giver, receiver) * _d("PEACE_COST_BECOME_VASSAL", 0.8), dev * _d("PO_BECOME_VASSAL_PRESTIGE", 0.25)]
+	var sc := _contested(w, receiver, giver)
+	if sc != "":                                # guerra de sucessão: a união em disputa passa para quem vence
+		out["union"] = [_d("PEACE_COST_UNION", 60) * _treaty_factor(w, receiver), economy.development(sc) * _d("PO_FORM_PU_PRESTIGE", 0.25)]
+	for k in out.keys():
+		if float(out[k][0]) > 100.0:            # termo que passa de 100% sozinho não dá para pedir
+			out.erase(k)
+	return out
+
+
+## Sócio menor disputado na guerra de sucessão, se `receiver` é quem a declarou e `giver` o suserano atual ("" = nenhum).
+func _contested(w: Dictionary, receiver: String, giver: String) -> String:
+	var t := str(w.get("succession", ""))
+	if t == "" or leader(w, "attackers") != receiver or leader(w, "defenders") != giver:
+		return ""
+	var ov := diplomacy.overlord(t)
+	return t if not ov.is_empty() and str(ov[0]) == giver and map.owns_any(t) else ""
+
+
+## peace_cost_factor do objetivo de guerra também nos tratados (reivindicar o trono: 60 × 1,4 = 84%).
+func _treaty_factor(w: Dictionary, receiver: String) -> float:
+	var gid := str(w.get("war_goal", ""))
+	if cbs == null or not cbs.goals.has(gid):
+		return 1.0
+	var v: Variant = Estates.tget(cbs.goals[gid].get("attacker" if receiver in w["attackers"] else "defender", []), "peace_cost_factor")
+	return float(str(v)) if v != null and str(v).is_valid_float() else 1.0
+
+
+const TREATIES := ["claims", "reparations", "trade", "religion", "union", "tributary"]
+
+
+static func treaty_name(k: String) -> String:
+	match k:
+		"claims":
+			return Loc.s("Desistir das reivindicações", "Give up claims")
+		"reparations":
+			return Loc.s("Reparações de guerra", "War reparations")
+		"trade":
+			return Loc.s("Transferir poder comercial", "Transfer trade power")
+		"religion":
+			return Loc.s("Impor a religião do vencedor", "Force religion")
+		"union":
+			return Loc.s("União pessoal", "Personal union")
+		"tributary":
+			return Loc.s("Estado tributário", "Tributary state")
+	return k
+
+
+func _monarchy(tag: String) -> bool:
+	return str(map.countries.get(tag, {}).get("government", "")) == "monarchy"
+
+
+## [[pid, país]] das reivindicações de `giver` e dos súditos dele nas terras de `receiver`.
+func _claims_of(receiver: String, giver: String) -> Array:
+	var who := [giver]
+	for sv in diplomacy.subjects(giver):
+		who.append(str(sv[0]))
+	var out := []
+	for p in map.provinces_of(receiver):
+		for t in p.get("claims", []):
+			if t in who:
+				out.append([int(p["id"]), t])
+	return out
 
 
 func gold_amount(giver: String, steps: int) -> float:
@@ -292,7 +519,12 @@ func cost(deal: Dictionary) -> float:
 	for pid in deal.get("provinces", []):
 		c += province_cost(w, int(pid), deal["receiver"])
 	if deal.get("vassal", false):
-		c += vassal_cost(deal["giver"])
+		c += vassal_cost(deal["giver"], w, deal["receiver"])
+	if TREATIES.any(func(k): return deal.get(k, false)):
+		var tr := treaties(w, deal["receiver"], deal["giver"])
+		for k in TREATIES:
+			if deal.get(k, false) and tr.has(k):
+				c += float(tr[k][0])
 	c += float(deal.get("gold", 0)) * _d("PEACE_COST_GOLD_STEP", 5)
 	if deal.get("concede", false):
 		c += _d("PEACE_COST_CONCEDE", 10)
@@ -325,6 +557,11 @@ func prestige_gain(deal: Dictionary) -> float:
 	g += deal.get("annul", []).size() * _d("PO_ANNUL_TREATY_PRESTIGE", 1)
 	for t in deal.get("release_nations", {}):
 		g += deal["release_nations"][t].size() * _d("PO_RELEASE_ANNEXED_PRESTIGE", 0.25)
+	if TREATIES.any(func(k): return deal.get(k, false)):
+		var tr := treaties(war.wars.get(int(deal["war"]), {}), deal["receiver"], deal["giver"])
+		for k in TREATIES:
+			if deal.get(k, false) and tr.has(k):
+				g += float(tr[k][1])
 	return minf(g, _d("MAX_PEACE_TREATY_PRESTIGE", 100))
 
 
@@ -338,20 +575,33 @@ func accepts(deal: Dictionary, asker: String) -> bool:
 	if c <= 0.0:                                          # paz branca (a coalizão resiste mais)
 		var coal := _d("PEACE_COALITION_FACTOR", 30) if w.get("coalition", false) and other in w["attackers"] else 0.0
 		return war.score_for(w, other) <= 10.0 - coal + exhaustion_will(other)
-	if deal["receiver"] == asker:                         # exigência
-		return c <= war.score_for(w, asker) + 0.001
+	if deal["receiver"] == asker:                         # exigência (a IA recusa tudo com menos de 10 de placar)
+		if war.score_for(w, asker) < 10.0 or not can_pay(deal):
+			return false
+		return c <= demand_limit(w, asker, other) + 0.001
 	return c + 0.001 + exhaustion_will(other) >= war.score_for(w, other)   # oferta: o que recebem paga o placar deles
 
 
-## Vontade de paz da IA pelo cansaço de guerra (NAI): cansaço × PEACE_WAR_EXHAUSTION_FACTOR (1) +
-## o que passa de PEACE_HIGH_WAR_EXHAUSTION_THRESHOLD (10) × PEACE_HIGH_WAR_EXHAUSTION_FACTOR (2).
-## APROXIMAÇÃO: no EU4 isso é uma parcela da aceitação somada a outras (tempo, direção da guerra,
-## forças...); aqui só relaxa o placar exigido para a paz branca e para as ofertas.
+## Vontade de paz da IA: o contrário do entusiasmo de guerra (`AIMind.enthusiasm`) × WILL_WEIGHT. Quem quer continuar
+## aceita menos; quem quer sair aceita paz branca e ofertas piores. APROXIMAÇÃO: no EU4 as parcelas entram direto na
+## aceitação.
+const WILL_WEIGHT := 0.2
+
+
 func exhaustion_will(tag: String) -> float:
-	if war_exhaustion == null:
+	if mind == null or tag == power.player:
 		return 0.0
-	var we := war_exhaustion.of(tag)
-	return we * float(Eu4Data.define("NAI", "PEACE_WAR_EXHAUSTION_FACTOR", 1.0)) 			+ maxf(0.0, we - float(Eu4Data.define("NAI", "PEACE_HIGH_WAR_EXHAUSTION_THRESHOLD", 10.0))) 			* float(Eu4Data.define("NAI", "PEACE_HIGH_WAR_EXHAUSTION_FACTOR", 2.0))
+	for w in war.wars_of(tag):
+		return -mind.enthusiasm(w, tag) * WILL_WEIGHT
+	return 0.0
+
+
+## Até quanto de placar `other` cede a `asker`: o placar dele, menos o que o entusiasmo de `other` segura (nada com 100).
+func demand_limit(w: Dictionary, asker: String, other: String) -> float:
+	var sc := war.score_for(w, asker)
+	if sc >= 100.0:
+		return 100.0
+	return sc + minf(0.0, exhaustion_will(other))
 
 
 # ------------------------------------------------------------------ assinar
@@ -362,6 +612,12 @@ func sign(deal: Dictionary) -> void:
 	var rec: String = deal["receiver"]
 	var giv: String = deal["giver"]
 	var c := cost(deal)
+	var dip := dip_cost(deal)
+	if dip > 0 and power.state.has(rec):
+		power.state[rec]["points"]["dip"] = maxi(0, power.points(rec, "dip") - dip)
+		power.notify(rec)
+	var gain := prestige_gain(deal)       # antes de as províncias mudarem de dono
+	var claims := _claims_of(rec, giv) if deal.get("claims", false) else []
 	if coalition:
 		coalition.apply_deal(deal)
 	var losers := {}
@@ -375,6 +631,7 @@ func sign(deal: Dictionary) -> void:
 		losers[p["owner"]] = true
 		war.controller.erase(int(rc[0]))
 		map.set_owner_of(int(rc[0]), str(rc[1]))
+		_drop_core(giv, int(rc[0]))
 	if deal.get("revoke", false):
 		for pid in revocable(rec, giv):
 			(map.provinces[pid]["cores"] as Array).erase(giv)
@@ -390,6 +647,10 @@ func sign(deal: Dictionary) -> void:
 			war.controller.erase(int(pid))
 		if country_maker:
 			country_maker.create(str(t), pids)
+			for pid in pids:
+				_drop_core(giv, int(pid))
+			war.add_truce(str(t), rec, 15.0)          # o país libertado tem 15 anos de trégua com os dois
+			war.add_truce(str(t), giv, 15.0)
 	for t in deal.get("annul", []):
 		var o := str(t)
 		if o in diplomacy.allies(giv):
@@ -401,6 +662,32 @@ func sign(deal: Dictionary) -> void:
 		war.add_annul(giv, o, _d("ANNUL_TREATIES_YEARS", 10))
 	if deal.get("vassal", false):
 		diplomacy.add_relation("vassal", rec, giv)
+	elif deal.get("union", false):
+		var jr := _contested(w, rec, giv)
+		if jr == "":
+			jr = giv
+		if unions:
+			unions.unite(rec, jr)
+			unions._opinion(jr, rec, "they_force_unioned_us", -100.0)
+		else:
+			diplomacy.add_subject("union", rec, jr)
+		if power.succession:
+			power.succession._sync(rec)               # o sócio menor recebe o governante do maior
+	elif deal.get("tributary", false):
+		diplomacy.add_subject("tributary_state", rec, giv)
+	for x in claims:
+		if power.espionage:
+			power.espionage.remove_claim(x[1], x[0])
+	if deal.get("reparations", false):
+		economy.reparations[giv] = [rec, _in_years(_d("WAR_REPARATIONS_YEARS", 10))]
+	if deal.get("religion", false):
+		var rr := str(map.countries[rec].get("religion", ""))
+		map.countries[giv]["religion"] = rr
+		var gcap := int(map.countries[giv].get("capital", -1))
+		if gcap >= 0 and map.provinces[gcap]["owner"] == giv:
+			map.set_religion_of(gcap, rr)
+		if power.religion:
+			power.religion._unity.erase(giv)
 	# guerra de independência: o súdito que vence a paz fica livre (o suserano aceitou os termos)
 	if not diplomacy.overlord(rec).is_empty() and diplomacy.overlord(rec)[0] == giv and war.is_independence(rec, giv):
 		diplomacy.release(rec)
@@ -409,7 +696,7 @@ func sign(deal: Dictionary) -> void:
 		economy.treasury[giv] = economy.money(giv) - g
 		economy.treasury[rec] = economy.money(rec) + g
 	if prestige:
-		prestige.add(rec, prestige_gain(deal))
+		prestige.add(rec, gain)
 		if deal.get("concede", false):
 			prestige.add(giv, -_d("PO_CONCEDE_DEFEAT_PRESTIGE", 10))
 	# fim da guerra (ou paz separada)
@@ -418,18 +705,34 @@ func sign(deal: Dictionary) -> void:
 	if not full and not (giv in leaving):
 		leaving.append(giv)
 	var years := _d("TRUCE_YEARS", 5) + _d("SCALED_TRUCE_YEARS", 10) * clampf(c / 100.0, 0.0, 1.0)
+	if deal.get("concede", false):
+		years += 1.0                                  # conceder derrota: um ano a mais de trégua
 	war.add_truce(rec, giv, years)
+	if deal.get("trade", false) and economy.trade:
+		economy.trade.transfers[giv] = [rec, _in_years(years)]
 	if full:
 		war.end_war(int(w["id"]))
 	else:
 		war.leave_war(int(w["id"]), leaving)
 	for t in losers:
 		if map.provinces_of(t).is_empty():
-			_annexed(t)
+			_annexed(t, rec)
 	economy._recount()
 	power.invalidate(rec)
 	power.invalidate(giv)
 	signed.emit(deal)
+
+
+func _in_years(y: float) -> int:
+	var m := clock.year * 12 + clock.month - 1 + roundi(y * 12.0)
+	return (m / 12) * 10000 + (m % 12 + 1) * 100 + clock.day
+
+
+## Devolver um núcleo ou libertar um país tira o núcleo de quem perde, fora da cultura principal dele.
+func _drop_core(tag: String, pid: int) -> void:
+	var p: Dictionary = map.provinces[pid]
+	if tag in p.get("cores", []) and str(p.get("culture", "")) != str(map.countries.get(tag, {}).get("primary_culture", "")):
+		(p["cores"] as Array).erase(tag)
 
 
 func _fix_capital(tag: String) -> void:
@@ -447,8 +750,16 @@ func _fix_capital(tag: String) -> void:
 		c["capital"] = best
 
 
-## País sem províncias: sai das guerras e os exércitos somem.
-func _annexed(tag: String) -> void:
+## País sem províncias: sai das guerras e os exércitos somem. Os súditos passam a quem o anexou (`by`), salvo os
+## sócios menores de união pessoal, que ficam livres.
+func _annexed(tag: String, by := "") -> void:
+	for sv in diplomacy.subjects(tag).duplicate():
+		diplomacy.release(str(sv[0]))
+		if by != "" and str(sv[0]) != by and str(sv[1]) != "union" and diplomacy.overlord(by).is_empty():
+			diplomacy.add_subject(str(sv[1]), by, str(sv[0]))
+	diplomacy.release(tag)
+	if power.espionage:
+		power.espionage.forget_claims(tag)
 	for a in army.armies_of(tag):
 		army.disband(int(a["id"]))
 	for w in war.wars.values().duplicate():
@@ -461,38 +772,44 @@ func _annexed(tag: String) -> void:
 ## o que ocupa e ouro até o placar; ao jogador é uma proposta (sinal `offered`), entre países da IA a
 ## paz é assinada. Guerra da IA empatada há 5 anos ou mais acaba em paz branca (10% por mês).
 func _on_month() -> void:
+	_asked = false
+	clock.each(war.wars.values(), _month_of)
+
+
+var _asked := false                    # uma proposta ao jogador por mês
+
+
+func _month_of(w: Dictionary) -> void:
 	var p := power.player
-	var asked := false
-	for w in war.wars.values().duplicate():
-		if not war.wars.has(int(w["id"])):
-			continue
-		var a := leader(w, "attackers")
-		var d := leader(w, "defenders")
-		if a == "" or d == "":
-			continue
-		var s := war.score(w)
-		var winner := a if s > 0.0 else d
-		var loser := d if s > 0.0 else a
-		var ws := absf(s)
-		var months := war.months_since_start(w)
-		if winner == p:
-			continue                                       # o jogador decide a própria paz
-		if ws < 25.0:
-			if loser != p and months >= 60 and _rng.randf() < 0.1:
-				war.white_peace(int(w["id"]))
-			continue
-		if months < 6 or _rng.randf() > 0.25:
-			continue
-		if loser == p and asked:
-			continue                                       # uma proposta ao jogador por mês
-		var deal := ai_deal(w, winner, loser, ws)
-		if cost(deal) <= 0.0:
-			continue
-		if loser == p:
-			asked = true
-			offered.emit(deal)
-		else:
-			self.sign(deal)                                # (sem self. seria a função sign() do Godot)
+	if not war.wars.has(int(w["id"])):
+		return
+	var a := leader(w, "attackers")
+	var d := leader(w, "defenders")
+	if a == "" or d == "":
+		return
+	var s := war.score(w)
+	var winner := a if s > 0.0 else d
+	var loser := d if s > 0.0 else a
+	var ws := absf(s)
+	var months := war.months_since_start(w)
+	if winner == p:
+		return                                       # o jogador decide a própria paz
+	if ws < 25.0:
+		if loser != p and months >= 60 and _rng.randf() < 0.1:
+			war.white_peace(int(w["id"]))
+		return
+	if months < 6 or _rng.randf() > 0.25:
+		return
+	if loser == p and _asked:
+		return                                       # uma proposta ao jogador por mês
+	var deal := ai_deal(w, winner, loser, ws if loser == p else demand_limit(w, winner, loser))
+	if cost(deal) <= 0.0:
+		return
+	if loser == p:
+		_asked = true
+		offered.emit(deal)
+	else:
+		self.sign(deal)                                # (sem self. seria a função sign() do Godot)
 
 
 ## Acordo da IA vencedora até o placar `score`, pelo desejo de cada termo (constantes PEACE_TERMS_* do
@@ -514,7 +831,8 @@ func _on_month() -> void:
 func ai_deal(w: Dictionary, winner: String, loser: String, score: float) -> Dictionary:
 	var ws := side_of(w, winner)
 	var deal := {"war": int(w["id"]), "receiver": winner, "giver": loser, "provinces": [], "vassal": false, "gold": 0,
-			"concede": false, "return_cores": [], "revoke": false, "release": [], "annul": [], "release_nations": {}}
+			"concede": false, "return_cores": [], "revoke": false, "release": [], "annul": [], "release_nations": {},
+			"union": false, "tributary": false}
 	var base := _ai("PEACE_TERMS_BASE_SCORE", 10.0)
 	var cands := []                          # [desejo, custo, tipo, valor]
 	var mine := {}
@@ -564,6 +882,22 @@ func ai_deal(w: Dictionary, winner: String, loser: String, score: float) -> Dict
 		if not core:
 			d *= oe_mult
 		cands.append([d, province_cost(w, pid, winner), "province", pid])
+	var tr := treaties(w, winner, loser)
+	for x in [["union", "UNION", 1000.0], ["religion", "CHANGE_RELIGION", 100.0], ["tributary", "TRIBUTARY", 5.0]]:
+		if tr.has(x[0]) and (x[0] != "religion" or has_option(w, winner, loser, "po_change_religion")):
+			cands.append([base * _ai("PEACE_TERMS_%s_BASE_MULT" % x[1], x[2]), float(tr[x[0]][0]), "treaty", x[0]])
+	if mind and can_vassalize(w, winner, loser) and (mind.attitude_before_war(winner, loser) == "domineering" \
+			or has_option(w, winner, loser, "po_become_vassal") or has_option(w, winner, loser, "po_subjugate_vassal")):
+		cands.append([base * _ai("PEACE_TERMS_VASSAL_BASE_MULT", 500.0), vassal_cost(loser, w, winner), "vassal", true])
+	if tr.has("claims"):                 # desistir das reivindicações: só as permanentes interessam à IA
+		var perm := false
+		for x in _claims_of(winner, loser):
+			perm = perm or x[1] in map.provinces[x[0]].get("permanent_claims", [])
+		cands.append([base * (_ai("PEACE_TERMS_GIVE_UP_CLAIM_PERMANENT", 0.75) if perm else _ai("PEACE_TERMS_GIVE_UP_CLAIM", 0.0)),
+				float(tr["claims"][0]), "treaty", "claims"])
+	if tr.has("reparations") and float(economy.income(loser)["total"]) >= float(economy.income(winner)["total"]) \
+			* _ai("PEACE_TERMS_WAR_REPARATIONS_MIN_INCOME_RATIO", 0.5):
+		cands.append([base * _ai("PEACE_TERMS_WAR_REPARATIONS_BASE_MULT", 0.1), float(tr["reparations"][0]), "treaty", "reparations"])
 	var rv := revoke_cost(winner, loser)
 	if rv > 0.0:
 		cands.append([base * _ai("PEACE_TERMS_REVOKE_CORES_BASE_MULT", 1.0), rv, "revoke", true])
@@ -591,6 +925,7 @@ func ai_deal(w: Dictionary, winner: String, loser: String, score: float) -> Dict
 	var left := score
 	var min_score := _ai("PEACE_TERMS_MIN_SCORE", 1.0)
 	var used := {}                           # cada província num termo só
+	var dip := float(power.points(winner, "dip"))         # pontos para as exigências injustificadas
 	for c in cands:
 		if float(c[0]) < min_score:
 			continue
@@ -611,6 +946,27 @@ func ai_deal(w: Dictionary, winner: String, loser: String, score: float) -> Dict
 				continue
 		if float(c[1]) > left:
 			continue
+		var need := 0.0
+		match kind:
+			"province":
+				need = province_dip(w, int(c[3]), winner, loser)
+			"return":
+				need = term_dip(w, winner, loser, "po_return_cores", float(map.provinces[int(c[3][0])]["development"]))
+			"release":
+				need = term_dip(w, winner, loser, "po_release_vassals", economy.development(str(c[3])))
+			"nations":
+				for x in c[3][1]:
+					need += term_dip(w, winner, loser, "po_release_annexed", float(map.provinces[int(x)]["development"]))
+			"treaty":
+				if c[3] in ["union", "tributary"] and (deal["union"] or deal["tributary"] or deal["vassal"]):
+					continue
+			"vassal":
+				if deal["union"] or deal["tributary"]:
+					continue
+				need = vassal_dip(w, winner, loser)
+		if need > 0.0 and need + 1.0 > dip:
+			continue
+		dip -= need
 		left -= float(c[1])
 		match kind:
 			"return":
@@ -619,6 +975,10 @@ func ai_deal(w: Dictionary, winner: String, loser: String, score: float) -> Dict
 			"province":
 				deal["provinces"].append(c[3])
 				used[int(c[3])] = true
+			"treaty":
+				deal[c[3]] = true
+			"vassal":
+				deal["vassal"] = true
 			"revoke":
 				deal["revoke"] = true
 			"release":
@@ -639,7 +999,7 @@ func ai_deal(w: Dictionary, winner: String, loser: String, score: float) -> Dict
 	if steps > 0 and steps * step >= _ai("PEACE_TERMS_MIN_MONTHS_OF_GOLD", 5.0):
 		deal["gold"] = steps
 		left -= steps * step
-	elif left >= _d("PEACE_COST_CONCEDE", 10) and deal["provinces"].is_empty() and deal["return_cores"].is_empty():
+	elif left >= _d("PEACE_COST_CONCEDE", 10) and cost(deal) <= 0.0 and is_full_peace(w, winner, loser):      # só sozinho, entre líderes
 		deal["concede"] = true
 	return deal
 
@@ -691,6 +1051,9 @@ func describe(deal: Dictionary) -> String:
 	var rel: Array = deal.get("release", [])
 	if not rel.is_empty():
 		parts.append(Loc.t("PEACE_CANCEL_VASSALLS", "libertar súditos") + ": " + ", ".join(rel.map(func(x): return map.country_name(str(x)))))
+	for k in TREATIES:
+		if deal.get(k, false):
+			parts.append(treaty_name(k).to_lower())
 	if parts.is_empty():
 		parts.append(Loc.s("paz branca", "white peace"))
 	return "; ".join(parts)

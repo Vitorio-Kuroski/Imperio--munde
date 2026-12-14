@@ -53,15 +53,21 @@ func _on_month() -> void:
 				and map.owns_any(tag):
 			mine.append(tag)
 	# obras de todos antes dos desenvolvimentos: desenvolver muda `owner_version` e a renda seria refeita
-	for tag in mine:
+	if mine.is_empty():
+		return
+	_any = ""
+	clock.each(mine, func(tag):
 		if (war == null or not war.at_war(tag)) and not economy.is_bankrupt(tag) and economy.balance(tag) > 0.0:
-			_build(tag)
-	var any := ""
-	for tag in mine:
+			_build(tag))
+	clock.each(mine, func(tag):
 		if _develop(tag):
-			any = tag
-	if any != "":
-		construction.province_changed(any)   # as contas refeitas uma vez para todos
+			_any = tag)
+	clock.steps([func():
+		if _any != "":
+			construction.province_changed(_any)])   # as contas refeitas uma vez para todos
+
+
+var _any := ""                         # algum país desenvolveu hoje
 
 
 ## Ganho mensal estimado da construção na província (0 se não rende dinheiro direto).
@@ -101,7 +107,7 @@ func _build(tag: String) -> void:
 				for bid in ids:
 					if int(map.buildings[bid].get("modifiers", {}).get("fort_level", 0)) <= 0:
 						continue
-					var c := construction.cost(tag, bid)
+					var c := construction.cost(tag, bid, pid)
 					if c <= cash and c <= cap and construction.can_build(tag, pid, bid) \
 							and (best_p < 0 or float(p["development"]) > float(map.provinces[best_p]["development"])):
 						best_p = pid
@@ -118,7 +124,7 @@ func _build(tag: String) -> void:
 			var g := gain(p, bid)
 			if g <= 0.0:
 				continue
-			var c := construction.cost(tag, bid)
+			var c := construction.cost(tag, bid, pid)
 			if c > cash or c > cap:
 				continue
 			var payback := c / g

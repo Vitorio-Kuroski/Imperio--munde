@@ -329,7 +329,7 @@ func refresh() -> void:
 	var share := sharers(player)
 	var occ: Dictionary = war.controller if war else {}
 	var spied: Dictionary = espionage.infiltrated_by(share) if espionage else {}
-	var key := "%d|%s|%d|%s" % [map.owner_version, ",".join(share.keys()), occ.hash(), ",".join(spied.keys())]
+	var key := "%d|%s|%d|%s" % [map.border_version, ",".join(share.keys()), occ.hash(), ",".join(spied.keys())]
 	if key != _base_key:                       # visão das províncias (donos, ocupações, aliados)
 		_base_key = key
 		_base_vis = PackedByteArray()

@@ -113,6 +113,7 @@ func _fill_overext(tag: String) -> void:
 	var tip := Loc.t("HINT_OVEREXTENSION_TITLE", "Sobre-extensão") + "\n" + Loc.t("HINT_OVEREXTENSION_TEXT",
 			"Cada província que não é núcleo aumenta a sobre-extensão: 1 de desenvolvimento = 1%.")
 	var e := c.effects(tag)
+	e.erase("prestige")                    # é dos núcleos em terra alheia, não da sobre-extensão
 	if e.is_empty() or not view.fmt_mods.is_valid():
 		tip += "\n\n" + Loc.t("NO_EFF_NOT_CURR_OVEREXT", "Não estamos sobre-estendidos: nenhum efeito.")
 	else:

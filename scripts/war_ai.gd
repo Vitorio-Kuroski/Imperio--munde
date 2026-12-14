@@ -7,13 +7,19 @@ extends RefCounted
 ##  3. senão, se o seu lado não for muito mais fraco (≥ 0,8× os homens do inimigo), vai cercar a
 ##     província inimiga mais perto que ainda não ocupou, evitando exércitos muito mais fortes;
 ##  4. senão fica onde está.
+## Como descreve a wiki (Artificial intelligence): exércitos pequenos se juntam aos grandes do mesmo lado em vez de
+## andar sozinhos (`_join_bigger`, junta se a província sustenta); o maior exército de quem tem HUNTER_FROM ou mais é o
+## caçador (`_hunter`): protege os cercos do lado dele e procura exércitos inimigos onde estiverem; e o cerco começa pela
+## província do objetivo de guerra.
 ## Usa marcha forçada quando pode e sobram pontos mil (`_force_march`).
 ## Súdito desleal (`Liberty.is_high`, attitude_disloyal do EU4: "not likely to offer much help in
 ## wars") só defende as próprias terras: não ataca nem socorre o suserano e os aliados (APROXIMAÇÃO).
-## Não junta exércitos, não usa frota e não pede paz.
 
 const EVERY_DAYS := 5
 const CANDIDATES := 12            # quantas províncias mais perto testam o caminho
+const HUNTER_FROM := 3                # com quantos exércitos o país separa um caçador
+const HUNTER_RANGE := 200.0           # px até onde o caçador procura inimigos
+const SMALL := 0.4                    # exército menor que esta fração do maior do lado se junta a ele
 const AI_FORCE_MARCH_RESERVE := 100   # pontos mil guardados antes de usar marcha forçada
 
 var map: MapView
@@ -42,9 +48,10 @@ func _on_day() -> void:
 	# cada exército pensa a cada EVERY_DAYS dias, no seu dia (id % EVERY_DAYS): o trabalho se espalha
 	# pelos dias em vez de juntar todos os exércitos num dia só (travada a cada 5 dias)
 	var slot := _tick % EVERY_DAYS
+	var todo := []                        # um exército por vez, pela fila do relógio
 	for a in army.armies.values():        # missão de caçar rebeldes (também do jogador)
 		if a.get("hunt_rebels", false) and war.rebel_wars.has(a["tag"]) and int(a["id"]) % EVERY_DAYS == slot:
-			_hunt(a)
+			todo.append([a, _hunt])
 	var tags := {}
 	for t in war.rebel_wars:              # donos com rebeldes caçam os exércitos deles
 		if t != power.player:
@@ -56,10 +63,13 @@ func _on_day() -> void:
 	for t in tags:
 		for a in army.armies_of(t):
 			if int(a["id"]) % EVERY_DAYS == slot:
-				_think(a)
+				todo.append([a, _think])
 	for a in army.armies_of(War.REBELS):
 		if int(a["id"]) % EVERY_DAYS == slot:
-			_think_rebel(a)
+			todo.append([a, _think_rebel])
+	clock.each(todo, func(x):
+		if army.armies.has(int(x[0]["id"])):
+			x[1].call(x[0]))
 
 
 ## Caçar rebeldes: o exército rebelde do país mais perto em terra dele, senão a província ocupada por
@@ -112,13 +122,27 @@ func _idle(a: Dictionary) -> bool:
 	return s.is_empty() or s["tag"] != a["tag"]
 
 
+## Exércitos por país no dia: tag -> [[id, província, força, recuando, embarcado], ...], contados uma vez (desempenho).
+var _rows := {}
+var _rows_tick := -1
+
+
+func _table(tag: String) -> Array:
+	if _rows_tick != _tick:
+		_rows_tick = _tick
+		_rows.clear()
+		for b in army.armies.values():
+			_rows.get_or_add(b["tag"], []).append([int(b["id"]), int(b["loc"]), army.strength(b), b.get("retreat", false), b.has("aboard")])
+	return _rows.get(tag, [])
+
+
 func _center(pid: int) -> Vector2:
 	var c: Array = map.provinces[pid]["center"]
 	return Vector2(c[0], c[1])
 
 
 func _think(a: Dictionary) -> void:
-	if not _idle(a) or a.has("aboard"):
+	if not _idle(a) or a.has("aboard") or army.low_morale(a):
 		return
 	var tag: String = a["tag"]
 	var mine := army.strength(a)
@@ -131,13 +155,16 @@ func _think(a: Dictionary) -> void:
 			friends[t] = true
 	# 1. exército inimigo em terra do nosso lado
 	var targets := []
-	for b in army.armies.values():
-		if not (b["tag"] in enemies) or b.get("retreat", false):
-			continue
-		var owner: String = map.provinces[int(b["loc"])]["owner"]
-		if friends.has(owner) and army.strength(b) <= mine * 1.2:
-			targets.append(int(b["loc"]))
+	for e in enemies:
+		for b in _table(e):
+			if not b[3] and b[2] <= mine * 1.2 and friends.has(map.provinces[b[1]]["owner"]):
+				targets.append(b[1])
 	if _go(a, targets, here):
+		return
+	var hunter := not disloyal and _is_hunter(a)
+	if hunter and _hunter(a, friends, enemies, mine, here):
+		return
+	if not hunter and _join_bigger(a, friends, enemies, mine, here):
 		return
 	# 2. províncias nossas ocupadas
 	targets = []
@@ -149,17 +176,17 @@ func _think(a: Dictionary) -> void:
 	# 3. ofensiva
 	var my_side := 0.0
 	var their_side := 0.0
-	for b in army.armies.values():
-		if friends.has(b["tag"]):
-			my_side += army.strength(b)
-		elif b["tag"] in enemies:
-			their_side += army.strength(b)
+	var strong := {}
+	for t in friends:
+		for b in _table(t):
+			my_side += b[2]
+	for e in enemies:
+		for b in _table(e):
+			their_side += b[2]
+			if b[2] > mine * 1.5:
+				strong[b[1]] = true
 	if my_side < their_side * 0.8:
 		return
-	var strong := {}
-	for b in army.armies.values():
-		if b["tag"] in enemies and army.strength(b) > mine * 1.5:
-			strong[int(b["loc"])] = true
 	targets = []
 	for e in enemies:
 		for p in map.provinces_of(e):
@@ -169,17 +196,84 @@ func _think(a: Dictionary) -> void:
 			if army.siege and mine < 3.0 * army.siege.garrison(pid):
 				continue
 			targets.append(pid)
+	for w in war.wars_of(tag):             # o objetivo da guerra primeiro
+		var g := int(w.get("goal_pid", -1))
+		if g in targets and tag in w["attackers"] and _go(a, [g], here):
+			return
 	if not _go(a, targets, here) and navy:
 		navy.ai_invade(a)                   # sem caminho por terra: pelo mar, se há frota no porto
+
+
+func _is_hunter(a: Dictionary) -> bool:
+	var rows := _table(a["tag"])
+	if rows.size() < HUNTER_FROM:
+		return false
+	var mine := army.strength(a)
+	for b in rows:
+		if b[0] != int(a["id"]) and (b[2] > mine or (b[2] == mine and b[0] < int(a["id"]))):
+			return false
+	return true
+
+
+## O caçador: exércitos inimigos que ameaçam um cerco do nosso lado (na província ou ao lado dela) primeiro, depois os
+## outros até HUNTER_RANGE, desde que não sejam mais fortes.
+func _hunter(a: Dictionary, friends: Dictionary, enemies: Array, mine: float, here: Vector2) -> bool:
+	var guard := {}
+	if army.siege:
+		for pid in army.siege.sieges:
+			if friends.has(army.siege.sieges[pid]["tag"]):
+				guard[int(pid)] = true
+				for n in map.provinces[pid].get("neighbors", []):
+					guard[int(n)] = true
+	var urgent := []
+	var near := []
+	for e in enemies:
+		for b in _table(e):
+			if b[3] or b[4] or b[2] > mine:
+				continue
+			if guard.has(b[1]):
+				urgent.append(b[1])
+			elif map.wrap_distance(_center(b[1]), here) <= HUNTER_RANGE:
+				near.append(b[1])
+	return _go(a, urgent, here) or _go(a, near, here)
+
+
+## Exército pequeno: vai até o maior do lado dele que está na mesma guerra e, sendo do mesmo país, se junta a ele se a
+## província sustenta os dois.
+func _join_bigger(a: Dictionary, friends: Dictionary, enemies: Array, mine: float, here: Vector2) -> bool:
+	var best := {}
+	var best_d := INF
+	for t in friends:
+		if t != a["tag"] and not enemies.any(func(e): return war.hostile(t, e)):
+			continue                             # aliado que não está nesta guerra
+		for b in _table(t):
+			if b[0] == int(a["id"]) or b[3] or b[4] or b[2] * SMALL < mine or not army.armies.has(b[0]):
+				continue
+			var d := map.wrap_distance(_center(b[1]), here)
+			if d < best_d:
+				best_d = d
+				best = army.armies[b[0]]
+	if best.is_empty():
+		return false
+	if int(best["loc"]) == int(a["loc"]):
+		if best["tag"] == a["tag"] and best["path"].is_empty() \
+				and a["regs"].size() + best["regs"].size() <= int(army.supply_limit(int(a["loc"]), a["tag"])):
+			army.merge_into(int(a["id"]), int(best["id"]))
+			return true
+		return false                         # já está junto: segue as outras ordens
+	return _go(a, [int(best["loc"])], here)
 
 
 ## Manda o exército para o alvo mais perto que tem caminho; devolve se mandou.
 func _go(a: Dictionary, targets: Array, here: Vector2) -> bool:
 	if targets.is_empty():
 		return false
-	targets.sort_custom(func(x, y): return map.wrap_distance(_center(x), here) < map.wrap_distance(_center(y), here))
-	for i in mini(CANDIDATES, targets.size()):
-		var pid: int = targets[i]
+	var order := []                      # [distância, província]: ordena sem refazer a distância a cada comparação
+	for t in targets:
+		order.append([map.wrap_distance(_center(t), here), t])
+	order.sort()
+	for i in mini(CANDIDATES, order.size()):
+		var pid: int = order[i][1]
 		if pid == int(a["loc"]):
 			return true                       # já está lá (vai cercar/lutar)
 		if army.move(int(a["id"]), pid):

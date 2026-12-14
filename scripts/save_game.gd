@@ -20,7 +20,7 @@ const SYSTEMS := ["power", "economy", "advisors", "institutions", "trade", "reli
 		"tradition", "leaders", "succession", "cultures", "autonomy", "unrest", "rebels", "espionage",
 		"liberty", "cores", "siege", "war_ai", "cbs", "estates", "coalition", "discovery", "rivals",
 		"policies", "build_ai", "diplo_ai", "declare_ai", "country_maker", "effects", "peace", "diplomacy",
-		"diplo", "events", "navy"]
+		"diplo", "events", "navy", "mind", "states", "unions"]
 ## Variáveis grandes que são só dados lidos dos arquivos do EU4 (refeitas ao carregar): fora do arquivo.
 const SKIP := {"events": ["_events", "_mtth_country", "_mtth_province", "_pulses"]}
 ## Variáveis do mapa salvas.
@@ -114,6 +114,7 @@ static func apply(main: Node, data: Dictionary) -> void:
 	for n in m:
 		main.map.set(n, m[n])
 	main.map.owner_version = int(m.get("owner_version", 0)) + 1     # caches por versão são refeitos
+	main.map.border_version += 1
 	for s in data.get("systems", {}):
 		var o = main.get(s)
 		if o is Object:

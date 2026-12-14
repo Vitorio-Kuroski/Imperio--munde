@@ -148,7 +148,7 @@ func fast(pid: int) -> float:
 	if not _bg.has(o):
 		_bg[o] = power.modifier(o, "global_unrest")
 	var v: float = _bg[o]
-	if not p.get("buildings", []).is_empty() or not p.get("modifiers", []).is_empty():
+	if not p.get("buildings", []).is_empty() or not p.get("modifiers", []).is_empty() or p.has("state_mods"):
 		v += map.building_mod(p, "local_unrest")
 	var rid: String = p.get("religion", "")
 	if rid != "":

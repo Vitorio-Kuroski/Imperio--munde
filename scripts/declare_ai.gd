@@ -26,6 +26,7 @@ var rivals: Rivals
 var stability: Stability
 var economy: Economy
 var war_exhaustion: WarExhaustion
+var mind: AIMind                   # main.gd define (atitudes e personalidade)
 var _rng := RandomNumberGenerator.new()
 var _regs := {}                    # tag -> regimentos (cache do mês)
 
@@ -63,21 +64,28 @@ func _on_month() -> void:
 	_regs.clear()
 	var base := _ai("AGGRESSIVENESS", 200.0) / 10000.0 * TICKS_PER_MONTH
 	var easy_bonus := _ai("AGGRESSIVENESS_BONUS_EASY_WAR", 300.0) / 10000.0 * TICKS_PER_MONTH
-	for tag in map.countries:
-		if tag == power.player:
-			continue
-		var roll := _rng.randf()
-		if roll >= base + easy_bonus:          # nem com o bônus: nem olha (desempenho)
-			continue
-		if not _can_start(tag):
-			continue
-		var best := _best_target(tag)
-		if best.is_empty():
-			continue
-		if roll >= base + (easy_bonus if best["easy"] else 0.0):
-			continue
-		var cb: String = best["cb"]
-		war.declare(tag, best["tag"], cb, cbs.war_goal_of(cb))
+	clock.each(map.countries.keys(), _month_of.bind(base, easy_bonus))
+
+
+func _month_of(tag: String, base: float, easy_bonus: float) -> void:
+	if tag == power.player:
+		return
+	# a personalidade muda a vontade (até 1,75×) e a atitude sobre o alvo também (ATTITUDE_WILL)
+	var roll := _rng.randf()
+	if roll >= (base + easy_bonus) * 1.75 * 1.5:          # nem com todos os bônus: nem olha (desempenho)
+		return
+	if not _can_start(tag):
+		return
+	var will := mind.war_will(tag) if mind else 1.0
+	if roll >= (base + easy_bonus) * will * 1.5:
+		return
+	var best := _best_target(tag)
+	if best.is_empty():
+		return
+	if roll >= (base + (easy_bonus if best["easy"] else 0.0)) * will * float(best["will"]):
+		return
+	var cb: String = best["cb"]
+	war.declare(tag, best["tag"], cb, cbs.war_goal_of(cb))
 
 
 func _can_start(tag: String) -> bool:
@@ -92,22 +100,29 @@ func _can_start(tag: String) -> bool:
 	return true
 
 
-## Melhor alvo: {tag, cb, easy, ratio} ou {}.
+## Vontade de atacar conforme a atitude (as descrições attitude_* do EU4); quem não está aqui não é atacado.
+const ATTITUDE_WILL := {"hostile": 1.5, "rivalry": 1.25, "domineering": 1.25, "outraged": 1.25, "neutral": 0.5, "threatened": 0.5}
+
+
+## Melhor alvo: {tag, cb, easy, ratio, will} ou {}.
 func _best_target(tag: String) -> Dictionary:
 	var best := {}
 	for b in cbs._neighbors(tag):
 		var t := str(b)
 		if not map.owns_any(t) or war.why_not_declare(tag, t) != "":
 			continue
+		var will := float(ATTITUDE_WILL.get(mind.attitude(tag, t), 0.0)) if mind else 1.0
+		if will <= 0.0:
+			continue                          # não ataca quem vê como amigo, protegido ou aliado
 		var s: Array = war.sides(tag, t)
 		var ours := _side_regs(s[0])
 		var theirs := maxi(1, _side_regs(s[1]))
 		var ratio := float(ours) / float(theirs)
-		if ratio < MIN_RATIO or (not best.is_empty() and ratio <= float(best["ratio"])):
+		if ratio < MIN_RATIO or (not best.is_empty() and ratio * will <= float(best["ratio"]) * float(best["will"])):
 			continue
 		var cb := cbs.best(tag, t)           # o casus belli é a parte cara: só nos alvos que valem
 		if cb == "":
 			continue
 		var easy := ratio >= EASY_RATIO or (rivals != null and rivals.is_rival(tag, t))
-		best = {"tag": t, "cb": cb, "easy": easy, "ratio": ratio}
+		best = {"tag": t, "cb": cb, "easy": easy, "ratio": ratio, "will": will}
 	return best

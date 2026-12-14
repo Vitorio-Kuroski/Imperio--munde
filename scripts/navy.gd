@@ -29,7 +29,7 @@ const TYPES := ["heavy_ship", "light_ship", "galley", "transport"]
 const DEF := {"heavy_ship": ["HEAVY_SHIP", 50.0, 730.0, 0.10, 200.0], "light_ship": ["LIGHT_SHIP", 20.0, 365.0, 0.03, 50.0],
 		"galley": ["GALLEY", 10.0, 365.0, 0.04, 50.0], "transport": ["TRANSPORT", 12.0, 365.0, 0.04, 50.0]}
 const PX_PER_SAIL := 1.0
-const PORT_FORCELIMIT := 0.0        # FL_FROM_PORTS: o valor do motor não está nos arquivos (0 aqui)
+const BASE_FORCELIMIT := 12.0       # all_nations (common/static_modifiers)
 
 var map: MapView
 var clock: GameClock
@@ -100,33 +100,47 @@ func _build_graph() -> void:
 
 
 # ------------------------------------------------------------------ limites e marinheiros
-func _recount() -> void:
-	var ver := map.owner_version
-	if _fl_version == ver:
+## Parcelas das províncias do país (só o país pedido; refeitas quando um dono ou a autonomia muda).
+func _recount(tag: String) -> void:
+	var ver := map.owner_version * 100000 + (economy.autonomy.version if economy and economy.autonomy else 0)
+	if _fl_version != ver:
+		_fl_version = ver
+		_fl.clear()
+		_sl.clear()
+	if _fl.has(tag):
 		return
-	_fl_version = ver
-	_fl.clear()
-	_sl.clear()
 	var dev: Dictionary = map.trade_rules.get("statics", {}).get("development", {})
 	var per_fl := float(dev.get("naval_forcelimit", 0.1))
 	var per_sl := float(dev.get("local_sailors", 60))
-	for p in map.provinces:
-		var o: String = p["owner"]
-		if o == "" or p["sea"] or not bool(p.get("coastal", false)):
+	var fl := 0.0
+	var sl := 0.0
+	for p in map.provinces_of(tag):
+		if p["sea"] or not bool(p.get("coastal", false)):
 			continue
 		var keep := 1.0 - clampf(float(p.get("local_autonomy", 0.0)) / 100.0, 0.0, 1.0)
-		_fl[o] = float(_fl.get(o, 0.0)) + float(p["development"]) * per_fl * keep + PORT_FORCELIMIT
-		_sl[o] = float(_sl.get(o, 0.0)) + float(p["development"]) * per_sl * keep
+		fl += (float(p["development"]) * per_fl + map.building_mod(p, "naval_forcelimit")) * keep      # estaleiros, suprimentos navais
+		# docas (local_sailors_modifier) e recrutamento naval (local_sailors)
+		sl += (float(p["development"]) * per_sl + map.building_mod(p, "local_sailors")) \
+				* maxf(0.0, (1.0 if not p.has("cores") or tag in p["cores"] else 0.25) \
+				+ map.building_mod(p, "local_sailors_modifier")) * keep      # cidade 25% + núcleo 75%
+	_fl[tag] = fl
+	_sl[tag] = sl
 
 
+## Limite naval (wiki do EU4, Force limit): (12 de base + Σ províncias costeiras + parte dos súditos + efeitos (súdito −6)) ×
+## (1 + naval_forcelimit_modifier). País sem porto: 0 (não pode ter navios).
 func force_limit(tag: String) -> float:
-	_recount()
-	return (float(_fl.get(tag, 0.0)) + power.modifier(tag, "naval_forcelimit")) \
-			* maxf(0.0, 1.0 + power.modifier(tag, "naval_forcelimit_modifier"))
+	_recount(tag)
+	if float(_fl[tag]) <= 0.0:
+		return 0.0
+	var subs := power.subject_mods.force_limit_from(tag, "naval_forcelimit_to_overlord", "naval_forcelimit", force_limit,
+			0.0) if power.subject_mods else 0.0
+	return maxf(1.0, (BASE_FORCELIMIT + float(_fl[tag]) + subs + power.modifier(tag, "naval_forcelimit")) \
+			* maxf(0.0, 1.0 + power.modifier(tag, "naval_forcelimit_modifier")))
 
 
 func max_sailors(tag: String) -> float:
-	_recount()
+	_recount(tag)
 	return (float(_sl.get(tag, 0.0)) + power.modifier(tag, "global_sailors")) \
 			* maxf(0.0, 1.0 + power.modifier(tag, "global_sailors_modifier"))
 
@@ -173,9 +187,10 @@ func ship_cost(tag: String, type: String) -> float:
 			* maxf(0.0, 1.0 + power.modifier(tag, type + "_cost") + power.modifier(tag, "global_ship_cost"))
 
 
-func ship_days(tag: String, type: String) -> int:
+func ship_days(tag: String, type: String, pid := -1) -> int:
 	var d: Array = DEF[type]
-	return maxi(1, roundi(_d("NMilitary", d[0] + "_TIME", d[2]) * maxf(0.1, 1.0 + power.modifier(tag, "ship_recruit_speed"))))
+	return maxi(1, roundi(_d("NMilitary", d[0] + "_TIME", d[2]) * maxf(0.1, 1.0 + power.modifier(tag, "ship_recruit_speed") \
+			+ (map.building_mod(map.provinces[pid], "ship_recruit_speed") if pid >= 0 else 0.0))))      # estaleiro
 
 
 func ship_sailors(type: String) -> float:
@@ -366,7 +381,7 @@ func disembark(fid: int, pid: int) -> bool:
 ## Bloqueio de um porto: frotas paradas de países hostis ao controlador nos mares vizinhos. Poder =
 ## Σ sail_speed dos navios ÷ BLOCKADE_FACTOR (3) × (1 + blockade_efficiency) ÷ desenvolvimento da província
 ## (a fórmula do comentário do defines.lua; APROXIMAÇÃO do resto do motor); ≥ 1 = bloqueado.
-func blockade_power(pid: int) -> float:
+func blockade_power(pid: int, by_loc = null) -> float:
 	var p: Dictionary = map.provinces[pid]
 	if p["sea"] or not bool(p.get("coastal", false)) or war == null:
 		return 0.0
@@ -375,7 +390,7 @@ func blockade_power(pid: int) -> float:
 	for n in p.get("neighbors", []):
 		if not map.provinces[int(n)]["sea"]:
 			continue
-		for f in fleets_at(int(n)):
+		for f in (fleets_at(int(n)) if by_loc == null else by_loc.get(int(n), [])):
 			if not f["path"].is_empty() or not war.hostile(f["tag"], ctrl):
 				continue
 			var sp := 0.0
@@ -407,15 +422,19 @@ func _recompute_blockades() -> void:
 	if war == null or war.wars.is_empty():
 		return
 	var seen := {}
+	var by_loc := {}                     # frotas paradas por província, uma vez (desempenho)
 	for f in fleets.values():
-		if not f["path"].is_empty() or not map.provinces[int(f["loc"])]["sea"]:
+		if f["path"].is_empty():
+			by_loc.get_or_add(int(f["loc"]), []).append(f)
+	for f in fleets.values():
+		if not f["path"].is_empty() or not map.provinces[int(f["loc"])]["sea"] or not war.at_war(f["tag"]):
 			continue
 		for n in map.provinces[int(f["loc"])].get("neighbors", []):
 			var pid := int(n)
 			if seen.has(pid):
 				continue
 			seen[pid] = true
-			if not map.provinces[pid]["sea"] and blockade_power(pid) >= 1.0:
+			if not map.provinces[pid]["sea"] and blockade_power(pid, by_loc) >= 1.0:
 				_blk[pid] = true
 	var ports := {}
 	var hit := {}
@@ -503,7 +522,7 @@ func build(tag: String, pid: int, type: String) -> bool:
 	sailors[tag] = sailors_of(tag) - ship_sailors(type)
 	if not queue.has(pid):
 		queue[pid] = []
-	queue[pid].append({"tag": tag, "type": type, "left": ship_days(tag, type)})
+	queue[pid].append({"tag": tag, "type": type, "left": ship_days(tag, type, pid)})
 	_changed(tag)
 	return true
 
@@ -540,8 +559,8 @@ func find_path(tag: String, from: int, to: int, fid := -1) -> Array:
 		return []
 	var path: PackedInt64Array
 	if _native:                        # C++: decide onde pode entrar sem desligar ponto por ponto
-		if _native_owners != map.owner_version:
-			_native_owners = map.owner_version
+		if _native_owners != map.border_version:
+			_native_owners = map.border_version
 			var own := Army.owner_indices(map)
 			var sea := map.country_index.size() + 1          # índice próprio do mar: sempre pode
 			for p in map.provinces:
@@ -644,10 +663,13 @@ func _on_day() -> void:
 					f["path"] = []
 				else:
 					f["need"] = hop_days(f, int(f["loc"]), int(f["path"][0]))
-	_naval_combat()
-	_sync_cargo()
-	_recompute_blockades()
-	_ai_day()
+	clock.steps([_naval_combat, _sync_cargo, _recompute_blockades, _ai_day, _build_day])
+	if any:
+		moved.emit()
+
+
+func _build_day() -> void:
+	var any := false
 	var done := []
 	for pid in queue:
 		for q in queue[pid]:
@@ -976,77 +998,85 @@ func _ai_day() -> void:
 	var player := power.player
 	# construir
 	for tag in map.countries:
-		if tag == player or GameClock.spread_day(tag, "navy") != clock.day or not map.owns_any(tag):
-			continue
-		if (war and war.at_war(tag)) or economy.balance(tag) <= 0.0:
-			continue
-		var fl := force_limit(tag)
-		if fl < 1.0 or ships(tag) >= floori(fl * AI_FLEET_SHARE):
-			continue
-		var port := home_port(tag)
-		if port < 0:
-			continue
-		var t := "heavy_ship" if ships(tag) % 4 == 0 and units(tag).has("heavy_ship") else "light_ship"
-		if economy.money(tag) >= ship_cost(tag, t) * AI_BUILD_RESERVE:
-			build(tag, port, t)
+		if tag != player and GameClock.spread_day(tag, "navy") == clock.day and map.owns_any(tag):
+			clock.steps([_ai_build.bind(tag)])
 	# mover
 	if war == null:
 		return
 	var slot := _ai_tick % AI_EVERY
 	for f in fleets.values():
-		if f["tag"] == player or int(f["id"]) % AI_EVERY != slot or not f["path"].is_empty() or f.get("retreat", false) \
-				or f.has("landing"):
+		if f["tag"] != player and int(f["id"]) % AI_EVERY == slot:
+			clock.steps([_ai_move.bind(f)])
+
+
+func _ai_build(tag: String) -> void:
+	if (war and war.at_war(tag)) or economy.balance(tag) <= 0.0:
+		return
+	var fl := force_limit(tag)
+	if fl < 1.0 or ships(tag) >= floori(fl * AI_FLEET_SHARE):
+		return
+	var port := home_port(tag)
+	if port < 0:
+		return
+	var t := "heavy_ship" if ships(tag) % 4 == 0 and units(tag).has("heavy_ship") else "light_ship"
+	if economy.money(tag) >= ship_cost(tag, t) * AI_BUILD_RESERVE:
+		build(tag, port, t)
+
+
+func _ai_move(f: Dictionary) -> void:
+	if not fleets.has(int(f["id"])) or not f["path"].is_empty() or f.get("retreat", false) \
+			or f.has("landing"):
+		return
+	if battles.has(int(f["loc"])):
+		return
+	var tag: String = f["tag"]
+	if not war.at_war(tag):
+		if map.provinces[int(f["loc"])]["sea"]:
+			var hp := home_port(tag)
+			if hp >= 0:
+				move(int(f["id"]), hp)
+		return
+	var avg := 0.0
+	for sh in f["ships"]:
+		avg += float(sh["str"])
+	avg /= maxf(1.0, float(f["ships"].size()))
+	if avg < 0.5:
+		if map.provinces[int(f["loc"])]["sea"]:
+			retreat(int(f["id"]))
+		return
+	if not cargo(f).is_empty():
+		return                  # transportando: o jogador/IA de terra decide
+	if capacity(f) > 0 and not map.provinces[int(f["loc"])]["sea"] and army != null:
+		var waiting := false      # exército da IA parado no porto: a frota espera para levá-lo
+		for a in army.armies_at(int(f["loc"])):
+			if a["tag"] == tag and a["path"].is_empty() and not a.has("aboard"):
+				waiting = true
+		if waiting:
+			return
+	var here := _center(int(f["loc"]))
+	var target := -1
+	var best := INF
+	for g in fleets.values():
+		if not war.hostile(tag, g["tag"]) or g["ships"].size() * AI_ODDS < 1 \
+				or f["ships"].size() * AI_ODDS < g["ships"].size():
 			continue
-		if battles.has(int(f["loc"])):
-			continue
-		var tag: String = f["tag"]
-		if not war.at_war(tag):
-			if map.provinces[int(f["loc"])]["sea"]:
-				var hp := home_port(tag)
-				if hp >= 0:
-					move(int(f["id"]), hp)
-			continue
-		var avg := 0.0
-		for sh in f["ships"]:
-			avg += float(sh["str"])
-		avg /= maxf(1.0, float(f["ships"].size()))
-		if avg < 0.5:
-			if map.provinces[int(f["loc"])]["sea"]:
-				retreat(int(f["id"]))
-			continue
-		if not cargo(f).is_empty():
-			continue                  # transportando: o jogador/IA de terra decide
-		if capacity(f) > 0 and not map.provinces[int(f["loc"])]["sea"] and army != null:
-			var waiting := false      # exército da IA parado no porto: a frota espera para levá-lo
-			for a in army.armies_at(int(f["loc"])):
-				if a["tag"] == tag and a["path"].is_empty() and not a.has("aboard"):
-					waiting = true
-			if waiting:
-				continue
-		var here := _center(int(f["loc"]))
-		var target := -1
-		var best := INF
-		for g in fleets.values():
-			if not war.hostile(tag, g["tag"]) or g["ships"].size() * AI_ODDS < 1 \
-					or f["ships"].size() * AI_ODDS < g["ships"].size():
-				continue
-			var d := map.wrap_distance(here, _center(int(g["loc"])))
-			if d < best and d <= AI_RANGE and map.provinces[int(g["loc"])]["sea"]:
-				best = d
-				target = int(g["loc"])
-		if target < 0:
-			# bloqueio: mar vizinho do porto inimigo mais perto
-			for e in war.enemies_of(tag):
-				for p in map.provinces_of(e):
-					if not bool(p.get("coastal", false)):
-						continue
-					var d := map.wrap_distance(here, _center(int(p["id"])))
-					if d >= best or d > AI_RANGE:
-						continue
-					for n in p.get("neighbors", []):
-						if map.provinces[int(n)]["sea"]:
-							best = d
-							target = int(n)
-							break
-		if target >= 0 and target != int(f["loc"]):
-			move(int(f["id"]), target)
+		var d := map.wrap_distance(here, _center(int(g["loc"])))
+		if d < best and d <= AI_RANGE and map.provinces[int(g["loc"])]["sea"]:
+			best = d
+			target = int(g["loc"])
+	if target < 0:
+		# bloqueio: mar vizinho do porto inimigo mais perto
+		for e in war.enemies_of(tag):
+			for p in map.provinces_of(e):
+				if not bool(p.get("coastal", false)):
+					continue
+				var d := map.wrap_distance(here, _center(int(p["id"])))
+				if d >= best or d > AI_RANGE:
+					continue
+				for n in p.get("neighbors", []):
+					if map.provinces[int(n)]["sea"]:
+						best = d
+						target = int(n)
+						break
+	if target >= 0 and target != int(f["loc"]):
+		move(int(f["id"]), target)

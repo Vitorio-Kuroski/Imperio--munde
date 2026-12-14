@@ -167,14 +167,17 @@ static func fmt(v: float) -> String:
 
 
 func _on_month() -> void:
-	for t in army:
-		var ya := yearly(t, false)
-		var yn := yearly(t, true)
-		var da := (float(ya[0]) + float(ya[1])) / 12.0
-		var dn := (float(yn[0]) + float(yn[1])) / 12.0
-		if da == 0.0 and dn == 0.0:
-			continue
-		army[t] = clampf(of(t) + da, 0.0, MAX)
-		navy[t] = clampf(navy_of(t) + dn, 0.0, MAX)
-		if t == power.player:
-			changed.emit(t)
+	clock.each(army.keys(), _month_of)
+
+
+func _month_of(t: String) -> void:
+	var ya := yearly(t, false)
+	var yn := yearly(t, true)
+	var da := (float(ya[0]) + float(ya[1])) / 12.0
+	var dn := (float(yn[0]) + float(yn[1])) / 12.0
+	if da == 0.0 and dn == 0.0:
+		return
+	army[t] = clampf(of(t) + da, 0.0, MAX)
+	navy[t] = clampf(navy_of(t) + dn, 0.0, MAX)
+	if t == power.player:
+		changed.emit(t)

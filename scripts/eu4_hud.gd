@@ -38,6 +38,7 @@ var clock: GameClock
 var power: MonarchPower
 var economy: Economy
 var religion: Religion             # opcional (missionários na barra)
+var navy: Navy                     # opcional (marinheiros na barra)
 var manpower: Manpower             # opcional (efetivo na barra)
 var prestige: Prestige             # opcional (prestígio na barra)
 var stability: Stability           # opcional (estabilidade na barra)
@@ -212,6 +213,10 @@ func refresh() -> void:
 	for n in ["text_manpower", "text_sailors", "text_stability", "text_prestige", "text_merchants", "text_settlers",
 			"text_diplomats", "text_missionaries"]:
 		_text(n, "—")
+	if navy:              # marinheiros atuais
+		_text("text_sailors", Loc.num(navy.sailors_of(player)))
+		_lazy_tip("text_sailors", func(): return Loc.s("Marinheiros: %s de %s (+%s por mês)", "Sailors: %s of %s (+%s per month)") % [
+				Loc.num(navy.sailors_of(pl)), Loc.num(navy.max_sailors(pl)), Loc.num(navy.monthly_sailors(pl))])
 	if manpower:          # efetivo atual (dica: máximo e recuperação por mês)
 		_text("text_manpower", Manpower.fmt(manpower.of(player)))
 		_lazy_tip("text_manpower", func(): return Loc.s("Efetivo: %s de %s (+%s por mês)", "Manpower: %s of %s (+%s per month)") % [

@@ -124,10 +124,15 @@ func _deal_items(deal: Dictionary) -> Array:
 	var items := []
 	for pid in deal.get("provinces", []):
 		var dev := minf(float(map.provinces[int(pid)]["development"]), cap)
-		items.append([int(pid), dev * peace.badboy_factor(w, int(pid), taker)])
-	if deal.get("vassal", false):
+		items.append([int(pid), dev * _d("PO_DEMAND_PROVINCES_AE", 0.6) * peace.badboy_factor(w, int(pid), taker)])
+	var sub := 0.0                    # AE por desenvolvimento de vassalizar/tornar tributário e da união pessoal
+	if deal.get("vassal", false) or deal.get("tributary", false):
+		sub = _d("PO_BECOME_VASSAL_AE", VASSAL_AE)
+	elif deal.get("union", false):
+		sub = _d("PO_FORM_PU_AE", 0.2)
+	if sub > 0.0:
 		for p in map.provinces_of(deal["giver"]):
-			items.append([int(p["id"]), minf(float(p["development"]), cap) * VASSAL_AE])
+			items.append([int(p["id"]), minf(float(p["development"]), cap) * sub])
 	return items
 
 
@@ -142,10 +147,25 @@ func deal_base(deal: Dictionary) -> float:
 
 ## AE que cada país recebe contra quem recebe os termos: {país: AE}.
 func deal_ae(deal: Dictionary) -> Dictionary:
+	return _spread(_deal_items(deal), deal["receiver"], war.wars.get(int(deal.get("war", -1)), {}))
+
+
+## Declarar guerra sem casus belli: +20 de AE base (wiki do EU4, Casus belli; o valor não está nos arquivos),
+## como se fosse tomada a capital do alvo (APROXIMAÇÃO de onde o motor a conta).
+const NO_CB_AE := 20.0
+
+
+func no_cb(attacker: String, target: String) -> void:
+	var got := _spread([[int(map.countries[target].get("capital", 0)), NO_CB_AE]], attacker, {})
+	for o in got:
+		add_ae(o, attacker, got[o])
+	if not got.is_empty() and (attacker == power.player or power.player in got):
+		changed.emit()
+
+
+## Reparte a AE base de cada item [pid, base] pelos países, conforme cultura, religião e distância.
+func _spread(items: Array, taker: String, w: Dictionary) -> Dictionary:
 	var out := {}
-	var w: Dictionary = war.wars.get(int(deal.get("war", -1)), {})
-	var taker: String = deal["receiver"]
-	var items := _deal_items(deal)
 	if items.is_empty() or not map.countries.has(taker):
 		return out
 	var tm := _taker_mult(w, taker)

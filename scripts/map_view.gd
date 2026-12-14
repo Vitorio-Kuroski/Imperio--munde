@@ -46,6 +46,7 @@ const DIPLO_NAMES_EN := {"self": "the country", "subject": "subject", "overlord"
 		"marriage": "royal marriage", "guarantee": "guarantee", "same_bloc": "subject of the same overlord",
 		"war": "at war", "recent_enemy": "recent enemy"}
 
+signal religion_changed(pid: int)      # set_religion_of (unidade religiosa)
 signal owner_changed(pid: int, old: String, new: String)   # set_owner_of (Discovery)
 
 var map_w: int
@@ -104,7 +105,8 @@ var palette_tex: ImageTexture
 var mat: ShaderMaterial
 var selected_id := -1
 var map_mode := MapMode.POLITICO
-var owner_version := 0            # muda a cada troca de dono (Economy recalcula a renda)
+var owner_version := 0            # muda com donos, construções, núcleos, cultura... (Economy recalcula a renda)
+var border_version := 0           # muda só quando uma província troca de dono ou um país surge/muda de nome (fronteiras, caminhos, vizinhos)
 var _flags_tex: Texture2D          # atlas das bandeiras (vazio sem gfx/flags)
 var _flag_cache := {}              # tag -> AtlasTexture
 var icons := {}                    # chave ("good:grain", "religion:catholic", "inst:feudalism", "advisor:artist",
@@ -320,12 +322,24 @@ func _apply_loc(data: Dictionary) -> void:
 
 
 ## Soma de um efeito das construções da província (local_tax_modifier, trade_goods_size...).
+var _good_mods := {}                        # produto -> {efeito: valor} do bloco `province` de common/tradegoods
+var production_leader := {}                 # produto -> país que mais o produz (`Trade`)
+var _leader_bonus := -1.0
+
+
 func building_mod(p: Dictionary, key: String) -> float:
 	var s := 0.0
 	for b in p.get("buildings", []):
 		s += float(buildings.get(b, {}).get("modifiers", {}).get(key, 0.0))
 	for m in p.get("modifiers", []):        # modificadores permanentes do histórico (estuários, Sound Toll...)
 		s += float(province_modifier(str(m)).get(key, 0.0))
+	var g: String = p.get("trade_goods", "")
+	if g != "":                              # bônus do produto na província (cereais +0,5 de limite de força, seda +2...)
+		if not _good_mods.has(g):
+			_good_mods[g] = WarExhaustion._nums(Estates.tget(Eu4Data.merged("common/tradegoods").get(g, []), "province"))
+		s += float(_good_mods[g].get(key, 0.0))
+	if p.has("state_mods"):                  # édito, prosperidade e território (`States`)
+		s += float(p["state_mods"].get(key, 0.0))
 	return s
 
 
@@ -346,7 +360,16 @@ func province_modifier(name: String) -> Dictionary:
 ## × (1 + trade_goods_size_modifier).
 func goods_produced(p: Dictionary) -> float:
 	return (float(p.get("base_production", float(p["development"]) / 3.0)) * 0.2 + building_mod(p, "trade_goods_size")) \
-			* maxf(0.0, 1.0 + building_mod(p, "trade_goods_size_modifier"))
+			* maxf(0.0, 1.0 + building_mod(p, "trade_goods_size_modifier") + _leader_mod(p))
+
+
+## Maior produtor do produto: +10% do que produz dele (modificador estático production_leader).
+func _leader_mod(p: Dictionary) -> float:
+	if p["owner"] == "" or production_leader.get(p.get("trade_goods", ""), "") != p["owner"]:
+		return 0.0
+	if _leader_bonus < 0.0:
+		_leader_bonus = float(WarExhaustion._nums(Eu4Data.merged("common/static_modifiers").get("production_leader", [])).get("trade_goods_size_modifier", 0.0))
+	return _leader_bonus
 
 
 ## Nome do modo de mapa (localização do EU4, senão em português).
@@ -615,12 +638,14 @@ func add_country(c: Dictionary) -> void:
 			n = maxi(n, int(country_index[t]))
 		country_index[tag] = n + 1
 	owner_version += 1
+	border_version += 1
 
 
 func set_owner_of(pid: int, tag: String) -> void:
 	var old: String = provinces[pid]["owner"]
 	provinces[pid]["owner"] = tag
 	owner_version += 1
+	border_version += 1
 	_write_palette(pid)
 	palette_tex.update(palette_image)
 	owner_changed.emit(pid, old, tag)
@@ -637,6 +662,7 @@ func set_religion_of(pid: int, rid: String) -> void:
 	provinces[pid]["religion"] = rid
 	_write_palette(pid)
 	palette_tex.update(palette_image)
+	religion_changed.emit(pid)
 
 
 ## Troca o modo de mapa (reescreve a paleta inteira uma vez; as bordas de país continuam).
@@ -933,7 +959,7 @@ func province_center(pid: int) -> Vector2:
 
 
 func provinces_of(tag: String) -> Array:
-	if _owned_version != owner_version:         # refeito quando um dono muda (antes varria tudo a cada chamada)
+	if _owned_version != border_version:         # refeito quando um dono muda (antes varria tudo a cada chamada)
 		_owned.clear()
 		for p in provinces:
 			var t: String = p["owner"]
@@ -941,13 +967,13 @@ func provinces_of(tag: String) -> Array:
 				if not _owned.has(t):
 					_owned[t] = []
 				_owned[t].append(p)
-		_owned_version = owner_version
+		_owned_version = border_version
 	return (_owned.get(tag, []) as Array).duplicate()
 
 
 ## O país tem alguma província? (sem copiar a lista)
 func owns_any(tag: String) -> bool:
-	if _owned_version != owner_version:
+	if _owned_version != border_version:
 		provinces_of(tag)
 	return _owned.has(tag)
 

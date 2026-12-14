@@ -90,6 +90,21 @@ func fill(tag: String) -> void:
 	if il:
 		il.modulate = view.gui.text_color("G", Eu4Gui.TEXT_GREEN)
 	_color_pct("global_tradegoods_value", pw.modifier(tag, "trade_goods_size_modifier"))
+	var gl := root.find_child("global_tradegoods_value", true, false) as Control
+	if gl:      # produtos que o país domina (20% do comércio mundial) ou mais produz
+		var ls: Array = [gl.tooltip_text] if gl.tooltip_text != "" else []
+		for g in tr.trading_in.get(tag, []):
+			var fx := []
+			var gm: Dictionary = tr.good_effects(g)
+			for k in gm:
+				fx.append("%s %s" % [Loc.modifier(k, k), Eu4Effects.mod_value(k, gm[k])])
+			ls.append(Loc.s("Domina o comércio de %s (%d%%): %s", "Trading in %s (%d%%): %s") % [tr.map.trade_goods[g]["name"],
+					roundi(100.0 * float(tr.market_share.get("%s|%s" % [tag, g], 0.0))), ", ".join(fx)])
+		for g in tr.map.production_leader:
+			if tr.map.production_leader[g] == tag:
+				ls.append(Loc.s("Maior produtor de %s: +10%% de bens produzidos", "Production leader of %s: +10%% goods produced") % tr.map.trade_goods[g]["name"])
+		gl.tooltip_text = "\n".join(ls)
+		gl.mouse_filter = Control.MOUSE_FILTER_PASS
 	# promover o mercantilismo (só o jogador)
 	var pm := root.find_child("promote_mercantilism", true, false) as BaseButton
 	if pm:

@@ -174,7 +174,8 @@ func _clear() -> void:
 	var rec := player if mode == "demand" else enemy
 	var giv := enemy if mode == "demand" else player
 	deal = {"war": int(w.get("id", -1)), "receiver": rec, "giver": giv, "provinces": [], "vassal": false, "gold": 0,
-			"concede": false, "return_cores": [], "revoke": false, "release": [], "annul": [], "release_nations": {}}
+			"concede": false, "return_cores": [], "revoke": false, "release": [], "annul": [], "release_nations": {},
+			"offer": mode == "offer"}
 
 
 func _set_mode(m: String) -> void:
@@ -204,8 +205,7 @@ func refresh() -> void:
 		_flags["opponent_shield"].texture = map.flag_texture(enemy)
 	_txt("war_name", str(w["name"]))
 	var score := war.score_for(w, player)
-	_txt("warscore", ("%+d%%" % roundi(score)), Loc.s("Placar da guerra para nós: ocupações e batalhas",
-			"War score for us: occupations and battles"))
+	_txt("warscore", ("%+d%%" % roundi(score)), Loc.s("Placar da guerra para nós", "War score for us") + "\n" + war.score_text(w, player))
 	for n in ["war_cb_icon", "war_wargoal_icon"]:
 		var ic := _find(n)
 		if ic:
@@ -227,10 +227,19 @@ func refresh() -> void:
 		var x := _find(n)
 		if x:
 			x.visible = (n == "terms_accepted") == ok
-			x.tooltip_text = Loc.s("Aceitariam", "Would accept") if ok else Loc.s("Recusariam: o custo passa do placar",
-					"Would refuse: the cost exceeds the war score")
+			x.tooltip_text = (peace.mind.enthusiasm_text(w, enemy) + "\n" if peace.mind else "") + Loc.s("Aceitariam", "Would accept") if ok else ((peace.mind.enthusiasm_text(w, enemy) + "\n" if peace.mind else "")
+					+ Loc.s("Recusariam: só cedem até %d%%, e nada com menos de 10 de placar",
+					"Would refuse: they only yield up to %d%%, and nothing below 10 war score") % roundi(maxf(0.0, peace.demand_limit(w, player, enemy))) if peace.can_pay(deal) \
+					else Loc.s("Faltam pontos diplomáticos", "Not enough diplomatic power"))
 	var full := peace.is_full_peace(w, player, enemy)
-	_txt("desc", peace.describe(deal) + "\n" + (Loc.s("Acaba a guerra", "Ends the war") if full else \
+	var dip := peace.dip_cost(deal)
+	var extra := ""
+	if dip > 0:
+		extra = "\n" + Loc.s("Exigências fora do objetivo de guerra: %d pontos diplomáticos (temos %d)",
+				"Demands outside the war goal: %d diplomatic power (we have %d)") % [dip, peace.power.points(player, "dip")]
+	if peace.mind:
+		extra += "\n" + peace.mind.enthusiasm_text(w, enemy).get_slice("\n", 0)
+	_txt("desc", peace.describe(deal) + extra + "\n" + (Loc.s("Acaba a guerra", "Ends the war") if full else \
 			Loc.s("Paz separada com %s", "Separate peace with %s") % map.countries[enemy]["name"]))
 
 
@@ -272,19 +281,21 @@ func _fill_list(w: Dictionary) -> void:
 		for pid in peace.demandable(w, rec, giv):
 			var p: Dictionary = map.provinces[pid]
 			var c := peace.province_cost(w, pid, rec)
-			items.append(["province", pid, "%s (%d)" % [p["name"], int(p["development"])], c,
+			items.append(["province", pid, "%s (%d)%s" % [p["name"], int(p["development"]), _dip_text(peace.province_dip(w, pid, rec, giv))], c,
 					float(p["development"]) * peace._d("PO_DEMAND_PROVINCES_PRESTIGE", 0.25), p["owner"],
 					peace._goal_factor(w, pid, rec) < 1.0])
 	elif category == "return":
 		for rc in peace.returnable(w, rec, giv):
 			var p: Dictionary = map.provinces[int(rc[0])]
 			items.append(["return", rc, Loc.clean(Loc.f("RETURN_CORE_TOOLTIP", {"COUNTRY": map.country_name(str(p["owner"])),
-					"PROVINCE": str(p["name"]), "TO": map.country_name(str(rc[1]))}, "$COUNTRY$ devolve $PROVINCE$ a $TO$.")),
+					"PROVINCE": str(p["name"]), "TO": map.country_name(str(rc[1]))}, "$COUNTRY$ devolve $PROVINCE$ a $TO$."))
+					+ _dip_text(peace.term_dip(w, rec, giv, "po_return_cores", float(p["development"]))),
 					peace.return_cost(int(rc[0])), float(p["development"]) * peace._d("PO_RETURN_CORES_PRESTIGE", 0.25), rc[1], false])
 	elif category == "release":
 		for t in peace.releasable(giv):
 			items.append(["release", t, Loc.clean(Loc.f("RELEASE_VASSAL_TOOLTIP", {"VASSAL": map.country_name(t),
-					"OVERLORD": map.country_name(giv)}, "$VASSAL$ deixa de ser súdito de $OVERLORD$.")),
+					"OVERLORD": map.country_name(giv)}, "$VASSAL$ deixa de ser súdito de $OVERLORD$."))
+					+ _dip_text(peace.term_dip(w, rec, giv, "po_release_vassals", peace.economy.development(t))),
 					peace.release_cost(t), peace.economy.development(t) * peace._d("PO_RELEASE_VASSAL_PRESTIGE", 0.25), t, false])
 	elif category == "nations":
 		var rn := peace.releasable_nations(w, giv)
@@ -302,10 +313,14 @@ func _fill_list(w: Dictionary) -> void:
 					map.country_name(giv), rv.size()], peace.revoke_cost(rec, giv), peace.revoke_prestige(rec, giv), giv, false])
 	else:
 		if peace.can_vassalize(w, rec, giv):
-			items.append(["vassal", true, Loc.s("Vassalizar %s", "Vassalize %s") % map.countries[giv]["name"],
-					peace.vassal_cost(giv), peace.economy.development(giv) * peace._d("PO_BECOME_VASSAL_PRESTIGE", 0.25), giv, false])
-		items.append(["concede", true, Loc.s("Conceder derrota", "Concede defeat"), peace._d("PEACE_COST_CONCEDE", 10),
-				peace._d("PO_CONCEDE_DEFEAT_PRESTIGE", 10), giv, false])
+			items.append(["vassal", true, Loc.s("Vassalizar %s", "Vassalize %s") % map.countries[giv]["name"]
+					+ _dip_text(peace.vassal_dip(w, rec, giv)), peace.vassal_cost(giv, w, rec), peace.economy.development(giv) * peace._d("PO_BECOME_VASSAL_PRESTIGE", 0.25), giv, false])
+		var tr := peace.treaties(w, rec, giv)
+		for k in tr:
+			items.append(["treaty", k, Peace.treaty_name(k), float(tr[k][0]), float(tr[k][1]), giv, false])
+		if peace.is_full_peace(w, rec, giv):         # só entre os líderes
+			items.append(["concede", true, Loc.s("Conceder derrota", "Concede defeat"), peace._d("PEACE_COST_CONCEDE", 10),
+					peace._d("PO_CONCEDE_DEFEAT_PRESTIGE", 10), giv, false])
 	var rows := gui.fill_list(list, "peace_entry", items.size())
 	for i in rows.size():
 		var it: Array = items[i]
@@ -341,8 +356,15 @@ func _fill_list(w: Dictionary) -> void:
 				refresh())
 
 
+## " · 20 dip" se a exigência está fora do objetivo de guerra.
+func _dip_text(v: float) -> String:
+	return " · %d dip" % ceili(v - 0.001) if v > 0.0 and mode == "demand" else ""
+
+
 func _has(it: Array) -> bool:
 	match it[0]:
+		"treaty":
+			return deal.get(it[1], false)
 		"province":
 			return int(it[1]) in deal["provinces"]
 		"vassal":
@@ -365,7 +387,17 @@ func _has(it: Array) -> bool:
 
 
 func _toggle(it: Array) -> void:
+	var on: bool = not _has(it)
+	if it[0] == "concede" and on:                     # conceder derrota não combina com outros termos
+		_clear()
+	elif on:
+		deal["concede"] = false
+	if on and (it[0] == "vassal" or (it[0] == "treaty" and it[1] in ["union", "tributary"])):
+		for k in ["vassal", "union", "tributary"]:    # um tipo de súdito só
+			deal[k] = false
 	match it[0]:
+		"treaty":
+			deal[it[1]] = on
 		"province":
 			var pid := int(it[1])
 			if pid in deal["provinces"]:
@@ -418,4 +450,7 @@ func _send() -> void:
 		message.emit(Loc.s("%s aceitou a paz: %s", "%s accepted peace: %s") % [map.countries[enemy]["name"], text])
 		close()
 	else:
-		message.emit(Loc.s("%s recusou a proposta", "%s refused the offer") % map.countries[enemy]["name"])
+		if peace.can_pay(deal):
+			message.emit(Loc.s("%s recusou a proposta", "%s refused the offer") % map.countries[enemy]["name"])
+		else:
+			message.emit(Loc.s("Faltam pontos diplomáticos para as exigências", "Not enough diplomatic power for the demands"))

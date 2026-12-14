@@ -63,9 +63,21 @@ func add(tag: String, amount: float) -> void:
 
 ## Efeitos do modificador estático do imperador (só para ele), somados aos do país.
 func static_modifiers(tag: String) -> Dictionary:
-	if diplomacy and tag != "" and tag == diplomacy.emperor:
-		return _emperor
-	return {}
+	if not (diplomacy and tag != "" and tag == diplomacy.emperor):
+		return {}
+	# + por membro independente do Sacro Império (states_in_hre) e por cidade livre (free_cities_in_hre), fora o próprio imperador
+	var out := _emperor.duplicate()
+	var st := Eu4Data.merged("common/static_modifiers")
+	for t in map.countries:
+		if t == tag or not map.owns_any(t) or not diplomacy.overlord(t).is_empty():          # só os independentes
+			continue
+		var cap := int(map.countries[t].get("capital", -1))
+		if cap < 0 or not bool(map.provinces[cap].get("hre", false)):
+			continue
+		var m := WarExhaustion._nums(st.get("free_cities_in_hre" if "free_city" in map.countries[t].get("reforms", []) else "states_in_hre", []))
+		for k in m:
+			out[k] = float(out.get(k, 0.0)) + float(m[k])
+	return out
 
 
 ## Parte de um efeito que vem do prestígio atual.

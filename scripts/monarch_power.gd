@@ -36,6 +36,9 @@ var policies: Policies           # efeitos das políticas adotadas
 var economy: Economy             # falência encarece tecnologias, ideias e conselheiros
 var prestige: Prestige           # efeitos do prestígio (fora do cache: mudam todo mês) e do imperador
 var stability: Stability         # efeitos da estabilidade (fora do cache)
+var states: States                # posto do governo e capacidade de governo
+var mind: AIMind                  # vantagens da IA e nações com sorte
+var religion: Religion           # efeitos da unidade religiosa (fora do cache)
 var legitimacy: Legitimacy       # efeitos da legitimidade (fora do cache)
 var estates: Estates             # efeitos dos estamentos (fora do cache, mudam todo mês)
 var war_exhaustion: WarExhaustion  # efeitos do cansaço de guerra (fora do cache)
@@ -43,6 +46,8 @@ var tradition: Tradition           # efeitos da tradição militar/naval (fora d
 var cores: Cores                   # efeitos da sobre-extensão (fora do cache)
 var navy: Navy                     # efeitos do bloqueio (total_blockaded, fora do cache)
 var espionage: Espionage           # redes de espiões (custo da tecnologia, SPY_NETWORK_TECH_EFFECT)
+var diplo: DiploActions               # main.gd define (limite de relações)
+var subject_mods: SubjectMods       # main.gd define
 var effects: Eu4Effects          # modificadores de país dos efeitos do EU4 (decisões)
 
 
@@ -80,6 +85,10 @@ func gain(tag: String, cat: String) -> int:
 	# + country_admin/diplomatic/military_power (privilégios, reformas, eventos), como no EU4
 	var key: String = {"adm": "country_admin_power", "dip": "country_diplomatic_power", "mil": "country_military_power"}.get(cat, "")
 	var g := BASE_GAIN + int(m.get(cat, 0)) + (advisors.skill(tag, cat) if advisors else 0)
+	if mind and mind.lucky.has(tag):      # governante de nação com sorte: +1 em cada habilidade
+		g += 1
+	if cat == "dip" and diplo:            # cada relação acima do limite custa 1 ponto por mês
+		g -= maxi(0, diplo.relations_used(tag) - diplo.relation_slots(tag))
 	return g + int(roundf(modifier(tag, key))) if key != "" else g
 
 
@@ -203,6 +212,7 @@ func buy_idea(tag: String, gid: String) -> bool:
 ## Soma de um efeito das ideias do país (tradições, ideias liberadas e bônus completos).
 func modifier(tag: String, key: String) -> float:
 	if not _mods_cache.has(tag):
+		_mods_cache[tag] = {}            # condições que leiam modificadores deste país não entram em círculo
 		_mods_cache[tag] = _sum_mods(tag)
 	var v := float(_mods_cache[tag].get(key, 0.0))
 	if prestige:
@@ -223,6 +233,10 @@ func modifier(tag: String, key: String) -> float:
 		v += cores.effect(tag, key)
 	if navy:
 		v += navy.effect(tag, key)
+	if religion:
+		v += religion.effect(tag, key)
+	if states:
+		v += states.effect(tag, key)
 	return v
 
 
@@ -233,11 +247,12 @@ func power_cost(tag: String, key: String) -> float:
 
 func all_modifiers(tag: String) -> Dictionary:
 	if not _mods_cache.has(tag):
+		_mods_cache[tag] = {}
 		_mods_cache[tag] = _sum_mods(tag)
-	if prestige == null and stability == null and legitimacy == null and estates == null and war_exhaustion == null and tradition == null and economy == null and cores == null and navy == null:
+	if prestige == null and stability == null and legitimacy == null and estates == null and war_exhaustion == null and tradition == null and economy == null and cores == null and navy == null and religion == null and states == null:
 		return _mods_cache[tag]
 	var out: Dictionary = _mods_cache[tag].duplicate()
-	for sys in [prestige, stability, legitimacy, estates, war_exhaustion, tradition, economy, cores, navy]:
+	for sys in [prestige, stability, legitimacy, estates, war_exhaustion, tradition, economy, cores, navy, religion, states]:
 		if sys:
 			var pe: Dictionary = sys.effects(tag)
 			for k in pe:
@@ -280,14 +295,16 @@ func _sum_mods(tag: String) -> Dictionary:
 		add.call(map.religions[rid].get("modifiers", {}))
 	if prestige:
 		add.call(prestige.static_modifiers(tag))
-		# súdito: pu_subject_bonus (união pessoal) e march_bonus (marca) de common/static_modifiers
-		if prestige.diplomacy:
-			var ov: Array = prestige.diplomacy.overlord(tag)
-			if ov.size() >= 2 and str(ov[1]) in ["union", "march"]:
-				var blk := "pu_subject_bonus" if str(ov[1]) == "union" else "march_bonus"
-				add.call(WarExhaustion._nums(Eu4Data.merged("common/static_modifiers").get(blk, [])))
+	if subject_mods:                    # o que o tipo de súdito dá a ele e ao suserano
+		add.call(subject_mods.modifiers(tag))
+	if economy and economy.trade:       # "Trading in": 20% do comércio mundial de um produto
+		add.call(economy.trade.goods_modifiers(tag))
 	if effects:
 		add.call(effects.modifiers(tag))
+	if mind:
+		add.call(mind.modifiers(tag))
+	if states:
+		add.call(states.rank_modifiers(tag))
 	add.call(reform_modifiers(tag))
 	return out
 
@@ -302,9 +319,13 @@ func reform_modifiers(tag: String) -> Dictionary:
 	var out := {}
 	var all := Eu4Data.merged("common/government_reforms")
 	for r in reforms:
-		var m := Estates._mods(Estates.tget(all.get(str(r), []), "modifiers"))
+		var tree: Variant = Estates.tget(all.get(str(r), []), "modifiers")
+		var m := Estates._mods(tree)
 		for k in m:
 			out[k] = float(out.get(k, 0.0)) + m[k]
+		for kv in (tree if tree is Array else []):      # "x = yes" (no_religion_penalty...): 1, como nas ideias
+			if kv is Array and kv.size() == 2 and str(kv[1]) == "yes":
+				out[str(kv[0])] = 1.0
 	return out
 
 
@@ -332,12 +353,16 @@ func _ai_ideas(tag: String) -> void:
 
 
 func _on_month() -> void:
-	for tag in state:
-		for cat in CATS:
-			state[tag]["points"][cat] = mini(MAX_POINTS, points(tag, cat) + gain(tag, cat))
-		if tag != player and not map.technologies.is_empty():
-			for cat in CATS:        # IA simples: pesquisa assim que tiver pontos
-				if points(tag, cat) >= 200:   # nenhuma tecnologia custa menos que isso
-					research(tag, cat)
-			_ai_ideas(tag)
-	changed.emit(player)
+	clock.each(state.keys(), _month_of)
+
+
+func _month_of(tag: String) -> void:
+	for cat in CATS:
+		state[tag]["points"][cat] = mini(MAX_POINTS, points(tag, cat) + gain(tag, cat))
+	if tag != player and not map.technologies.is_empty():
+		for cat in CATS:        # IA simples: pesquisa assim que tiver pontos
+			if points(tag, cat) >= 200:   # nenhuma tecnologia custa menos que isso
+				research(tag, cat)
+		_ai_ideas(tag)
+	if tag == player:
+		changed.emit(player)

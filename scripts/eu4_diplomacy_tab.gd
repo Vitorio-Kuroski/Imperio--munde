@@ -57,7 +57,10 @@ const ACTIONS := {"improve": ["IMPROVERELATIONTITLE", "Melhorar relações", "GF
 		"agitate_for_liberty": ["AGITATEFORLIBERTYTITLE", "Agitar pela liberdade", "GFX_diplomacy_action_covert"],
 		"support_independence": ["OFFERSUPPORTINDEPENDENCETITLE", "Apoiar independência", "GFX_diplomacy_action_alliance"],
 		"ask_support_independence": ["ASKSUPPORTINDEPENDENCETITLE", "Pedir apoio à independência", "GFX_diplomacy_action_alliance"],
-		"share_maps": ["SHAREMAPTITLE", "Pedir mapas", "GFX_diplomacy_action_relation"]}
+		"share_maps": ["SHAREMAPTITLE", "Pedir mapas", "GFX_diplomacy_action_relation"],
+		"claim_throne": ["CLAIMTITLE", "Reivindicar o trono", "GFX_diplomacy_action_dynasty"],
+		"annex": ["INTEGRATETITLE", "Integrar", "GFX_diplomacy_action_influence"],
+		"abandon_union": ["ABANDONUNIONTITLE", "Abandonar a união pessoal", "GFX_diplomacy_action_dynasty"]}
 ## Categorias da lista de ações do EU4, na ordem (chave DIPLOMACYACTION_CATEGORY_<id>, ícone) e as
 ## ações de cada uma (as nossas de DiploActions e, apagadas, as do EU4 que ainda não existem aqui).
 const CATEGORIES := [["alliance", "GFX_diplomacy_action_alliance"], ["influence", "GFX_diplomacy_action_influence"],
@@ -72,14 +75,15 @@ const CATEGORY_OF := {"alliance": "alliance", "break_alliance": "alliance", "joi
 		"sow_discontent": "covert", "sabotage_reputation": "covert", "corrupt_officials": "covert",
 		"infiltrate_administration": "covert", "steal_maps": "covert",
 		"justify_trade_conflict": "covert", "agitate_for_liberty": "covert",
-		"support_independence": "alliance", "ask_support_independence": "alliance", "share_maps": "relation"}
+		"support_independence": "alliance", "ask_support_independence": "alliance", "share_maps": "relation",
+		"claim_throne": "dynasty", "annex": "influence", "abandon_union": "dynasty"}
 ## Ações do EU4 que o jogo ainda não tem: categoria -> [[chave do título, nome em português]].
 const TODO_ACTIONS := {"alliance": [["OFFERCONDOTTIERITITLE", "Oferecer condottieri"]],
 		"influence": [["ENFORCEPEACETITLE", "Impor a paz"], ["VASSALTITLE", "Oferecer vassalagem"],
 			["CURRYFAVORSTITLE", "Pedir favores"], ["THREATENWARTITLE", "Ameaçar com guerra"],
 			["INFLUENCENATIONTITLE", "Influenciar nação"]],
 		"relation": [],
-		"dynasty": [["CLAIMTITLE", "Reivindicar o trono"]],
+		"dynasty": [],
 		"covert": [],
 		"economy": [["embargo", "Embargo"]]}
 const GOOD := Color(0.55, 0.9, 0.45)
@@ -94,6 +98,7 @@ var _choosing := false
 var _dlg: Control                   # DeclareWarDialog do EU4
 var _war_target := ""
 var _war_cb := ""                   # casus belli escolhido ("" = sem casus belli)
+var _armed := ""                     # ação esperando o segundo clique
 var _called: Array = []             # aliados chamados              # janela de escolher rivais aberta (select_rivals_window)
 var last_message := ""
 
@@ -176,8 +181,8 @@ func fill(tag: String) -> void:
 	view._txt(root, "label_fog", rank_title(tag))
 	var rank := root.find_child("government_rank", true, false) as Eu4Gui.Icon
 	if rank:
-		rank.set_frame(clampi(int(c.get("rank", 1)) - 1, 0, 2))
-		rank.tooltip_text = Loc.t("RANK_%d" % int(c.get("rank", 1)), "")
+		rank.set_frame((view.power.states.rank(tag) if view.power.states else clampi(int(c.get("rank", 1)), 1, 3)) - 1)
+		rank.tooltip_text = Loc.t("RANK_%d" % (view.power.states.rank(tag) if view.power.states else int(c.get("rank", 1))), "")
 	var hre := root.find_child("member_of_HRE", true, false) as Control
 	if hre and d:
 		hre.visible = d.in_hre(tag)
@@ -187,7 +192,7 @@ func fill(tag: String) -> void:
 	var ruler := (str(m.get("name", "")) + " " + str(m.get("dynasty", ""))).strip_edges()
 	if is_regency(tag) or ruler == "":       # regência (regent = yes no histórico) ou sem governante
 		ruler = (ruler + " " + Loc.t("INTERREGNUM", "(Interregno)")).strip_edges()
-	view._txt(root, "label_ruler", ruler)
+	view._txt(root, "label_ruler", ruler, view.diplo.unions.death_text(tag) if view.diplo and view.diplo.unions and str(c.get("government", "")) == "monarchy" else "")
 	for cat in ["adm", "dip", "mil"]:
 		view._txt(root, "ruler_%s_value" % cat, str(int(m.get(cat, 0))))
 	var heir: Dictionary = c.get("heir", {})
@@ -233,7 +238,8 @@ func fill(tag: String) -> void:
 		var o2 := dip.opinion(player, tag)
 		_value(root, "relation_value", _num(o1), o1, Loc.f("OPINIONOF", {"WHO_ADJ": c["name"], "NAME": map.countries[player]["name"]},
 				"Opinião de %s sobre %s:" % [c["name"], map.countries[player]["name"]]) + "\n" \
-				+ DiploActions.breakdown_text(dip.breakdown(tag, player)))
+				+ DiploActions.breakdown_text(dip.breakdown(tag, player)) \
+				+ ("\n\n" + view.power.mind.text(tag, player) if view.power.mind else ""))
 		_value(root, "relation_value_2", _num(o2), o2, Loc.f("OPINIONOF", {"WHO_ADJ": map.countries[player]["name"],
 				"NAME": c["name"]}, "Opinião de %s sobre %s:" % [map.countries[player]["name"], c["name"]]) + "\n" \
 				+ DiploActions.breakdown_text(dip.breakdown(player, tag)))
@@ -454,9 +460,10 @@ func _fill_declare() -> void:
 " \
 					+ Loc.f(goal + "_desc", {"COUNTRY": map.countries[a]["name"] if goal.begins_with("defend") else map.countries[b]["name"]}, "")
 	else:
-		txt = Loc.t("STABHIT_FROM_NO_CB", "Sem casus belli") + "
-" + Loc.s("Declarar sem casus belli custa %d de estabilidade.",
-				"Declaring without a casus belli costs %d stability.") % -CasusBelli.NO_CB_STABILITY
+		txt = Loc.t("STABHIT_FROM_NO_CB", "Sem casus belli")
+	var war_cost: String = view.diplo.war_cost_text(a, b, _war_cb)
+	if war_cost != "":
+		txt += "\n" + war_cost
 	var desc := _dlg.find_child("Description", true, false) as Label
 	if desc:
 		desc.text = txt
@@ -728,6 +735,10 @@ func _fill_actions(tag: String) -> void:
 			continue
 		if a == "break_marriage" and not (tag in view.diplomacy.marriages(player)):
 			continue
+		if a in ["annex", "abandon_union"]:       # só com súdito nosso
+			var sov := view.diplomacy.overlord(tag)
+			if sov.is_empty() or str(sov[0]) != player or (a == "abandon_union" and not dip.unions.is_union(str(sov[1]))):
+				continue
 		if a == "alliance" and tag in view.diplomacy.allies(player):
 			continue
 		if a == "royal_marriage" and tag in view.diplomacy.marriages(player):
@@ -869,6 +880,13 @@ func _action_row(row: Control, a: String, tag: String, player: String) -> void:
 			tip += String.chr(10) + dip.espionage.agitate_tooltip(player, tag)
 		elif dip.espionage and a == "justify_trade_conflict":
 			tip += String.chr(10) + dip.espionage.justify_tooltip(player, tag) + String.chr(10) + dip.espionage.tooltip(player, tag)
+		elif a == "annex" and dip.unions and not view.diplomacy.overlord(tag).is_empty():
+			tip += String.chr(10) + dip.unions.annex_text(player, tag)
+		elif a == "claim_throne":
+			tip += String.chr(10) + Loc.s("−20 de prestígio, −100 de opinião deles e −50 dos outros casados com eles; dá um casus belli de união pessoal",
+					"−20 prestige, −100 opinion with them and −50 with their other marriage partners; gives a personal union casus belli")
+		elif a == "abandon_union":
+			tip += String.chr(10) + Loc.s("−25 de prestígio e 5 anos de trégua", "−25 prestige and a 5-year truce")
 		elif a == "share_maps":
 			var stt := dip.share_tooltip(player, tag)
 			if stt != "":
@@ -902,8 +920,7 @@ func _action_row(row: Control, a: String, tag: String, player: String) -> void:
 					roundi(dip.coalition.threshold()), dip.coalition.members_against(tag).size()]
 		if a == "declare_war" and dip.cbs:
 			if cb_list.is_empty():
-				tip += "\n" + Loc.s("Sem casus belli: declarar custa %d de estabilidade", "No casus belli: declaring costs %d stability") \
-						% -CasusBelli.NO_CB_STABILITY
+				tip += "\n" + dip.war_cost_text(player, tag, "")
 			else:
 				tip += "\n" + Loc.s("Casus belli: ", "Casus belli: ") + ", ".join(cb_list.map(func(c): return CasusBelli.name_of(c))) \
 						+ "\n" + Loc.s("Será usado: %s", "Will use: %s") % CasusBelli.name_of(cb_list[0])
@@ -928,6 +945,11 @@ func _action_row(row: Control, a: String, tag: String, player: String) -> void:
 				if a == "white_peace" and not view.peace_requested.get_connections().is_empty():
 					view.peace_requested.emit(tag)      # abre a tela de paz do EU4
 					return
+				if a in ["annex", "abandon_union", "claim_throne"] and _armed != a + tag:
+					_armed = a + tag                    # dois cliques: não dá para desfazer
+					view.message.emit(Loc.s("Clique de novo para confirmar: %s", "Click again to confirm: %s") % name)
+					return
+				_armed = ""
 				last_message = dip.act(a, player, tag)
 				view.refresh())
 
@@ -956,7 +978,8 @@ func _fill_opinions(tag: String) -> void:
 		var ol := row.find_child("country_opinion", true, false) as Control
 		if ol:                             # dica com os modificadores só quando o mouse chega (Eu4Tooltip)
 			ol.mouse_filter = Control.MOUSE_FILTER_PASS
-			ol.set_meta("tooltip_call", func(): return DiploActions.breakdown_text(dip.breakdown(t, tag)))
+			ol.set_meta("tooltip_call", func(): return DiploActions.breakdown_text(dip.breakdown(t, tag)) \
+					+ ("\n\n" + view.power.mind.text(t, tag) if view.power.mind else ""))
 		view._txt(row, "country_opinion_2", "")
 		var f := row.find_child("country_flag", true, false) as TextureButton
 		if f:

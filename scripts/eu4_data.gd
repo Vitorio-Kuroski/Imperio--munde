@@ -60,7 +60,8 @@ static func merged(path: String) -> Dictionary:
 	names.sort()
 	for n in names:
 		for kv in files[n]:
-			if kv[0] != "" and not out.has(kv[0]):
+			# a 1ª definição vale; um bloco vazio é só a declaração do nome (common/subject_types)
+			if kv[0] != "" and (not out.has(kv[0]) or (out[kv[0]] is Array and out[kv[0]].is_empty())):
 				out[kv[0]] = kv[1]
 	_merged[path] = out
 	return out

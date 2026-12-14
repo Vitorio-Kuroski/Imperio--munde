@@ -36,6 +36,99 @@ func setup(m: MapView, c: GameClock, pw: MonarchPower, d: Diplomacy) -> void:
 	power = pw
 	diplomacy = d
 	_rules = map.trade_rules
+	clock.month_passed.connect(_on_month)
+
+
+# ------------------------------------------------------------------ objetivo da guerra
+## Placar do objetivo (wiki do EU4, Casus belli#War goals; NMilitary): o lado que cumpre o objetivo ganha
+## DEFAULT_WARGOAL_TICKINGWARSCORE_BONUS (0,4) por mês, até WARGOAL_MAX_BONUS (25). Tomar/defender província ou
+## capital: quem a controla (um terceiro, como rebeldes: ninguém); superioridade: quem tem ao menos
+## SUPERIORITY_WARGOAL_WARSCORE_THRESHOLD (10) de placar em batalhas; bloquear portos: na proporção dos portos
+## bloqueados. Sem casus belli não há objetivo. `w["ticking"]` é dos atacantes (negativo = dos defensores).
+var cbs: CasusBelli                  # main.gd define
+var navy: Navy                       # main.gd define
+var mind: AIMind                     # main.gd define (aliados defensivos não entram em ataques)
+
+
+func _on_month() -> void:
+	for w in wars.values():
+		var r := goal_rate(w)
+		if r != 0.0:
+			var mx := float(Eu4Data.define("NMilitary", "WARGOAL_MAX_BONUS", 25))
+			w["ticking"] = clampf(float(w.get("ticking", 0.0)) + r, -mx, mx)
+
+
+## Quanto o placar do objetivo muda por mês (positivo = a favor dos atacantes).
+func goal_rate(w: Dictionary) -> float:
+	var gid := str(w.get("war_goal", ""))
+	if gid == "" or cbs == null or not cbs.goals.has(gid) or w["attackers"].is_empty() or w["defenders"].is_empty():
+		return 0.0
+	var rate := float(Eu4Data.define("NMilitary", "DEFAULT_WARGOAL_TICKINGWARSCORE_BONUS", 0.4))
+	match str(cbs.goals[gid].get("type", "")):
+		"superiority":
+			var b := _battle_points(w)
+			var need := float(Eu4Data.define("NMilitary", "SUPERIORITY_WARGOAL_WARSCORE_THRESHOLD", 10))
+			return rate if b >= need else (-rate if b <= -need else 0.0)
+		"blockade_ports":
+			if navy == null:
+				return 0.0
+			return rate * (navy.blockade_share(w["defenders"][0]) - navy.blockade_share(w["attackers"][0]))
+		_:
+			var pid := int(w.get("goal_pid", -1))
+			if pid < 0:
+				return 0.0
+			var c := controller_of(pid)
+			return rate if c in w["attackers"] else (-rate if c in w["defenders"] else 0.0)
+
+
+## Província do objetivo, escolhida ao declarar: a capital do defensor (take_capital), a do atacante
+## (defend_capital) ou a de maior desenvolvimento do alvo entre as allowed_provinces do objetivo
+## (take_province...; APROXIMAÇÃO: no EU4 o jogador escolhe). −1 se o objetivo não é uma província.
+func _goal_province(a: String, b: String, goal: String) -> int:
+	if goal == "" or cbs == null or not cbs.goals.has(goal):
+		return -1
+	match str(cbs.goals[goal].get("type", "")):
+		"superiority", "blockade_ports", "defend_country":
+			return -1
+		"take_capital":
+			return int(map.countries[b].get("capital", -1))
+		"defend_capital":
+			return int(map.countries[a].get("capital", -1))
+	var allowed: Variant = Estates.tget(cbs.goals[goal].get("attacker", []), "allowed_provinces")
+	var best := -1
+	for p in map.provinces_of(b):
+		var pid := int(p["id"])
+		if allowed is Array and cbs.check_province(allowed, pid, a, b) != true:
+			continue
+		if best < 0 or float(p["development"]) > float(map.provinces[best]["development"]):
+			best = pid
+	if best < 0:                          # o motivo é de um súdito: a província que ele reivindica
+		var hs: Dictionary = cbs.holders(a)
+		for p in map.provinces_of(b):
+			for t in p.get("claims", []) + p.get("cores", []):
+				if t != b and hs.has(t) and (best < 0 or float(p["development"]) > float(map.provinces[best]["development"])):
+					best = int(p["id"])
+	return best
+
+
+func _battle_points(w: Dictionary) -> float:
+	var cap := float(_rules.get("warscore_max_from_battles", 40))
+	return clampf(float(w["battle_score"]), -cap, cap)
+
+
+## Dica do placar visto por `tag`: ocupação, batalhas e objetivo da guerra.
+func score_text(w: Dictionary, tag: String) -> String:
+	var f := 1.0 if tag in w["attackers"] else -1.0
+	var occ := (_occupation(w["defenders"], w["attackers"]) - _occupation(w["attackers"], w["defenders"])) * f
+	var t := Loc.s("Ocupação: %+d%%", "Occupation: %+d%%") % roundi(occ)
+	t += "\n" + Loc.s("Batalhas: %+d%%", "Battles: %+d%%") % roundi(_battle_points(w) * f)
+	if str(w.get("war_goal", "")) == "":
+		return t + "\n" + Loc.s("Sem casus belli, não há objetivo de guerra", "No casus belli, no war goal")
+	t += "\n" + Loc.s("Objetivo da guerra: %s (%s por mês)", "War goal: %s (%s per month)") % [
+			("%+.1f%%" % (float(w.get("ticking", 0.0)) * f)).replace(".", Loc.dec), ("%+.1f" % (goal_rate(w) * f)).replace(".", Loc.dec)]
+	if int(w.get("goal_pid", -1)) >= 0:
+		t += "\n" + Loc.s("Controlar %s", "Control %s") % map.provinces[int(w["goal_pid"])]["name"]
+	return t
 
 
 func controller_of(pid: int) -> String:
@@ -50,11 +143,31 @@ func wars_of(tag: String) -> Array:
 	return out
 
 
+## Quem é inimigo de quem, pronto (desempenho: a IA, as frotas e os combates perguntam milhares de vezes por dia):
+## tag -> {inimigo: id da primeira guerra entre os dois}. Refeito quando uma guerra começa, acaba ou alguém sai dela.
+var _foes := {}
+var _foes_ok := false
+
+
+func _foe_table() -> Dictionary:
+	if not _foes_ok:
+		_foes_ok = true
+		_foes.clear()
+		for id in wars:
+			var w: Dictionary = wars[id]
+			for a in w["attackers"]:
+				var da: Dictionary = _foes.get_or_add(a, {})
+				for d in w["defenders"]:
+					if not da.has(d):
+						da[d] = id
+					var dd: Dictionary = _foes.get_or_add(d, {})
+					if not dd.has(a):
+						dd[a] = id
+	return _foes
+
+
 func at_war(tag: String) -> bool:
-	for w in wars.values():
-		if tag in w["attackers"] or tag in w["defenders"]:
-			return true
-	return false
+	return _foe_table().has(tag)
 
 
 ## Países em alguma guerra (tag -> true): só os exércitos deles podem lutar ou cercar.
@@ -63,11 +176,8 @@ func tags_at_war() -> Dictionary:
 	for t in rebel_wars:              # rebeldes: inimigos sem ser guerra (cercos e batalhas valem)
 		out[t] = true
 		out[REBELS] = true
-	for w in wars.values():
-		for t in w["attackers"]:
-			out[t] = true
-		for t in w["defenders"]:
-			out[t] = true
+	for t in _foe_table():
+		out[t] = true
 	return out
 
 
@@ -79,10 +189,8 @@ func hostile(a: String, b: String) -> bool:
 		return rebel_wars.has(b)
 	if b == REBELS:
 		return rebel_wars.has(a)
-	for w in wars.values():
-		if (a in w["attackers"] and b in w["defenders"]) or (a in w["defenders"] and b in w["attackers"]):
-			return true
-	return false
+	var t := _foe_table()
+	return t.has(a) and t[a].has(b)
 
 
 func enemies_of(tag: String) -> Array:
@@ -91,20 +199,14 @@ func enemies_of(tag: String) -> Array:
 		return rebel_wars.keys()
 	if rebel_wars.has(tag):
 		out.append(REBELS)
-	for w in wars.values():
-		if tag in w["attackers"]:
-			out.append_array(w["defenders"])
-		elif tag in w["defenders"]:
-			out.append_array(w["attackers"])
+	out.append_array(_foe_table().get(tag, {}).keys())
 	return out
 
 
 ## Guerra em que `a` e `b` se enfrentam (vazio se nenhuma).
 func war_between(a: String, b: String) -> Dictionary:
-	for w in wars.values():
-		if (a in w["attackers"] and b in w["defenders"]) or (a in w["defenders"] and b in w["attackers"]):
-			return w
-	return {}
+	var t := _foe_table()
+	return wars.get(t[a][b], {}) if t.has(a) and t[a].has(b) else {}
 
 
 ## "" se `a` pode declarar guerra a `b`, senão o motivo.
@@ -178,10 +280,12 @@ func declare(a: String, b: String, cb := "", goal := "", coalition: Array = [], 
 	var defenders: Array = s[1]
 	var w := {"id": _next, "name": Loc.s("Guerra %s–%s", "%s–%s War") % [map.countries[a]["name"], map.countries[b]["name"]],
 			"attackers": attackers, "defenders": defenders, "start": [clock.year, clock.month, clock.day],
-			"battle_score": 0.0, "cb": cb, "war_goal": goal, "coalition": not coalition.is_empty()}
+			"battle_score": 0.0, "cb": cb, "war_goal": goal, "coalition": not coalition.is_empty(),
+			"ticking": 0.0, "goal_pid": _goal_province(a, b, goal)}
 	if not coalition.is_empty():
 		w["name"] = Loc.s("Coalizão contra %s", "Coalition against %s") % map.countries[b]["name"]
 	wars[_next] = w
+	_foes_ok = false
 	_next += 1
 	changed.emit()
 	return w
@@ -224,6 +328,8 @@ func sides(a: String, b: String, coalition: Array = [], called: Variant = null) 
 			continue
 		if called is Array and not (al in called):
 			continue
+		if called == null and mind and not mind.joins_offensive(al, a):
+			continue                      # aliado só para a defesa
 		var ok := true
 		for d in defenders:              # aliado dos dois lados fica de fora
 			if d in diplomacy.allies(al):
@@ -238,8 +344,7 @@ func sides(a: String, b: String, coalition: Array = [], called: Variant = null) 
 ## Placar dos atacantes (−100 a +100).
 func score(w: Dictionary) -> float:
 	var occ := _occupation(w["defenders"], w["attackers"]) - _occupation(w["attackers"], w["defenders"])
-	var cap := float(_rules.get("warscore_max_from_battles", 40))
-	return clampf(occ + clampf(float(w["battle_score"]), -cap, cap), -100.0, 100.0)
+	return clampf(occ + _battle_points(w) + float(w.get("ticking", 0.0)), -100.0, 100.0)
 
 
 ## % do desenvolvimento de `victims` ocupado por `occupiers`.
@@ -291,6 +396,7 @@ func end_war(id: int) -> void:
 	if w.is_empty():
 		return
 	wars.erase(id)
+	_foes_ok = false
 	if w.get("coalition", false) and not w["defenders"].is_empty():
 		# guerra de coalizão: trégua de todos os membros com o alvo (saem da coalizão)
 		for t in w["attackers"]:
@@ -313,6 +419,7 @@ func leave_war(id: int, tags: Array) -> void:
 		if not gone.is_empty():
 			_clear_occupation(gone, other)
 			w[side] = w[side].filter(func(t): return not (t in tags))
+			_foes_ok = false
 	if w["attackers"].is_empty() or w["defenders"].is_empty():
 		end_war(id)
 		return

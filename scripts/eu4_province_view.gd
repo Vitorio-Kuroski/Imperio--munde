@@ -41,7 +41,8 @@ const HIDE_WINDOWS := ["state_window", "buildings_window", "change_culture_view"
 ## Aba do estado (state_window): o que aparece. Estados, éditos, prosperidade e capacidade de
 ## governo ainda não existem (os botões ficam apagados).
 const STATE_KEEP := ["states_view_bg", "state_name", "income_label", "income_value", "edict_icon", "current_edict",
-		"view_edicts_button", "make_state", "core_all", "sort_state_core", "sort_state_province_name",
+		"view_edicts_button", "make_state", "abandon_state", "core_all", "governing_capacity_label", "governing_capacity_value",
+		"current_edict_effect", "sort_state_core", "sort_state_province_name",
 		"sort_state_shield", "sort_state_development", "sort_state_religion", "sort_state_province_culture",
 		"sort_state_unrest", "sort_state_fort", "sort_state_devastation", "provinces_listbox"]
 ## Posição da state_window no layout de 768 px (positionType state_view_lowres_pos; o EU4 a move).
@@ -58,6 +59,9 @@ var terrain_tip: Callable          # rótulo do terreno -> texto extra (main.gd)
 var army: Army                     # main.gd define (suprimento)
 var siege: Siege                   # forte e guarnição
 var autonomy: Autonomy             # autonomia local (botões e valor)
+var fmt_mods := Callable()         # main.gd define (efeitos em texto)
+var states: States                 # main.gd define (estados, éditos)
+var espionage: Espionage           # main.gd define (prazo das reivindicações)
 var unrest: Unrest                 # agitação (valor e dica)
 var core_maker: Cores              # criar núcleo (add_core_button)
 var cultures: Cultures             # converter a cultura (change_culture_button)
@@ -284,11 +288,18 @@ func _stxt(name: String, text: String, tip := "") -> void:
 		c.mouse_filter = Control.MOUSE_FILTER_PASS
 
 
+## Eficiência do imposto da província: a local + a do país (`Economy.local_tax_efficiency`).
+func _tax_eff(p: Dictionary) -> float:
+	if power == null or power.economy == null or str(p.get("owner", "")) == "":
+		return 1.0 + map.building_mod(p, "local_tax_modifier")
+	return maxf(0.0, power.economy.local_tax_efficiency(p) + power.modifier(str(p["owner"]), "global_tax_modifier"))
+
+
 ## Renda mensal da província (impostos + produção), como na aba da província.
 func _income(p: Dictionary) -> float:
 	var gid: String = p.get("trade_goods", "")
 	var price := float(map.trade_goods[gid]["price"]) if map.trade_goods.has(gid) else 0.0
-	return int(p.get("base_tax", 0)) * (1.0 + map.building_mod(p, "local_tax_modifier")) / 12.0 \
+	return int(p.get("base_tax", 0)) * _tax_eff(p) / 12.0 \
 			+ map.goods_produced(p) * price * (1.0 + map.building_mod(p, "local_production_efficiency")) / 12.0
 
 
@@ -310,10 +321,10 @@ func _fill_state(id: int) -> void:
 		if owner != "" and q["owner"] == owner:
 			inc += _income(q)
 	var oname: String = map.countries.get(owner, {}).get("name", "—")
-	_stxt("income_label", Loc.clean(Loc.f("STATE_INCOME_LABEL", {"OWNER": oname}, "Renda do estado ($OWNER$):")))
+	_stxt("income_label", Loc.clean(Loc.f("STATE_INCOME_LABEL", {"OWNER": oname}, "Renda do estado ($OWNER$):")).replace("@", ""))
 	_stxt("income_value", _num(inc), Loc.s("Impostos + produção das províncias de %s na área, por mês",
 			"Tax + production of %s's provinces in the area, per month") % oname)
-	_stxt("current_edict", Loc.t("NO_EDICT_PLAIN", "Nenhum édito"), _off)
+	_fill_state_buttons(id, owner, inc)
 	var key := _state_sort
 	var desc := _state_desc
 	var val := func(q: Dictionary) -> Variant:
@@ -338,6 +349,99 @@ func _fill_state(id: int) -> void:
 		_state_row(rows[i], provs[i], owner)
 
 
+## Estado ou território, capacidade de governo, édito, prosperidade e os botões da aba (só nas terras do jogador).
+func _fill_state_buttons(id: int, owner: String, inc: float) -> void:
+	_stxt("current_edict", Loc.t("NO_EDICT_PLAIN", "Nenhum édito"), _off)
+	if states == null or owner == "":
+		for n in ["make_state", "abandon_state", "core_all", "view_edicts_button"]:
+			_state_button(n, false, "", Callable())
+		return
+	var p: Dictionary = map.provinces[id]
+	var area := states.area_of(p)
+	var mine := power != null and owner == power.player
+	var on := states.is_state(owner, area)
+	var key := owner + "|" + area
+	_stxt("state_name", (Loc.s("Estado: %s", "State: %s") if on else Loc.s("Território: %s", "Territory: %s")) % states.area_name(area))
+	var cost := 0.0
+	for q in states.provinces(owner, area):
+		cost += states.province_cost(map.provinces[q])
+	_stxt("governing_capacity_label", Loc.t("GOVERNING_CAPACITY", "Capacidade de governo"))
+	_stxt("governing_capacity_value", "%d (%d/%d)" % [roundi(cost), roundi(states.used(owner)), roundi(states.capacity(owner))],
+			states.capacity_text(owner, fmt_mods))
+	var up := states.maintenance(owner, area)
+	_stxt("income_value", _num(inc - up), Loc.s("Impostos e produção: %s\nManutenção do estado: −%s\nProsperidade: %d%%",
+			"Tax and production: %s\nState maintenance: −%s\nProsperity: %d%%") % [_num(inc), _num(up), roundi(float(states.prosperity.get(key, 0.0)))])
+	var ed := states.edict_of(owner, area)
+	if ed != "":
+		_stxt("current_edict", States.edict_name(ed))
+	_stxt("current_edict_effect", str(fmt_mods.call(states.edict_mods(ed))) if ed != "" and fmt_mods.is_valid() else "")
+	var why := states.why_not_make(owner, area)
+	_state_button("make_state", mine and not on, Loc.s("Tornar estado: a autonomia mínima cai para 50%%, e para 0%% com núcleo pleno.\nCusto de governo sobe para cerca de %d.",
+			"Make state: minimum autonomy drops to 50%%, and to 0%% with full cores.\nGoverning cost rises to about %d.") % roundi(cost * 2.0) + ("\n" + why if why != "" else ""),
+			func(): states.make(owner, area), why == "")
+	why = states.why_not_abandon(owner, area)
+	_state_button("abandon_state", mine and on, Loc.s("Voltar a território: os núcleos plenos viram territoriais",
+			"Turn back into a territory: full cores become territorial") + ("\n" + why if why != "" else ""),
+			func(): states.abandon(owner, area), why == "")
+	var todo := []
+	var adm := 0
+	for q in states.provinces(owner, area):
+		if states.is_territorial(owner, map.provinces[q]):
+			todo.append(q)
+			adm += core_maker.upgrade_cost(owner, q) if core_maker else 0
+	_state_button("core_all", mine and on and not todo.is_empty(), Loc.s("Tornar plenos %d núcleo(s): %d pontos administrativos",
+			"Make %d core(s) full: %d administrative power") % [todo.size(), adm], func():
+		for q in todo:
+			core_maker.upgrade(owner, q), core_maker != null and power.points(owner, "adm") >= adm)
+	_state_button("view_edicts_button", mine and on, Loc.s("Escolher um édito: +200% da manutenção do estado, por pelo menos 12 meses",
+			"Choose an edict: +200% state maintenance, for at least 12 months"), func(): _edict_menu(owner, area))
+
+
+func _state_button(n: String, show: bool, tip: String, f: Callable, on := true) -> void:
+	var b := _state.find_child(n, true, false) as BaseButton if _state else null
+	if b == null:
+		return
+	b.visible = show
+	if not show:
+		return
+	Eu4Gui.set_enabled(b, on)
+	b.tooltip_text = tip
+	for c in b.pressed.get_connections():
+		b.pressed.disconnect(c["callable"])
+	if on and f.is_valid():
+		b.pressed.connect(func():
+			f.call()
+			refresh_open())
+
+
+## Refaz a tela aberta (estado, núcleo ou édito mudou).
+func refresh_open() -> void:
+	if visible and pid >= 0:
+		show_province(pid)
+
+
+## Menu com os éditos possíveis e os efeitos de cada um.
+func _edict_menu(tag: String, area: String) -> void:
+	var m := PopupMenu.new()
+	var ids := [""] + states.edict_list(tag)
+	for i in ids.size():
+		var id: String = ids[i]
+		var t := Loc.s("Nenhum édito", "No edict") if id == "" else States.edict_name(id)
+		if id != "" and fmt_mods.is_valid():
+			t += " — " + str(fmt_mods.call(states.edict_mods(id)))
+		m.add_item(t, i)
+		var why := states.why_not_edict(tag, area, id)
+		m.set_item_disabled(i, why != "")
+		m.set_item_tooltip(i, why)
+	m.id_pressed.connect(func(i: int):
+		states.enact(tag, area, ids[i])
+		refresh_open())
+	m.popup_hide.connect(m.queue_free)
+	add_child(m)
+	m.position = Vector2i(get_viewport().get_mouse_position())
+	m.popup()
+
+
 func _state_row(row: Control, q: Dictionary, owner: String) -> void:
 	var qid := int(q["id"])
 	var qo: String = q["owner"]
@@ -345,7 +449,8 @@ func _state_row(row: Control, q: Dictionary, owner: String) -> void:
 	var ci := row.find_child("core_status", true, false) as Control
 	if ci:
 		ci.visible = core
-		ci.tooltip_text = Loc.t("CORE", "Núcleo") + ": " + str(map.countries.get(owner, {}).get("name", owner))
+		ci.tooltip_text = (Loc.s("Núcleo territorial", "Territorial core") if states and states.is_territorial(owner, q) else Loc.t("CORE", "Núcleo")) \
+				+ ": " + str(map.countries.get(owner, {}).get("name", owner))
 	var nm := row.find_child("name", true, false) as Label
 	if nm:
 		nm.text = str(q["name"])
@@ -588,7 +693,7 @@ func show_province(id: int) -> void:
 			if sh:
 				sh.set_flag(_flag(t))
 				sh.tooltip_text = ("%s: %s" % [Loc.t("CLAIMS", "Reivindicação") if t in claims and not (t in cores) else Loc.t("CORE", "Núcleo"),
-						map.country_name(t)])
+						map.country_name(t)]) + (espionage.claim_text(t, id) if espionage and t in claims else "")
 			item.custom_minimum_size = Vector2(26, 30)
 			box2.add_child(item)
 	if unrest and not foreign:
@@ -635,7 +740,7 @@ func show_province(id: int) -> void:
 				b.tooltip_text += "\n" + why
 	var gid: String = p.get("trade_goods", "")
 	var price := float(map.trade_goods[gid]["price"]) if map.trade_goods.has(gid) else 0.0
-	var tax := bt * (1.0 + map.building_mod(p, "local_tax_modifier")) / 12.0 * (1.0 - aut / 100.0)
+	var tax := bt * _tax_eff(p) / 12.0 * (1.0 - aut / 100.0)
 	var prod := map.goods_produced(p) * price * (1.0 + map.building_mod(p, "local_production_efficiency")) / 12.0 * (1.0 - aut / 100.0)
 	_txt("tax_value", _num(tax))
 	_txt("production_value", _num(prod))

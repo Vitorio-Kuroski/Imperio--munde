@@ -319,24 +319,41 @@ func _on_day() -> void:
 		send(p["id"], p["tag"], int(p["pid"]), p["from"], 0)
 	var d := effects.day
 	# MTTH do país do jogador: um terço dos eventos a cada dia do rodízio de 20 dias (cada evento a cada 20)
+	# (um evento por vez, pela fila do relógio: não para a tela)
 	var slot := d % _offset
-	var cc := _candidates(player, "country")
-	for j in range(slot, cc.size(), _offset):
-		_try_mtth(cc[j], player, -1)
-	var pc := _candidates(player, "province")
-	# províncias do jogador: cada uma no seu dia do rodízio
-	for p in map.provinces_of(player):
-		var pid := int(p["id"])
-		if pid % _offset != slot:
-			continue
-		for id in _province_candidates(pid, pc):
-			_try_mtth(id, player, pid)
+	clock.steps([_day_country.bind(slot), _day_provinces.bind(slot)])
 	# pulsos: o país do jogador no seu dia do ano
 	if _day_of_year() == absi(hash(player + "pulse")) % 365 + 1:
 		for name in _pulses:
 			var every: int = PULSES[name]
 			if (clock.year - 1444) % every == absi(hash(name + player)) % every:
-				_pulse(name, player)
+				clock.steps([_pulse.bind(name, player)])
+
+
+func _day_country(slot: int) -> void:
+	var cc := _candidates(player, "country")
+	var todo := []
+	for j in range(slot, cc.size(), _offset):
+		todo.append(cc[j])
+	clock.each(todo, func(id): _try_mtth(id, player, -1))
+
+
+## Províncias do jogador: cada uma no seu dia do rodízio.
+func _day_provinces(slot: int) -> void:
+	var pc := _candidates(player, "province")
+	var pids := []
+	for p in map.provinces_of(player):
+		if int(p["id"]) % _offset == slot:
+			pids.append(int(p["id"]))
+	clock.each(pids, func(pid):
+		clock.each(_province_candidates(pid, pc), func(id): _try_mtth(id, player, pid)))
+
+
+## Monta as listas de eventos possíveis antes de o relógio andar (~0,5 s, ao começar a partida).
+func warm_up() -> void:
+	if not _events.is_empty() and player != "":
+		_candidates(player, "country")
+		_candidates(player, "province")
 
 
 ## Eventos MTTH que passam no filtro barato para o país (refeito uma vez por ano). A lista nova do ano é

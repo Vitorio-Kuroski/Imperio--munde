@@ -140,6 +140,6 @@ static func fmt(s: int) -> String:
 
 
 func _on_month() -> void:
-	for t in value:
+	clock.each(value.keys(), func(t):
 		if t != power.player and of(t) < AI_TARGET and why_not(t) == "":
-			boost(t)
+			boost(t))

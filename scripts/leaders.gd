@@ -210,10 +210,17 @@ func free_pool(tag: String) -> int:
 
 func upkeep(tag: String) -> float:
 	var n := 0                          # governante/herdeiro general não custa manutenção
+	var sea := 0
 	for l in of(tag):
 		if str(l.get("ruler", "")) == "":
-			n += 1
-	return maxf(0.0, n - free_pool(tag)) * _d("NMilitary", "LEADER_MAINTENANCE_COST", 1.0)
+			if l["type"] in ["admiral", "explorer"]:
+				sea += 1
+			else:
+				n += 1
+	# cada 100 de limite de força dá 1,25 general grátis em terra, e o naval, no mar (modificadores estáticos)
+	n = maxi(0, n - (floori(army.force_limit(tag) * 0.0125) if army else 0))
+	sea = maxi(0, sea - (floori(navy.force_limit(tag) * 0.0125) if navy else 0))
+	return maxf(0.0, n + sea - free_pool(tag)) * _d("NMilitary", "LEADER_MAINTENANCE_COST", 1.0)
 
 
 func cost(tag: String) -> int:
@@ -618,26 +625,29 @@ func _on_month() -> void:
 func _ai() -> void:
 	if war == null:
 		return
-	_ai_explore()
+	clock.steps([_ai_explore])
+	clock.each(war.tags_at_war().keys(), _ai_war)
+
+
+func _ai_war(t: String) -> void:
 	var per := int(_d("NAI", "REGIMENTS_PER_GENERAL", 15))
-	for t in war.tags_at_war():
-		if t == power.player:
+	if t == power.player:
+		return
+	var regs := army.regiments(t)
+	var mine := of(t)
+	var want := mini(ceili(float(regs) / float(per)), free_pool(t))
+	if mine.size() < want and power.points(t, "mil") >= cost(t) + 100:
+		recruit(t)
+	# generais livres nos maiores exércitos sem general
+	var armies := army.armies_of(t)
+	armies.sort_custom(func(a, b): return army.strength(a) > army.strength(b))
+	for a in armies:
+		if not of_army(int(a["id"])).is_empty():
 			continue
-		var regs := army.regiments(t)
-		var mine := of(t)
-		var want := mini(ceili(float(regs) / float(per)), free_pool(t))
-		if mine.size() < want and power.points(t, "mil") >= cost(t) + 100:
-			recruit(t)
-		# generais livres nos maiores exércitos sem general
-		var armies := army.armies_of(t)
-		armies.sort_custom(func(a, b): return army.strength(a) > army.strength(b))
-		for a in armies:
-			if not of_army(int(a["id"])).is_empty():
-				continue
-			var f := best_free(t)
-			if f.is_empty():
-				break
-			assign(int(f["id"]), int(a["id"]))
+		var f := best_free(t)
+		if f.is_empty():
+			break
+		assign(int(f["id"]), int(a["id"]))
 
 
 ## IA dos conquistadores (APROXIMAÇÃO das prioridades do EU4): o exército com conquistador parado anda até a

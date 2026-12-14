@@ -258,7 +258,7 @@ const ALWAYS_FALSE := ["mission_completed", "has_ruler_flag", "is_excommunicated
 		"is_in_league_war", "is_league_enemy", "is_colonial_nation_of", "has_privateers",
 		"has_spawned_supported_rebels", "is_revolution_target",
 		"hre_religion_treaty", "crusade_target", "is_imperial_ban_allowed", "hre_reform_passed", "is_religion_reformed",
-		"invasion_nation", "colony_claim", "succession_claim", "cb_on_government_enemies"]
+		"invasion_nation", "colony_claim", "cb_on_government_enemies"]
 var unknown := {}                 # condições que o jogo não conhece (para depurar): chave -> vezes
 var root_pid := -1                # ROOT é uma província (spawn_chance dos rebeldes): "religion = ROOT" etc.
 
@@ -646,12 +646,27 @@ func _country_cond(k: String, v: Variant, tag: String, root: String, from: Strin
 				return _cul_group(str(c.get("primary_culture", ""))) == _cul_group(str(rp.get("culture", "")))
 	match k:
 		# mecânicas que ainda não existem: personalidades, facções, cultos, deuses, piedade, Estados Gerais
-		"ruler_has_personality", "ruler_has_personality_ancestor", "heir_has_personality", "consort_has_personality", "heir_has_personality_ancestor", "consort_has_personality_ancestor", "faction_in_power", "has_faction", "has_estate_influence_modifier", "has_estate_loyalty_modifier", "has_adopted_cult", "has_personal_deity", "has_states_general_mechanic", "has_government_mechanic", "has_consort_flag", "has_heir_flag", "has_ruler_flag", "government_power_frozen", "has_government_power", "primitives", "uses_piety", "uses_doom", "uses_authority", "uses_isolationism", "uses_karma", "uses_church_aspects", "uses_fervor", "uses_patriarch_authority", "uses_harmony", "uses_syncretic_faiths", "has_unlocked_cult", "is_great_power", "has_active_debate", "has_seat_in_parliament":
+		"ruler_has_personality", "ruler_has_personality_ancestor", "heir_has_personality", "consort_has_personality", "heir_has_personality_ancestor", "consort_has_personality_ancestor", "faction_in_power", "has_faction", "has_adopted_cult", "has_personal_deity", "has_states_general_mechanic", "has_government_mechanic", "has_consort_flag", "has_heir_flag", "has_ruler_flag", "government_power_frozen", "has_government_power", "primitives", "uses_piety", "uses_doom", "uses_authority", "uses_isolationism", "uses_karma", "uses_church_aspects", "uses_fervor", "uses_patriarch_authority", "uses_harmony", "uses_syncretic_faiths", "has_unlocked_cult", "is_great_power", "has_active_debate", "has_seat_in_parliament":
 			return false
-		"luck", "has_monsoon", "holy_order", "is_federation_leader", "is_federation_nation", "is_papal_controller", "has_church_aspect", "current_icon", "has_estate_led_regency", "estate_led_regency_influence", "has_great_project", "trading_bonus", "has_trade_company_investment_in_area", "is_owned_by_trade_company", "any_hired_mercenary_company":
+		"has_monsoon", "holy_order", "is_federation_leader", "is_federation_nation", "is_papal_controller", "has_church_aspect", "current_icon", "has_estate_led_regency", "estate_led_regency_influence", "has_great_project", "has_trade_company_investment_in_area", "is_owned_by_trade_company", "any_hired_mercenary_company":
 			return false
 		"innovativeness", "num_federation_advancements", "num_of_cardinals", "num_of_colonies", "num_of_streltsy", "num_of_colonists":
 			return s.is_valid_float() and 0.0 >= float(s)
+		"development_of_overlord_fraction":        # desenvolvimento do súdito ÷ o do suserano
+			var dol: Array = diplomacy.overlord(tag) if diplomacy else []
+			if dol.is_empty() or not s.is_valid_float():
+				return false
+			var dfr := [0.0, 0.0]
+			for dk in 2:
+				for p in map.provinces_of([tag, str(dol[0])][dk]):
+					dfr[dk] += float(p["development"])
+			return dfr[0] >= float(s) * dfr[1]
+		"trading_bonus", "production_leader":      # { trade_goods = X value = yes }
+			var tgood := str(Estates.tget(v, "trade_goods"))
+			if trade == null:
+				return null
+			var has: bool = tgood in trade.trading_in.get(tag, []) if k == "trading_bonus" else map.production_leader.get(tgood, "") == tag
+			return has == (str(Estates.tget(v, "value")) != "no")
 		"total_development":
 			var dsum := 0.0
 			for p in map.provinces_of(tag):
@@ -800,6 +815,16 @@ func _country_cond(k: String, v: Variant, tag: String, root: String, from: Strin
 				elif x[0] == "loyalty":
 					lv = float(str(x[1]))
 			return est != "" and estates.has(tag, est) and estates.loyalty_of(tag, est) >= lv
+		"has_estate_loyalty_modifier", "has_estate_influence_modifier":     # { estate modifier }
+			if estates == null or not (v is Array):
+				return null
+			return estates.has_timed(tag, Eu4Effects._arg(v, "estate"), "loyalty" if k.contains("loyalty") else "influence",
+					Eu4Effects._arg(v, "modifier"))
+		"has_casus_belli":              # { type target }
+			if not (v is Array):
+				return null
+			var t2 := _country(Eu4Effects._arg(v, "target"), root, from)
+			return t2 != "" and t2 != tag and Eu4Effects._arg(v, "type") in available(tag, t2)
 		"is_institution_enabled":
 			return institutions != null and institutions.born.has(s)
 		"is_religion_enabled":          # religiões com `date` em common/religions só depois da data
@@ -865,6 +890,9 @@ func _country_cond(k: String, v: Variant, tag: String, root: String, from: Strin
 			return o != "" and not ov.is_empty() and ov[0] == o and ov[1] == "union"
 		"alliance_with":
 			return _country(s, root, from) in diplomacy.allies(tag)
+		"succession_claim":                 # reivindicou o trono dele (`Unions.claim`)
+			var cth := _country(s, root, from)
+			return diplo != null and diplo.unions != null and cth != "" and diplo.unions.has_claim(tag, cth)
 		"coalition_target":
 			var o := _country(s, root, from)
 			return coalition != null and o != "" and coalition.target_of(tag) == o
@@ -960,6 +988,12 @@ func _country_cond(k: String, v: Variant, tag: String, root: String, from: Strin
 			if power == null or power.legitimacy == null or not s.is_valid_float():
 				return null
 			return power.legitimacy.kind(tag) == "legitimacy" and power.legitimacy.of(tag) >= float(s)
+		"luck":                         # nação com sorte (AIMind)
+			return (power != null and power.mind != null and power.mind.lucky.has(tag)) == _yes(v)
+		"religious_unity":              # fração: 1 = 100% (Religion.unity)
+			if power == null or power.religion == null or not s.is_valid_float():
+				return null
+			return power.religion.unity(tag) >= float(s) - 0.0001
 		"republican_tradition":
 			if power == null or power.legitimacy == null or not s.is_valid_float():
 				return null
@@ -998,7 +1032,7 @@ func _country_cond(k: String, v: Variant, tag: String, root: String, from: Strin
 			return dyn != "" and dyn == (str(map.countries[o].get("monarch", {}).get("dynasty", "")) if o != "" else s)
 		"government_rank":
 			# sem government_rank no histórico: 2, como a aba Diplomacia (APROXIMAÇÃO já usada no jogo)
-			return s.is_valid_float() and (int(c["rank"]) if c.get("rank") != null else 2) >= int(float(s))
+			return s.is_valid_float() and (power.states.rank(tag) if power and power.states else 2) >= int(float(s))
 		"adm", "dip", "mil":            # nota do governante
 			return s.is_valid_float() and int(c.get("monarch", {}).get(k, 0)) >= int(float(s))
 		"advisor":                      # conselheiro contratado do tipo
@@ -1135,19 +1169,25 @@ func _country_cond(k: String, v: Variant, tag: String, root: String, from: Strin
 			var o := _country(s, root, from)
 			if o == "":
 				return null
-			for p in map.provinces_of(o):
-				if tag in p.get("claims", []):
-					return true
-			return false
+			return _held_by(tag, o, "claims")
 		"core_claim":
 			var o := _country(s, root, from)
 			if o == "":
 				return null
-			for p in map.provinces_of(o):
-				if tag in p.get("cores", []):
-					return true
-			return false
+			return _held_by(tag, o, "cores")
 	return null
+
+
+## `tag` ou um súdito dele (o suserano usa os motivos dos súditos) tem reivindicação/núcleo em terra de `o`?
+func _held_by(tag: String, o: String, field: String) -> bool:
+	var hs: Dictionary = holders(tag)
+	if hs.has(o):
+		hs = {tag: true}
+	for p in map.provinces_of(o):
+		for t in p.get(field, []):
+			if hs.has(t):
+				return true
+	return false
 
 
 func _prov_cond(k: String, v: Variant, pid: int, root: String, from: String) -> Variant:
@@ -1188,13 +1228,21 @@ func _prov_cond(k: String, v: Variant, pid: int, root: String, from: String) -> 
 			return (ow != "" and str(p.get("culture", "")) == str(map.countries.get(ow, {}).get("primary_culture", ""))) == _yes(v)
 		"is_state_core":
 			var o := _country(s, root, from)
-			return o != "" and str(p.get("owner", "")) == o and (not p.has("cores") or o in p["cores"])
-		"is_state":                     # APROXIMAÇÃO: estados não existem; núcleo do dono = estado
-			var ow := str(p.get("owner", ""))
-			return (ow != "" and (not p.has("cores") or ow in p["cores"])) == _yes(v)
-		"is_territory":
-			var ow := str(p.get("owner", ""))
-			return (ow != "" and p.has("cores") and not ow in p["cores"]) == _yes(v)
+			if power == null or power.states == null:
+				return null
+			return o != "" and str(p.get("owner", "")) == o and power.states.in_state(p) and power.states.full_core(p)
+		"is_state", "is_territory":
+			if power == null or power.states == null:
+				return null
+			return (str(p.get("owner", "")) != "" and power.states.in_state(p) == (k == "is_state")) == _yes(v)
+		"has_state_edict":
+			if power == null or power.states == null:
+				return null
+			return power.states.edict_of(str(p.get("owner", "")), power.states.area_of(p)) == s
+		"is_prosperous":
+			if power == null or power.states == null:
+				return null
+			return (float(power.states.prosperity.get(str(p.get("owner", "")) + "|" + power.states.area_of(p), 0.0)) >= 100.0) == _yes(v)
 		"is_city":                      # colônias não existem: toda província com dono é cidade
 			return (str(p.get("owner", "")) != "") == _yes(v)
 		"trade_goods":
@@ -1239,7 +1287,7 @@ func _prov_cond(k: String, v: Variant, pid: int, root: String, from: String) -> 
 			return o != "" and (o in p.get("cores", []) or (p["owner"] == o and not p.has("cores")))
 		"is_claim", "is_permanent_claim":
 			var o := _country(s, root, from)
-			return o != "" and o in p.get("claims", [])
+			return o != "" and o in p.get("claims" if k == "is_claim" else "permanent_claims", [])
 		"religion":
 			var o := _country(s, root, from)
 			return str(p.get("religion", "")) == (str(map.countries[o].get("religion", "")) if o != "" else s)
@@ -1379,8 +1427,8 @@ func _cul_group(cid: String) -> String:
 
 ## Países que fazem fronteira por terra com `tag` (refeito quando um dono muda).
 func _neighbors(tag: String) -> Dictionary:
-	if _neigh_version != map.owner_version:
-		_neigh_version = map.owner_version
+	if _neigh_version != map.border_version:
+		_neigh_version = map.border_version
 		_neigh.clear()
 		for p in map.provinces:
 			var o: String = p["owner"]

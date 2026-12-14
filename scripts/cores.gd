@@ -1,13 +1,15 @@
 class_name Cores
 extends RefCounted
-## Criar núcleos (add_core_button da tela da província), pelas regras do EU4 (NCountry):
-##  - Custo = PS_MAKE_PROVINCE_CORE (10) pontos adm × desenvolvimento × (1 + core_creation do país
-##    − CORE_HAD_CLAIM (0,1) com reivindicação − CORE_HAD_PERMANENT_CLAIM (0,25) com permanente
-##    + CORE_SAME_CONTINENT (0,75) fora do continente da capital, senão + CORE_SAME_REGION (0,25) fora
-##    da região dela) (APROXIMAÇÃO: o motor pode combinar esses fatores de outro jeito);
-##  - Tempo = MONTHS_TO_CORE (36) meses × (1 + core_creation_time), entre MONTHS_TO_CORE_MINIMUM (6)
-##    e MONTHS_TO_CORE_MAXIMUM (240);
-##  - Só na província própria e controlada, sem núcleo do dono; um núcleo por vez em cada província.
+## Núcleos (add_core_button da tela da província), pelas regras da wiki do EU4 (Core) e as constantes do NCountry:
+##  - Custo = PS_MAKE_PROVINCE_CORE (10) pontos adm × desenvolvimento (até 30) × (1 + core_creation + all_power_cost −
+##    reivindicação 0,1 ou permanente 0,25), no máximo 80% de desconto, para baixo;
+##  - Tempo = MONTHS_TO_CORE (36) × (1 + core_creation + core_creation_time) × 0,9 com reivindicação × 0,5 no grupo da
+##    cultura principal ou 0,75 com cultura aceita, entre MONTHS_TO_CORE_MINIMUM (6) e MAXIMUM (240);
+##  - Só na província própria, controlada, sem cerco, ligada às nossas (`_reachable`), sem missionário, obra ou
+##    conversão de cultura, e fora de guerra com outro país que tenha núcleo nela (nesses casos o relógio para).
+## Sem núcleo não se desenvolve, não se converte a cultura nem se recruta, e o imposto e os marinheiros perdem os
+## 75% do núcleo. Núcleos em terra de outro país: −0,1 de prestígio por ano cada (`uncontested_cores`), fora de guerra e
+## de trégua, e acabam com o tempo (`_decay`).
 ## O núcleo vai para `p["cores"]` (que Manpower, Unrest, CasusBelli, Peace já usam). A IA cria núcleos
 ## nas províncias sem núcleo quando tem os pontos.
 ## Sobre-extensão (HINT_OVEREXTENSION_TEXT: "each 1 Development is equal to 1%"): Σ desenvolvimento
@@ -20,6 +22,14 @@ var map: MapView
 var clock: GameClock
 var power: MonarchPower
 var war: War
+var siege: Siege                       # main.gd define
+var construction: Construction         # main.gd define
+var cultures: Cultures                 # main.gd define
+var states: States                     # main.gd define (núcleos territoriais)
+var diplomacy: Diplomacy               # main.gd define
+var since := {}                        # "pid|tag" -> mês em que o prazo de perder o núcleo começou a contar
+var _held := {}                        # tag -> {dono: províncias dele com núcleo nosso}
+var _held_version := -1
 var making := {}                       # pid -> {tag, months_left, total}
 var _oe := {}                          # tag -> sobre-extensão (%) (limpo todo mês e quando donos/núcleos mudam)
 var _oe_version := -1
@@ -46,6 +56,25 @@ func _on_owner_changed(pid: int, old: String, _new: String) -> void:
 	if not p.has("cores") and old != "":
 		p["cores"] = [old]
 	_oe_version = -1
+	since["%d|%s" % [pid, old]] = _now()
+	if old != "" and not map.owns_any(old):
+		_forget(old)
+
+
+func _now() -> int:
+	return clock.year * 12 + clock.month
+
+
+## País destruído: perde os núcleos fora do grupo da sua cultura principal.
+func _forget(tag: String) -> void:
+	var g := _group(str(map.countries.get(tag, {}).get("primary_culture", "")))
+	for p in map.provinces:
+		if tag in p.get("cores", []) and (g == "" or _group(str(p.get("culture", ""))) != g):
+			(p["cores"] as Array).erase(tag)
+
+
+func _group(cul: String) -> String:
+	return str(map.cultures.get(cul, {}).get("group", ""))
 
 
 func _d(k: String, def: float) -> float:
@@ -60,26 +89,103 @@ func is_core(tag: String, pid: int) -> bool:
 	return tag in p["cores"]
 
 
+const DEV_CAP := 30.0                  # wiki: o desenvolvimento conta até 30 no custo
+const MAX_DISCOUNT := 0.8
+
+
 func cost(tag: String, pid: int) -> int:
 	var p: Dictionary = map.provinces[pid]
 	var mod := power.power_cost(tag, "core_creation")
-	if tag in p.get("claims", []):
-		mod -= _d("CORE_HAD_CLAIM", 0.1)
 	if tag in p.get("permanent_claims", []):
 		mod -= _d("CORE_HAD_PERMANENT_CLAIM", 0.25)
-	var cap := int(map.countries.get(tag, {}).get("capital", -1))
-	if cap >= 0:
-		var cp: Dictionary = map.provinces[cap]
-		if str(cp.get("continent", "")) != str(p.get("continent", "")):
-			mod += _d("CORE_SAME_CONTINENT", 0.75)
-		elif str(cp.get("region", "")) != str(p.get("region", "")):
-			mod += _d("CORE_SAME_REGION", 0.25)
-	return maxi(1, roundi(_d("PS_MAKE_PROVINCE_CORE", 10.0) * float(p["development"]) * maxf(0.1, 1.0 + mod)))
+	elif tag in p.get("claims", []):
+		mod -= _d("CORE_HAD_CLAIM", 0.1)
+	var half := 1.0                    # num território o núcleo é territorial e custa a metade
+	if states and not states.is_state(tag, states.area_of(p)):
+		half = 0.5
+	return maxi(1, floori(_d("PS_MAKE_PROVINCE_CORE", 10.0) * minf(DEV_CAP, float(p["development"])) \
+			* maxf(1.0 - MAX_DISCOUNT, 1.0 + mod) * half + 0.001))
 
 
-func months(tag: String) -> int:
-	var m := roundi(_d("MONTHS_TO_CORE", 36.0) * maxf(0.0, 1.0 + power.modifier(tag, "core_creation_time")))
-	return clampi(m, int(_d("MONTHS_TO_CORE_MINIMUM", 6.0)), int(_d("MONTHS_TO_CORE_MAXIMUM", 240.0)))
+## Núcleo territorial num estado → pleno, na hora, pela outra metade do custo.
+func upgrade_cost(tag: String, pid: int) -> int:
+	return maxi(1, floori(cost(tag, pid) * 0.5))
+
+
+func why_not_upgrade(tag: String, pid: int) -> String:
+	var p: Dictionary = map.provinces[pid]
+	if states == null or str(p.get("owner", "")) != tag or not states.is_territorial(tag, p):
+		return "?"
+	if not states.in_state(p):
+		return Loc.s("A área precisa ser um estado", "The area must be a state")
+	if power.points(tag, "adm") < upgrade_cost(tag, pid):
+		return Loc.s("Faltam pontos administrativos (%d de %d)", "Not enough administrative power (%d of %d)") % [
+				power.points(tag, "adm"), upgrade_cost(tag, pid)]
+	return ""
+
+
+func upgrade(tag: String, pid: int) -> bool:
+	if why_not_upgrade(tag, pid) != "":
+		return false
+	power.state[tag]["points"]["adm"] -= upgrade_cost(tag, pid)
+	power.notify(tag)
+	states.core_full(tag, pid)
+	if tag == power.player:
+		changed.emit(pid)
+	return true
+
+
+func months(tag: String, pid: int) -> int:
+	var p: Dictionary = map.provinces[pid]
+	var f := maxf(0.0, 1.0 + power.modifier(tag, "core_creation") + power.modifier(tag, "core_creation_time"))
+	if tag in p.get("claims", []):
+		f *= 0.9
+	var c: Dictionary = map.countries.get(tag, {})
+	var cul := str(p.get("culture", ""))
+	var g := _group(cul)
+	if cul != "" and (cul == str(c.get("primary_culture", "")) or (g != "" and g == _group(str(c.get("primary_culture", ""))))):
+		f *= 0.5
+	elif cul in c.get("accepted_cultures", []):
+		f *= 0.75
+	return clampi(roundi(_d("MONTHS_TO_CORE", 36.0) * f), int(_d("MONTHS_TO_CORE_MINIMUM", 6.0)), int(_d("MONTHS_TO_CORE_MAXIMUM", 240.0)))
+
+
+## O que para o relógio do núcleo: ocupação, cerco ou guerra com outro país que tem núcleo ali ("" = nada).
+func _halted(tag: String, pid: int) -> String:
+	if war and war.controller_of(pid) != tag:
+		return Loc.s("A província está ocupada", "The province is occupied")
+	if siege and siege.sieges.has(pid):
+		return Loc.s("A província está cercada", "The province is under siege")
+	if war:
+		for t in map.provinces[pid].get("cores", []):
+			if t != tag and not war.war_between(tag, t).is_empty():
+				return Loc.s("Em guerra com %s, que tem núcleo na província", "At war with %s, which has a core on the province") % map.country_name(t)
+	return ""
+
+
+## Ligação para criar o núcleo: vizinha (por terra ou estreito) de província nossa, de um súdito ou com núcleo nosso; pelo
+## mar, se ela e alguma província nossa com núcleo são costeiras; o imperador pode em todo o Sacro Império.
+## APROXIMAÇÃO: o alcance colonial (dos núcleos pelo mar) não existe no jogo.
+func _reachable(tag: String, pid: int) -> bool:
+	var p: Dictionary = map.provinces[pid]
+	if bool(p.get("hre", false)) and map.emperor == tag:
+		return true
+	var ours := {tag: true}
+	if diplomacy:
+		for sv in diplomacy.subjects(tag):
+			ours[str(sv[0])] = true
+	var near: Array = p.get("neighbors", [])
+	if power.espionage:
+		near = near + power.espionage._straits().get(pid, [])
+	for n in near:
+		var q: Dictionary = map.provinces[int(n)]
+		if not q.get("sea", false) and (ours.has(str(q.get("owner", ""))) or tag in q.get("cores", [])):
+			return true
+	if bool(p.get("coastal", false)):
+		for q in map.provinces_of(tag):
+			if int(q["id"]) != pid and bool(q.get("coastal", false)) and is_core(tag, int(q["id"])):
+				return true
+	return false
 
 
 ## Motivo de não poder criar o núcleo ("" = pode).
@@ -91,8 +197,17 @@ func why_not(tag: String, pid: int) -> String:
 		return Loc.s("Já é núcleo", "Already a core")
 	if making.has(pid):
 		return Loc.s("Núcleo em criação: faltam %d meses", "Core being created: %d months left") % int(making[pid]["left"])
-	if war and war.controller_of(pid) != tag:
-		return Loc.s("A província está ocupada", "The province is occupied")
+	var why := _halted(tag, pid)
+	if why != "":
+		return why
+	if power.religion and power.religion.has_mission(tag, pid):
+		return Loc.s("Há um missionário convertendo a província", "A missionary is converting the province")
+	if construction and construction.queue.has(pid):
+		return Loc.s("Há uma obra na província", "A building is being constructed in the province")
+	if cultures and cultures.converting.has(pid):
+		return Loc.s("A cultura da província está sendo convertida", "The province's culture is being converted")
+	if not _reachable(tag, pid):
+		return Loc.s("A província não está ligada às nossas", "The province is not connected to ours")
 	if power.points(tag, "adm") < cost(tag, pid):
 		return Loc.s("Faltam pontos administrativos (%d de %d)", "Not enough administrative power (%d of %d)") % [
 				power.points(tag, "adm"), cost(tag, pid)]
@@ -103,7 +218,7 @@ func start(tag: String, pid: int) -> bool:
 	if why_not(tag, pid) != "":
 		return false
 	power.state[tag]["points"]["adm"] -= cost(tag, pid)
-	var mo := months(tag)
+	var mo := months(tag, pid)
 	making[pid] = {"tag": tag, "left": mo, "total": mo}
 	power.notify(tag)
 	if tag == power.player:
@@ -125,13 +240,84 @@ func _on_month() -> void:
 		if str(map.provinces[pid].get("owner", "")) != m["tag"]:
 			making.erase(pid)
 			continue
-		if war and war.controller_of(pid) != m["tag"]:
-			continue                       # ocupada: o relógio para
+		if _halted(m["tag"], pid) != "":
+			continue                       # ocupada, cercada ou em guerra por ela: o relógio para
 		m["left"] = int(m["left"]) - 1
 		if int(m["left"]) <= 0:
 			making.erase(pid)
 			_add_core(m["tag"], pid)
+	if clock.month == 1:
+		clock.steps([_decay])
 	_ai()
+
+
+# ------------------------------------------------------------------ perder núcleos
+var _primary := {}                     # cultura -> tag do país principal dela (common/cultures `primary`)
+
+
+## Uma vez por ano: o núcleo em terra de outro país acaba CORE_LOSE (50) anos depois de perdida a província, ou
+## CORE_LOSE_CULTURE_GROUP (150) se a cultura dela é do grupo da dele; nunca, se ele é o país principal dessa cultura ou
+## súdito do dono. Uma guerra entre os dois recomeça a contagem (APROXIMAÇÃO: vista na virada do ano). Os
+## núcleos de 1444 contam a partir do início do jogo.
+func _decay() -> void:
+	if _primary.is_empty():
+		for grp in Eu4Data.merged("common/cultures").values():
+			for kv in (grp if grp is Array else []):
+				var t: Variant = Estates.tget(kv[1], "primary") if kv[1] is Array else null
+				if t != null:
+					_primary[str(kv[0])] = str(t)
+	for p in map.provinces:
+		var o := str(p.get("owner", ""))
+		if o == "" or not p.has("cores"):
+			continue
+		var pid := int(p["id"])
+		for t in (p["cores"] as Array).duplicate():
+			if t == o:
+				since.erase("%d|%s" % [pid, t])
+				continue
+			var key := "%d|%s" % [pid, t]
+			if not since.has(key) or (war and not war.war_between(o, t).is_empty()):
+				since[key] = _now()
+				continue
+			var left := core_years(t, p)
+			if left >= 0 and _now() - int(since[key]) >= left * 12:
+				(p["cores"] as Array).erase(t)
+				since.erase(key)
+				_held_version = -1
+
+
+## Anos que o núcleo de `t` dura na província de outro dono (−1 = para sempre).
+func core_years(t: String, p: Dictionary) -> int:
+	var cul := str(p.get("culture", ""))
+	if str(_primary.get(cul, "")) == t:
+		return int(_d("CORE_LOSE_PRIMARY_CULTURE_TAG", -1))
+	if diplomacy:
+		var ov: Array = diplomacy.overlord(t)
+		if not ov.is_empty() and str(ov[0]) == str(p.get("owner", "")):
+			return -1
+	var g := _group(cul)
+	return int(_d("CORE_LOSE_CULTURE_GROUP", 150)) if g != "" and g == _group(str(map.countries.get(t, {}).get("primary_culture", ""))) \
+			else int(_d("CORE_LOSE", 50))
+
+
+## Núcleos nossos em terra de outros países com quem não há guerra nem trégua (−0,1 de prestígio por ano cada).
+func uncontested(tag: String) -> int:
+	if _held_version != map.owner_version:
+		_held_version = map.owner_version
+		_held.clear()
+		for p in map.provinces:
+			var o := str(p.get("owner", ""))
+			if o == "" or not p.has("cores"):
+				continue
+			for t in p["cores"]:
+				if t != o:
+					var d: Dictionary = _held.get_or_add(t, {})
+					d[o] = int(d.get(o, 0)) + 1
+	var n := 0
+	for o in _held.get(tag, {}):
+		if war == null or (not war.has_truce(tag, o) and war.war_between(tag, o).is_empty()):
+			n += int(_held[tag][o])
+	return n
 
 
 # ------------------------------------------------------------------ sobre-extensão
@@ -155,6 +341,8 @@ func overextension(tag: String) -> float:
 
 
 func effect(tag: String, key: String) -> float:
+	if key == "prestige":
+		return _uncontested_prestige() * uncontested(tag)
 	if not _oe_mods.has(key):
 		return 0.0
 	var oe := float(_oe_table().get(tag, 0.0))
@@ -163,6 +351,9 @@ func effect(tag: String, key: String) -> float:
 
 func effects(tag: String) -> Dictionary:
 	var out := {}
+	var un := uncontested(tag)
+	if un > 0:
+		out["prestige"] = _uncontested_prestige() * un
 	if float(_oe_table().get(tag, 0.0)) <= 0.0:
 		return out
 	var oe := overextension(tag)
@@ -171,13 +362,26 @@ func effects(tag: String) -> Dictionary:
 	return out
 
 
+var _unc := -1.0
+
+
+func _uncontested_prestige() -> float:
+	if _unc == -1.0:
+		_unc = float(WarExhaustion._nums(Eu4Data.merged("common/static_modifiers").get("uncontested_cores", [])).get("prestige", -0.1))
+	return _unc
+
+
 func _add_core(tag: String, pid: int) -> void:
 	var p: Dictionary = map.provinces[pid]
 	if not p.has("cores"):
 		p["cores"] = [tag]
 	elif not tag in p["cores"]:
 		p["cores"].append(tag)
-	_oe_version = -1
+	if power.espionage and tag in p.get("claims", []):      # o núcleo toma o lugar da reivindicação
+		power.espionage.remove_claim(tag, pid)
+	map.owner_version += 1                  # imposto, marinheiros e efetivo mudam com o núcleo
+	if states and str(p.get("owner", "")) == tag:
+		states.core_made(tag, pid)
 	power.invalidate(tag)
 	if tag == power.player:
 		changed.emit(pid)
@@ -201,7 +405,7 @@ func _ai() -> void:
 func tooltip(tag: String, pid: int) -> String:
 	var t := Loc.rich("MAKECORECOST_INFO", {"PROVINCE": map.provinces[pid]["name"], "COST": str(cost(tag, pid)),
 			"TYPE": Loc.s("administrativos", "administrative")}, "Criar o núcleo custa $COST$ pontos $TYPE$.")
-	t += "\n" + Loc.s("Leva %d meses", "Takes %d months") % months(tag)
+	t += "\n" + Loc.s("Leva %d meses", "Takes %d months") % months(tag, pid)
 	var why := why_not(tag, pid)
 	if why != "":
 		t += "\n" + why

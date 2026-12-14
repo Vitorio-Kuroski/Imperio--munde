@@ -84,7 +84,7 @@ func setup(m: MapView) -> bool:
 
 ## Refaz as faixas com os donos atuais (C++: encadeia em volta de cada país).
 func _rebuild_bands() -> void:
-	_version = map.owner_version
+	_version = map.border_version
 	var owners := PackedInt32Array()
 	owners.resize(map.palette_image.get_width())
 	for p in map.provinces:
@@ -108,7 +108,7 @@ func _rebuild_bands() -> void:
 
 
 func _process(_d: float) -> void:
-	if map and _builder and map.owner_version != _version:
+	if map and _builder and map.border_version != _version:
 		_rebuild_bands()
 
 

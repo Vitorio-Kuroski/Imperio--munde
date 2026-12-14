@@ -283,9 +283,9 @@ func refresh() -> void:
 			_n(army.morale(a)), _n(army.max_morale(tag)), _n(army.maintenance(tag))])
 	var pid := int(a["loc"])
 	var att := army.attrition_at(pid, tag)
-	_txt(_card, "unitattrition", ("%.1f%%" % att).replace(".", Loc.dec), Loc.s("Atrito por mês: %s regimentos na província, limite de suprimento %s",
-			"Attrition per month: %s regiments in the province, supply limit %s") % [
-			str(army.armies_at(pid).reduce(func(s, b): return s + b["regs"].size(), 0)), _n(army.supply_limit(pid, tag))])
+	_txt(_card, "unitattrition", ("%.1f%%" % att).replace(".", Loc.dec), Loc.s("Atrito por mês: peso %s na província, limite de suprimento %s",
+			"Attrition per month: weight %s in the province, supply limit %s") % [
+			_n(army.weight_at(pid, tag)), _n(army.supply_limit(pid, tag))])
 	var here: String = map.provinces[pid]["name"]
 	var status := ""
 	if army.combat and army.combat.in_battle(id):

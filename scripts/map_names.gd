@@ -96,7 +96,7 @@ func _sample_pixels() -> void:
 func _process(delta: float) -> void:
 	if map == null:
 		return
-	if map.owner_version != _version:
+	if map.border_version != _version:
 		_pending += delta
 		if _pending > 0.5 or _version < 0:           # trocas de dono em sequência: refaz uma vez
 			_pending = 0.0
@@ -110,7 +110,7 @@ func _process(delta: float) -> void:
 
 # ------------------------------------------------------------------ países
 func _country_names() -> void:
-	_version = map.owner_version
+	_version = map.border_version
 	countries.clear()
 	var by_owner := {}
 	for p in map.provinces:

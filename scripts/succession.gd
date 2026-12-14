@@ -44,6 +44,7 @@ var diplomacy: Diplomacy
 var legitimacy: Legitimacy        # main.gd define (abdicar)
 var prestige: Prestige
 var war: War
+var unions: Unions                 # main.gd define (uniões pessoais, dinastias e heranças)
 var regency_until := {}           # tag -> AAAAMMDD (regência estendida)
 var reign_start := {}              # tag -> AAAAMMDD da posse do governante atual
 var _rng := RandomNumberGenerator.new()
@@ -182,14 +183,15 @@ func ruler_dies(tag: String) -> void:
 		elect(tag, str(old.get("name", "?")))           # on_death_election
 		return
 	var q: Dictionary = consort.get(tag, {})
-	if q.is_empty() and regent.has(tag):
+	var from_regent := q.is_empty() and regent.has(tag)
+	if from_regent:
 		q = regent[tag]                # o governante menor morreu: o consorte regente é quem sobrou
 	regent.erase(tag)
 	consort.erase(tag)                 # o consorte era do governante que morreu
 	var h: Variant = c.get("heir")
-	if not (h is Dictionary and str(h.get("name", "")) != "") and not q.is_empty() and _is_monarchy(c):
-		# sem herdeiro, o consorte assume (CONSORT_TAKEOVER_LEGITIMACY_HIT; sem a perda de estabilidade
-		# do governante novo — APROXIMAÇÃO)
+	if not (h is Dictionary and str(h.get("name", "")) != "") and from_regent and _is_monarchy(c):
+		# o menor morreu na regência do consorte, sem herdeiro: o consorte assume (CONSORT_TAKEOVER_LEGITIMACY_HIT;
+		# sem a perda de estabilidade do governante novo — APROXIMAÇÃO)
 		var nq := q.duplicate()
 		nq.erase("country_of_origin")
 		c["monarch"] = nq
@@ -220,7 +222,15 @@ func ruler_dies(tag: String) -> void:
 			if not hg.is_empty():
 				hg["ruler"] = "ruler"
 	else:
+		var fate := unions.heirless(tag) if unions and str(c.get("government", "")) == "monarchy" else ["dynasty", ""]
+		if fate[0] != "dynasty":          # união pessoal ou herança por outro país
+			if fate[0] == "union":
+				action.emit("on_monarch_death", tag)
+				action.emit("on_new_monarch", tag)
+			return
 		c["monarch"] = _new_person(tag, 20 + _rng.randi_range(0, 30))
+		if fate[1] != "":
+			c["monarch"]["dynasty"] = fate[1]
 		c["heir"] = {}
 		reign_start[tag] = _today()
 		Eu4DiplomacyTab._regency[tag] = false
@@ -230,6 +240,8 @@ func ruler_dies(tag: String) -> void:
 	if tag == power.player:
 		notice.emit(Loc.s("%s morreu. Novo governante: %s", "%s has died. New ruler: %s") % [
 				str(old.get("name", "?")), str(c["monarch"]["name"])])
+	if unions:
+		unions.ruler_changed(tag)
 	action.emit("on_monarch_death", tag)
 	action.emit("on_new_monarch", tag)
 	if Eu4DiplomacyTab._regency.get(tag, false):
@@ -249,6 +261,8 @@ func elect(tag: String, dead := "") -> void:
 	Eu4DiplomacyTab._regency[tag] = false
 	_schedule(tag, false)
 	_sync(tag)
+	if unions:
+		unions.ruler_changed(tag)
 	if tag == power.player:
 		if dead != "":
 			notice.emit(Loc.s("%s morreu. Eleito: %s", "%s has died. Elected: %s") % [dead, str(c["monarch"]["name"])])
@@ -485,6 +499,8 @@ func abdicate(tag: String) -> bool:
 	reign_start[tag] = _today()
 	Eu4DiplomacyTab._regency[tag] = false
 	_sync(tag)
+	if unions:
+		unions.ruler_changed(tag)
 	action.emit("on_new_monarch", tag)
 	return true
 
@@ -707,6 +723,13 @@ func define_ruler(tag: String, params: Array, rebel_leader := "") -> void:
 	regent.erase(tag)
 	consort.erase(tag)
 	_sync(tag)
+	if unions:
+		var was := diplomacy.overlord(tag)
+		if not was.is_empty() and unions.is_union(str(was[1])):      # o menor trocou de governante sozinho: a união acaba
+			unions.break_union(str(was[0]), tag)
+			map.countries[tag]["monarch"] = m
+		else:
+			unions.ruler_changed(tag)
 	if tag == power.player:
 		notice.emit(Loc.s("Novo governante: %s", "New ruler: %s") % str(m["name"]))
 	action.emit("on_new_monarch", tag)

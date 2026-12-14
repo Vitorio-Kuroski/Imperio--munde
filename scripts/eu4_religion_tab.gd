@@ -211,19 +211,13 @@ func fill(tag: String) -> void:
 			ic.tooltip_text = names[k]
 	_religion_icon(root.find_child("icon_tolerance_own", true, false) as Eu4Gui.Icon, rid)
 	# unidade religiosa e força missionária
-	var total := 0.0
-	var same := 0.0
 	var provs := []
 	for p in map.provinces:
 		if p["owner"] == tag and not p["sea"]:
 			provs.append(p)
-			total += float(p["development"])
-			if p.get("religion", "") == rid:
-				same += float(p["development"])
-	var unity := same / total if total > 0.0 else 1.0
-	view._txt(root, "religiousunity_value", "%d%%" % roundi(unity * 100.0),
-			Loc.t("religious_unity", "Unidade religiosa") + Loc.s(": parte do desenvolvimento das províncias com a religião do Estado",
-			": share of province development with the state religion"))
+	if view.religion:
+		view._txt(root, "religiousunity_value", "%d%%" % roundi(view.religion.unity(tag) * 100.0),
+				view.religion.unity_tooltip(tag, view.fmt_mods))
 	var ms := _base("global_missionary_strength") + pw.modifier(tag, "global_missionary_strength")
 	view._txt(root, "missionary_strength_value", ("%+.1f%%" % (ms * 100.0)).replace(".", Loc.dec), Loc.t("GLOBAL_MISSIONARY_STRENGTH", "Força missionária"))
 	var rg := view.religion

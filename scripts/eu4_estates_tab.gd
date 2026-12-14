@@ -240,12 +240,27 @@ func fill(tag: String) -> void:
 		var eq := e.equilibrium(tag, id)
 		view._txt(row, "loyalty", _pct(loy), Loc.s("A lealdade de %s é %s e vai para o equilíbrio de %s (%s por mês).",
 				"The %s loyalty is %s and will drift towards the equilibrium of %s every month by %s.") % [e.name_of(id),
-				_pct(loy, 1), _pct(eq, 1), ("%+.2f" % _monthly(loy, eq)).replace(".", Loc.dec)])
+				_pct(loy, 1), _pct(eq, 1), ("%+.2f" % _monthly(loy, eq)).replace(".", Loc.dec)] + _timed(tag, id, "loyalty"))
 		var inf := e.influence(tag, id)
 		view._txt(row, "influence", _pct(inf), Loc.s("Influência de %s: %s (os efeitos valem × %s)", "%s influence: %s (effects × %s)") % [
-				e.name_of(id), _pct(inf, 1), str(Estates.influence_scale(inf)).replace(".", Loc.dec)])
+				e.name_of(id), _pct(inf, 1), str(Estates.influence_scale(inf)).replace(".", Loc.dec)] + _timed(tag, id, "influence"))
 		_mod_slots(row, "modifier", e.estate_effects(tag, id), 3, "")
 		_privileges(row, tag, id)
+
+
+
+## Linhas da dica com os modificadores de eventos que valem (com a data em que acabam).
+func _timed(tag: String, id: String, kind: String) -> String:
+	var t := ""
+	var e := _est()
+	for x in e.timed.get(tag, []):
+		if x["estate"] != id or x["kind"] != kind or not e._live(x):
+			continue
+		t += "\n%s: %+d" % [Loc.t(str(x["desc"]), Eu4Importer.pretty_key(str(x["desc"]))), int(x["value"])]
+		if int(x["until"]) >= 0:
+			var d := Eu4Effects.eu4_date_after(view.clock.year, view.clock.month, view.clock.day, int(x["until"]) - e._today())
+			t += " (%s)" % Loc.date(d[0], d[1], d[2])
+	return t
 
 
 func _monthly(loy: float, eq: float) -> float:

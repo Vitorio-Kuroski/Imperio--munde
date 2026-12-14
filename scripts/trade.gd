@@ -43,6 +43,13 @@ var dev := {}                           # tag -> desenvolvimento total (para o p
 var _income := {}                       # tag -> ducados por mês
 var _cot := {}                          # "coastal1" -> poder
 var _rules := {}
+const TRADING_IN := 0.2                # parte do comércio mundial que dá o bônus do produto...
+const TRADING_IN_KEEP := 0.15          # ... e a que ainda o mantém
+var trading_in := {}                   # tag -> [produtos com o bônus]
+var market_share := {}                 # "tag|produto" -> parte do comércio mundial (só ≥ 15%)
+var _node_goods := []                  # nó -> {produto: quantidade por ano}
+var _world := {}                       # produto -> quantidade no mundo
+var _good_nat := {}                    # produto -> {efeito: valor} do bloco `modifier`
 var _static_version := -1               # dados fixos das províncias (refeitos quando um dono muda)
 var _pids := PackedInt32Array()         # províncias de terra com nó
 var _pnode := PackedInt32Array()
@@ -241,6 +248,7 @@ func recompute() -> void:
 				continue
 			for j in in_links[i]:
 				raw[j][tag] = float(raw[j].get(tag, 0.0)) + pv * frac
+	_transfer(raw)
 	# capital comercial e mercadores
 	var homes := {}
 	merchants.clear()
@@ -250,9 +258,9 @@ func recompute() -> void:
 	var today := _today()
 	var new_arrival := {}
 	var up_of := {}
-	if _range_version != map.owner_version:
+	if _range_version != map.border_version:
 		_range_cache.clear()
-		_range_version = map.owner_version
+		_range_version = map.border_version
 	for tag in cmod:
 		var h := home(tag)
 		homes[tag] = h
@@ -388,6 +396,7 @@ func recompute() -> void:
 		for j in outs:
 			var part: float = outgoing * (float(pull.get(j, 0.0)) / tot_pull if tot_pull > 0.0 else 1.0 / outs.size())
 			total_value[j] += part * (1.0 + float(boost.get(j, 0.0)))
+	_market_shares()
 
 
 ## O mercador do país no nó `i` já chegou? Marca a chegada dos novos: distância da capital ao
@@ -449,6 +458,85 @@ func trade_range(tag: String) -> float:
 
 ## Dados das províncias que só mudam com o dono: nó, valor comercial e poder antes dos
 ## modificadores do país (desenvolvimento, centro de comércio, costa, construções).
+## Produção mundial de cada produto por nó e o maior produtor de cada um (production_leader).
+func _producers() -> void:
+	_node_goods = []
+	for i in nodes.size():
+		_node_goods.append({})
+	_world.clear()
+	map.production_leader = {}
+	var by := {}                          # produto -> {país: quantidade}
+	for p in map.provinces:
+		var g: String = p.get("trade_goods", "")
+		if p["sea"] or p["owner"] == "" or not map.trade_goods.has(g):
+			continue
+		var q := map.goods_produced(p)
+		var i := int(index.get(p.get("trade_node", ""), -1))
+		if i >= 0:
+			_node_goods[i][g] = float(_node_goods[i].get(g, 0.0)) + q
+			_world[g] = float(_world.get(g, 0.0)) + q
+		var d: Dictionary = by.get_or_add(g, {})
+		d[p["owner"]] = float(d.get(p["owner"], 0.0)) + q
+	for g in by:
+		var best := ""
+		for t in by[g]:
+			if best == "" or by[g][t] > by[g][best]:
+				best = t
+		map.production_leader[g] = best
+
+
+## "Trading in" (wiki do EU4, Trade goods#Bonuses): quem controla 20% do comércio mundial de um produto (parte do poder em
+## cada nó × o que se produz ali) ganha o bônus nacional dele (`modifier` de common/tradegoods) e o mantém até cair de 15%.
+func _market_shares() -> void:
+	var sh := {}
+	for i in node_power.size():
+		if _node_goods[i].is_empty():
+			continue
+		var tot := 0.0
+		for t in node_power[i]:
+			tot += node_power[i][t]
+		if tot <= 0.0:
+			continue
+		for t in node_power[i]:
+			var part: float = node_power[i][t] / tot
+			for g in _node_goods[i]:
+				var d: Dictionary = sh.get_or_add(g, {})
+				d[t] = float(d.get(t, 0.0)) + part * _node_goods[i][g]
+	var now := {}
+	market_share.clear()
+	for g in sh:
+		if float(_world[g]) <= 0.0:
+			continue
+		for t in sh[g]:
+			var f: float = sh[g][t] / _world[g]
+			if f < TRADING_IN_KEEP:
+				continue
+			market_share["%s|%s" % [t, g]] = f
+			if f >= TRADING_IN or g in trading_in.get(t, []):
+				now.get_or_add(t, []).append(g)
+	var old := trading_in
+	trading_in = now
+	for t in old.keys() + now.keys():
+		if old.get(t, []) != now.get(t, []):
+			power.invalidate(t)
+
+
+## Efeitos nacionais dos produtos que o país domina.
+func goods_modifiers(tag: String) -> Dictionary:
+	var out := {}
+	for g in trading_in.get(tag, []):
+		var m := good_effects(g)
+		for k in m:
+			out[k] = float(out.get(k, 0.0)) + float(m[k])
+	return out
+
+
+func good_effects(g: String) -> Dictionary:
+	if not _good_nat.has(g):
+		_good_nat[g] = WarExhaustion._nums(Estates.tget(Eu4Data.merged("common/tradegoods").get(g, []), "modifier"))
+	return _good_nat[g]
+
+
 func _static() -> void:
 	_static_version = map.owner_version
 	var dev_tp := _rule("dev_trade_power", 0.2)
@@ -459,6 +547,7 @@ func _static() -> void:
 	_pmul = PackedFloat32Array()
 	prov_value = PackedFloat32Array()
 	prov_value.resize(map.provinces.size())
+	_producers()
 	for p in map.provinces:
 		if p["sea"]:
 			continue
@@ -470,11 +559,13 @@ func _static() -> void:
 		if gid != "gold" and map.trade_goods.has(gid):
 			prov_value[pid] = map.goods_produced(p) * float(map.trade_goods[gid]["price"])
 		var base := float(p["development"]) * dev_tp + map.building_mod(p, "province_trade_power_value")
+		base_power[pid] = base
 		var cot := int(p.get("center_of_trade", 0))
 		if cot > 0:
 			var inland: bool = map.trade_nodes.get(p.get("trade_node", ""), {}).get("inland", false) \
 					or not p.get("coastal", false)
 			base += float(_cot.get("%s%d" % ["inland" if inland else "coastal", cot], 0.0))
+			base_power[pid] = base
 		var mult := 1.0
 		if p.get("coastal", false):
 			mult += coastal_tp
@@ -495,6 +586,30 @@ func caravan_power(tag: String) -> float:
 	var v := clampf(float(dev.get(tag, 0.0)) / f, float(Eu4Data.define("NEconomy", "CARAVAN_POWER_MIN", 2.0)),
 			float(Eu4Data.define("NEconomy", "CARAVAN_POWER_MAX", 50.0)))
 	return v * maxf(0.0, 1.0 + power.modifier(tag, "caravan_power"))
+
+
+var base_power := {}                   # pid -> poder comercial básico, antes dos modificadores (custo na paz)
+## Poder comercial transferido na paz (po_trade_power): quem perde -> [quem recebe, data AAAAMMDD em que acaba].
+## PO_TRADE_POWER_AMOUNT (50%) do poder nos nós onde os dois têm poder. Acaba com a trégua (APROXIMAÇÃO: no EU4
+## dura até ser cancelado, o que só pode depois da trégua).
+var transfers := {}
+
+
+func _transfer(raw: Array) -> void:
+	if transfers.is_empty() or clock == null:
+		return
+	var now := clock.year * 10000 + clock.month * 100 + clock.day
+	var part := float(map.diplomacy_data.get("defines", {}).get("PO_TRADE_POWER_AMOUNT", 0.5))
+	for t in transfers.keys():
+		if int(transfers[t][1]) <= now or not map.owns_any(t) or not map.owns_any(transfers[t][0]):
+			transfers.erase(t)
+			continue
+		var to: String = transfers[t][0]
+		for i in raw.size():
+			if raw[i].has(t) and raw[i].has(to):
+				var x := float(raw[i][t]) * part
+				raw[i][t] = float(raw[i][t]) - x
+				raw[i][to] = float(raw[i][to]) + x
 
 
 ## Renda de comércio do país por mês.

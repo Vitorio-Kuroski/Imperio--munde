@@ -46,6 +46,9 @@ var rivals := Rivals.new()            # rivais (aba Diplomacia)
 var policies := Policies.new()        # políticas (aba Decisões e Políticas)
 var build_ai := BuildAI.new()           # IA que constrói e desenvolve
 var diplo_ai := DiploAI.new()           # IA diplomática (alianças, casamentos, relações)
+var unions := Unions.new()             # uniões pessoais, sucessões disputadas e integração de súditos
+var states := States.new()             # estados, territórios, éditos e capacidade de governo
+var mind := AIMind.new()               # atitudes, personalidades, sorte e entusiasmo da IA
 var declare_ai := DeclareAI.new()       # IA que declara guerra
 var country_maker := CountryMaker.new()   # países criados em jogo (libertar na paz)
 var events := Events.new()            # eventos do EU4 (events/, on_actions)
@@ -220,6 +223,7 @@ func _setup() -> void:
 	war.setup(map, clock, power, diplomacy)
 	army.war = war
 	war.army = army
+	manpower.war = war
 	diplomacy.war = war
 	diplo.war = war
 	cbs.setup(map, power, diplomacy, war)
@@ -241,6 +245,8 @@ func _setup() -> void:
 	economy.army = army
 	navy.setup(map, clock, power, economy, diplomacy)
 	economy.navy = navy
+	war.navy = navy
+	war.cbs = cbs
 	combat.setup(map, clock, power, army, war, prestige)
 	siege.setup(map, clock, army, war)
 	siege.power = power
@@ -300,6 +306,10 @@ func _setup() -> void:
 	succession.prestige = prestige
 	succession.war = war
 	cultures.setup(map, clock, power)
+	cores.siege = siege
+	cores.construction = construction
+	cores.cultures = cultures
+	cores.diplomacy = diplomacy
 	cultures.war = war
 	war_ai.setup(map, clock, power, army, war)
 	peace.setup(map, clock, power, diplomacy, war, economy, army, prestige, cbs)
@@ -309,6 +319,8 @@ func _setup() -> void:
 	cbs.estates = estates
 	power.estates = estates
 	estates.eu4_effects = effects
+	effects.estates = estates
+	effects.construction = construction
 	estates.setup(map, clock, power, cbs, economy)
 	cbs.coalition = coalition
 	diplo.coalition = coalition
@@ -393,12 +405,49 @@ func _setup() -> void:
 	map.move_child(fog_layer, army_layer.get_index())
 	fog_layer.setup(map, discovery)
 	_apply_eu4_theme()
+	_setup_watch_panel()
 	clock.changed.connect(_refresh_top_bar)
 	clock.month_passed.connect(_on_month_passed)
 	if map.season:                    # colormap da estação (map/seasons.txt)
 		clock.day_passed.connect(func() -> void: map.season.set_date(clock.month, clock.day))
 		map.season.set_date(clock.month, clock.day)
 	_refresh_top_bar()
+
+
+## Painel de acompanhamento (`WatchPanel`): diplomatas, mercadores, exércitos, frotas, cercos, obras e
+## estamentos do jogador, no canto direito. Some enquanto o painel de texto do país ocupa o mesmo lugar.
+var watch_panel: WatchPanel
+
+
+func _setup_watch_panel() -> void:
+	watch_panel = WatchPanel.new()
+	for x in [["map", map], ["clock", clock], ["diplo", diplo], ["espionage", espionage], ["trade", trade], ["army", army],
+			["navy", navy], ["siege", siege], ["war", war], ["construction", construction], ["estates", estates]]:
+		watch_panel.set(x[0], x[1])
+	ui.add_child(watch_panel)
+	ui.move_child(watch_panel, 1 if eu4_hud else 0)      # atrás das janelas
+	watch_panel.hide()
+	var go := func(pid: int):
+		if pid >= 0:
+			camera.position = map.province_center(pid)
+			_clamp_camera()
+	watch_panel.place_pressed.connect(go)
+	watch_panel.army_pressed.connect(func(id: int):
+		if army.armies.has(id):
+			go.call(int(army.armies[id]["loc"]))
+			_select_army(id))
+	watch_panel.fleet_pressed.connect(func(id: int):
+		if navy.fleets.has(id):
+			go.call(int(navy.fleets[id]["loc"]))
+			_select_fleet(id))
+	watch_panel.country_pressed.connect(_show_country)
+	clock.changed.connect(watch_panel.queue_refresh)
+	army.moved.connect(watch_panel.queue_refresh)
+	army.changed.connect(func(_t): watch_panel.queue_refresh())
+	navy.moved.connect(watch_panel.queue_refresh)
+	diplo.changed.connect(func(_t = ""): watch_panel.queue_refresh())
+	country_panel.visibility_changed.connect(func(): watch_panel.visible = player_tag != "" and not country_panel.visible)
+	_apply_gui_scale()
 
 
 # ------------------------------------------------------------------ interface
@@ -429,7 +478,7 @@ func _apply_gui_scale() -> void:
 	var vp := get_viewport().get_visible_rect().size
 	gui_scale = clampf(vp.y / gui_design_height, 0.5, 3.0)
 	for c in [eu4_hud, province_view, country_view, macro_builder, unit_panel, peace_view, siege_view, frontend, main_menu,
-			event_window]:
+			event_window, watch_panel]:
 		if c:
 			c.set_anchors_preset(Control.PRESET_TOP_LEFT)
 			c.position = Vector2.ZERO
@@ -452,6 +501,7 @@ func _setup_eu4_hud() -> void:
 	eu4_hud = Eu4Hud.new()
 	eu4_hud.religion = religion
 	eu4_hud.manpower = manpower
+	eu4_hud.navy = navy
 	eu4_hud.prestige = prestige
 	eu4_hud.stability = stability
 	eu4_hud.war_exhaustion = war_exhaustion
@@ -480,6 +530,21 @@ func _setup_eu4_hud() -> void:
 	rebels.setup(map, clock, power, army, war, unrest)
 	unrest.rebels = rebels
 	rebels.effects = effects
+	army.rebels = rebels
+	for x in [["diplo", diplo], ["succession", succession], ["war", war], ["army", army], ["navy", navy], ["economy", economy],
+			["prestige", prestige], ["stability", stability], ["liberty", liberty], ["cbs", cbs], ["rivals", rivals],
+			["peace", peace], ["events", events]]:
+		unions.set(x[0], x[1])
+	unions.setup(map, clock, power, diplomacy)
+	unions.notice.connect(_toast)
+	unions.ask.connect(_on_ask)
+	succession.unions = unions
+	diplo.unions = unions
+	power.diplo = diplo
+	peace.unions = unions
+	power.subject_mods = SubjectMods.new()
+	power.subject_mods.diplomacy = diplomacy
+	power.subject_mods.cbs = cbs
 	rebels.leaders = leaders
 	rebels.stability = stability
 	rebels.war_exhaustion = war_exhaustion
@@ -523,6 +588,13 @@ func _setup_eu4_hud() -> void:
 	declare_ai.stability = stability
 	declare_ai.economy = economy
 	declare_ai.war_exhaustion = war_exhaustion
+	states.setup(self)
+	power.states = states
+	cores.states = states
+	autonomy.states = states
+	mind.setup(self)
+	for x in [power, declare_ai, diplo_ai, war, peace]:
+		x.mind = mind
 	cbs.liberty = liberty
 	espionage.trade = trade
 	espionage.cbs = cbs
@@ -533,6 +605,9 @@ func _setup_eu4_hud() -> void:
 	unrest.cultures = cultures
 	province_view.cultures = cultures
 	province_view.unrest = unrest
+	province_view.espionage = espionage
+	province_view.states = states
+	province_view.fmt_mods = ideas_window.fmt_mods
 	province_view.core_maker = cores
 	ui.add_child(province_view)
 	ui.move_child(province_view, 1)
@@ -1102,6 +1177,14 @@ func _start_game(tag: String, fresh := true) -> void:
 	_show_province(cap)
 	if country_view == null:
 		country_panel.show_country(map, tag)
+	if fresh:
+		mind.refresh_lucky()
+		power.invalidate_all()          # as vantagens da IA dependem de quem é o jogador
+		manpower.fill()
+		events.warm_up()
+	watch_panel.player = tag
+	watch_panel.visible = not country_panel.visible
+	watch_panel.queue_refresh()
 	_refresh_top_bar()
 
 
@@ -1109,6 +1192,7 @@ func _start_game(tag: String, fresh := true) -> void:
 func _save_game() -> String:
 	if player_tag == "":
 		return ""
+	clock.flush()                       # termina o trabalho do dia/mês que ainda está na fila
 	var path := SaveGame.path_for(player_tag, clock.year, clock.month, clock.day)
 	var err := SaveGame.save(self, path)
 	if err != "":
@@ -1127,6 +1211,7 @@ func _load_game(path: String) -> bool:
 		return false
 	if player_tag == "":
 		_start_game(tag, false)
+	clock.drop_jobs()
 	SaveGame.apply(self, data)
 	player_tag = tag
 	events.player = tag
@@ -1554,7 +1639,10 @@ func _order_move() -> void:
 	var pid := map.province_at_mouse()
 	if pid < 0 or map.provinces[pid]["sea"]:
 		return
-	if not army.move(selected_army, pid):
+	if army.low_morale(army.armies[selected_army]):
+		_toast(Loc.s("Moral baixa: o exército só anda depois de se recuperar até 0,50",
+				"Low morale: the army cannot move until it recovers to 0.50"))
+	elif not army.move(selected_army, pid):
 		_toast(Loc.s("Não há caminho até %s (só por terras próprias, sem dono, de aliados e súditos)",
 				"No path to %s (only through your own, unowned, allied and subject lands)") % map.provinces[pid]["name"])
 	if unit_panel:
@@ -1632,6 +1720,22 @@ func _on_peace_offered(deal: Dictionary) -> void:
 	var th := Eu4Theme.build(map.ui_dir) if map.ui_dir != "" else null
 	if th:
 		dlg.theme = th
+	dlg.popup_centered()
+	clock.paused = true
+
+
+## Pergunta ao jogador com Sim/Não; pausa o jogo.
+func _on_ask(title: String, text: String, yes: Callable) -> void:
+	var dlg := ConfirmationDialog.new()
+	dlg.title = title
+	dlg.dialog_text = text
+	dlg.ok_button_text = Loc.s("Sim", "Yes")
+	dlg.cancel_button_text = Loc.s("Não", "No")
+	dlg.confirmed.connect(func():
+		yes.call()
+		dlg.queue_free())
+	dlg.canceled.connect(dlg.queue_free)
+	ui.add_child(dlg)
 	dlg.popup_centered()
 	clock.paused = true
 

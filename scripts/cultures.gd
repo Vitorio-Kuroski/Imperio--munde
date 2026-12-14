@@ -234,6 +234,8 @@ func why_not_convert(tag: String, pid: int) -> String:
 		return Loc.s("Já estamos convertendo %s", "Already converting %s") % map.provinces[busy]["name"]
 	if war and war.controller_of(pid) != tag:
 		return Loc.s("A província está ocupada", "The province is occupied")
+	if p.has("cores") and not (tag in p["cores"]):
+		return Loc.s("A província não é um núcleo nosso", "The province is not one of our cores")
 	if power.points(tag, "dip") < conversion_cost(tag, pid):
 		return Loc.s("Pontos diplomáticos insuficientes (%d)", "Not enough diplomatic power (%d)") % conversion_cost(tag, pid)
 	return ""

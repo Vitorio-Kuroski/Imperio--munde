@@ -35,6 +35,15 @@ func setup(m: MapView, c: GameClock, pw: MonarchPower, eco: Economy) -> void:
 	power = pw
 	economy = eco
 	clock.month_passed.connect(_on_month)
+	clock.day_passed.connect(func(): _unity.erase(power.player))
+	map.owner_changed.connect(func(_pid, a, b):
+		_unity.erase(a)
+		_unity.erase(b))
+	map.religion_changed.connect(func(pid): _unity.erase(map.provinces[pid]["owner"]))
+	var st := Eu4Data.merged("common/static_modifiers")
+	_unity_mods = WarExhaustion._nums(st.get("religious_unity", []))
+	_disunity_mods = WarExhaustion._nums(st.get("inverse_religious_unity", []))
+	power.religion = self
 
 
 func enabled() -> bool:
@@ -59,6 +68,110 @@ func state_religion(tag: String) -> String:
 
 func budget_of(tag: String) -> float:
 	return float(budget.get(tag, 1.0))
+
+
+# ------------------------------------------------------------------ unidade religiosa
+## Unidade religiosa (wiki do EU4, Religion#Religious unity) = Σ desenvolvimento × contribuição ÷ Σ desenvolvimento
+## das províncias do país: a da religião do Estado conta 100%; as outras conforme a tolerância do país a ela
+## (`contribution`). local_religious_unity_contribution tira a província da conta (−100%: de todo). Soma o
+## modificador `religious_unity` do país. Efeitos de common/static_modifiers: `religious_unity` × a unidade (até
+## 100%) e `inverse_religious_unity` × o que falta para 100% (custo da estabilidade, agitação, devoção, corrupção),
+## somados em `MonarchPower.modifier` fora do cache, como a estabilidade.
+var _unity := {}                      # tag -> unidade; refeita por mês (a do jogador por dia) ou se algo muda
+var _unity_mods := {}
+var _disunity_mods := {}
+
+
+## Contribuição (0 a 1) de uma província de outra religião pela tolerância do país a ela.
+static func contribution(tol: float) -> float:
+	if tol < 0.0:
+		return 0.0
+	if tol == 0.0:
+		return 0.25
+	return 0.5 if tol <= 1.0 else (0.75 if tol <= 2.0 else 1.0)
+
+
+## Tolerância do país pela religião `rid` (própria, herética = mesmo grupo, ou pagã).
+func tolerance(tag: String, rid: String) -> float:
+	var own := state_religion(tag)
+	var kind := "tolerance_own"
+	if rid != own:
+		var same: bool = map.religions.has(rid) and map.religions.has(own) \
+				and map.religions[rid]["group"] == map.religions[own]["group"]
+		kind = "tolerance_heretic" if same else "tolerance_heathen"
+	return _base(kind, {"tolerance_own": 3.0, "tolerance_heretic": -2.0, "tolerance_heathen": -3.0}[kind]) + power.modifier(tag, kind)
+
+
+## [[religião, desenvolvimento que conta, contribuição 0–1], ...] do maior para o menor.
+func unity_parts(tag: String) -> Array:
+	var devs := {}
+	for p in map.provinces_of(tag):
+		var r := str(p.get("religion", ""))
+		if p["sea"] or r == "":
+			continue
+		var w := clampf(1.0 + map.building_mod(p, "local_religious_unity_contribution"), 0.0, 1.0)
+		devs[r] = float(devs.get(r, 0.0)) + float(p["development"]) * w
+	var own := state_religion(tag)
+	var free: bool = power.modifier(tag, "no_religion_penalty") > 0.0      # NO_RELIGIOUS_UNITY_PENALTY
+	var out := []
+	for r in devs:
+		out.append([r, devs[r], 1.0 if r == own or free else contribution(tolerance(tag, r))])
+	out.sort_custom(func(a, b): return a[1] > b[1])
+	return out
+
+
+func unity(tag: String) -> float:
+	if not enabled() or state_religion(tag) == "":
+		return 1.0
+	if not _unity.has(tag):
+		var total := 0.0
+		var ok := 0.0
+		for x in unity_parts(tag):
+			total += x[1]
+			ok += x[1] * x[2]
+		_unity[tag] = maxf(0.0, (ok / total if total > 0.0 else 1.0) + power.modifier(tag, "religious_unity"))
+	return _unity[tag]
+
+
+func effect(tag: String, key: String) -> float:
+	if not (_unity_mods.has(key) or _disunity_mods.has(key)):
+		return 0.0
+	var u := minf(1.0, unity(tag))
+	return float(_unity_mods.get(key, 0.0)) * u + float(_disunity_mods.get(key, 0.0)) * (1.0 - u)
+
+
+func effects(tag: String) -> Dictionary:
+	var out := {}
+	for k in _unity_mods.keys() + _disunity_mods.keys():
+		var v := effect(tag, k)
+		if v != 0.0:
+			out[k] = v
+	return out
+
+
+## Dica: de onde vem (por religião) e os efeitos que já valem no jogo.
+func unity_tooltip(tag: String, fmt_mods: Callable) -> String:
+	var t := Loc.t("religious_unity", "Unidade religiosa") + ": %d%%" % roundi(unity(tag) * 100.0)
+	var total := 0.0
+	var parts := unity_parts(tag)
+	for x in parts:
+		total += x[1]
+	for x in parts:
+		if total > 0.0:
+			t += "\n" + Loc.s("%s: %d%% do desenvolvimento, conta %d%%", "%s: %d%% of development, counts %d%%") % [
+					str(map.religions.get(x[0], {}).get("name", x[0])), roundi(x[1] / total * 100.0), roundi(x[2] * 100.0)]
+	var m := power.modifier(tag, "religious_unity")
+	if m != 0.0:
+		t += "\n" + Loc.s("Modificadores: %+d%%", "Modifiers: %+d%%") % roundi(m * 100.0)
+	var e := {}
+	for k in ["stability_cost_modifier", "global_unrest", "yearly_corruption"] + (["devotion"] if power.legitimacy \
+			and power.legitimacy.kind(tag) == "devotion" else []):
+		var v := effect(tag, k)
+		if v != 0.0:
+			e[k] = v
+	if not e.is_empty() and fmt_mods.is_valid():
+		t += "\n" + Loc.t("RELIG_UNITY_EFFECT", "Efeitos:") + "\n" + str(fmt_mods.call(e))
+	return t
 
 
 ## Força missionária líquida por mês (fração: 0,02 = 2%) na província `pid` (pode ser negativa).
@@ -151,6 +264,7 @@ func convert_country(tag: String, rid: String) -> bool:
 	for pid in missions.get(tag, {}).keys():
 		if map.provinces[pid].get("religion", "") == rid:
 			missions[tag].erase(pid)
+	_unity.erase(tag)
 	power.invalidate(tag)      # efeitos da religião mudam
 	_changed(tag)
 	return true
@@ -164,6 +278,7 @@ func _changed(tag: String) -> void:
 
 
 func _on_month() -> void:
+	_unity.clear()
 	if not enabled():
 		return
 	for tag in missions.keys():

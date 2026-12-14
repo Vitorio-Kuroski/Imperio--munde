@@ -26,7 +26,7 @@ const ACTIONS := ["improve", "alliance", "royal_marriage", "guarantee", "break_a
 		"declare_war", "white_peace", "join_coalition", "leave_coalition", "build_spy_network", "support_rebels", "fabricate_claim",
 		"slander_merchants", "sabotage_recruitment", "sow_discontent", "sabotage_reputation", "corrupt_officials",
 		"infiltrate_administration", "steal_maps", "justify_trade_conflict", "agitate_for_liberty",
-		"support_independence", "ask_support_independence", "share_maps"]
+		"support_independence", "ask_support_independence", "share_maps", "claim_throne", "annex", "abandon_union"]
 const IMPROVE_BASE := 3.0
 
 var liberty: Liberty                 # main.gd define (apoiar a independência)
@@ -44,6 +44,7 @@ var coalition: Coalition           # main.gd define (entrar/sair de coalizões, 
 var rivals: Rivals                 # main.gd define (opinião rival/enemy, sem aliança entre rivais)
 var prestige: Prestige             # main.gd define (pedir mapas transfere prestígio)
 var espionage: Espionage           # main.gd define (rede de espiões e apoiar rebeldes; os diplomatas são os mesmos)
+var unions: Unions                  # main.gd define
 var mods := {}                     # opinion_modifiers do EU4
 var timed := {}                    # "A>B" -> {modificador: [valor, meses restantes ou -1]} (opinião de A sobre B)
 var improving := {}                # país -> [alvos com diplomata melhorando relações]
@@ -102,6 +103,10 @@ func breakdown(a: String, b: String) -> Array:
 			out.append(["rival", _mod("rival", "opinion", -100)])
 		if rivals.is_rival(b, a):
 			out.append(["enemy", _mod("enemy", "opinion", -50)])
+	if espionage:                      # núcleo (−20) ou reivindicação (−10) nossos em terra deles
+		var g := espionage.grudge(a, b)
+		if g != "":
+			out.append([g, _mod(g, "opinion", -20 if g == "have_core" else -10)])
 	for id in timed.get(a + ">" + b, {}):
 		var v: float = timed[a + ">" + b][id][0]
 		if absf(v) >= 0.5:
@@ -138,7 +143,26 @@ func diplomats(tag: String) -> int:
 
 
 func free_diplomats(tag: String) -> int:
-	return maxi(0, diplomats(tag) - improving.get(tag, []).size() - (espionage.used_diplomats(tag) if espionage else 0))
+	return maxi(0, diplomats(tag) - improving.get(tag, []).size() - (espionage.used_diplomats(tag) if espionage else 0)
+			- (unions.used_diplomats(tag) if unions else 0))
+
+
+## Países com quem há acordos que ocupam relação diplomática (wiki, Diplomacy#Diplomatic relations cap): cada país conta uma vez.
+func relations_used(tag: String) -> int:
+	var d := {}
+	for t in diplomacy.allies(tag) + diplomacy.marriages(tag) + diplomacy.guarantees(tag):
+		d[t] = true
+	for x in diplomacy.subjects(tag):
+		if bool(diplomacy.subject_type(str(x[1])).get("takes_diplo_slot", true)):
+			d[str(x[0])] = true
+	var ov := diplomacy.overlord(tag)
+	if not ov.is_empty():
+		d.erase(str(ov[0]))
+	return d.size()
+
+
+func relation_slots(tag: String) -> int:
+	return int(_rules.get("base_values", {}).get("diplomatic_upkeep", 4)) + int(power.modifier(tag, "diplomatic_upkeep"))
 
 
 func is_improving(tag: String, target: String) -> bool:
@@ -340,6 +364,12 @@ func _why_not(action: String, actor: String, target: String) -> String:
 			return espionage.why_not_steal(actor, target) if espionage else "?"
 		"share_maps":
 			return why_not_share(actor, target)
+		"claim_throne":
+			return unions.why_not_claim(actor, target) if unions else "?"
+		"annex":
+			return unions.why_not_annex(actor, target) if unions else "?"
+		"abandon_union":
+			return unions.why_not_abandon(actor, target) if unions else "?"
 		"agitate_for_liberty":
 			return espionage.why_not_agitate(actor, target) if espionage else "?"
 		"justify_trade_conflict":
@@ -356,14 +386,13 @@ func declare_war_with(actor: String, target: String, cb: String, called: Array) 
 	if why != "":
 		return why
 	var co: Array = coalition.members_against(target) if coalition and cb == Coalition.COALITION_CB else []
+	var costs := _war_costs(actor, target, cb)
 	var w := war.declare(actor, target, cb, cbs.war_goal_of(cb) if cbs and cb != "" else "", co, called)
 	var msg := Loc.s("Guerra declarada a %s (%d contra %d países)", "War declared on %s (%d against %d countries)") % [
 			map.countries[target]["name"], w.get("attackers", []).size(), w.get("defenders", []).size()]
 	if cb != "":
 		msg += " — " + CasusBelli.name_of(cb)
-	elif stability:
-		stability.add(actor, CasusBelli.NO_CB_STABILITY)
-		msg += Loc.s(" — sem casus belli: %d de estabilidade", " — no casus belli: %d stability") % CasusBelli.NO_CB_STABILITY
+	msg += costs
 	return msg
 
 
@@ -411,6 +440,8 @@ func act(action: String, actor: String, target: String) -> String:
 			msg = Loc.s("Casamento com %s rompido", "Marriage with %s broken") % name
 		"insult":
 			_add_timed(target, actor, "insulted")
+			if cbs and cbs.cbs.has("cb_insult"):      # quem foi insultado ganha o casus belli por 12 meses
+				cbs.grant(target, actor, "cb_insult", roundi(float(cbs.cbs["cb_insult"].get("months", 12)) * 365.0 / 12.0))
 			msg = Loc.s("%s foi insultado", "%s was insulted") % name
 			var it := insult_text(actor, target)
 			if it != "":
@@ -419,14 +450,13 @@ func act(action: String, actor: String, target: String) -> String:
 			var cb: String = cbs.best(actor, target) if cbs else ""
 			# casus belli de coalizão: todos os membros entram
 			var co: Array = coalition.members_against(target) if coalition and cb == Coalition.COALITION_CB else []
+			var costs := _war_costs(actor, target, cb)
 			var w := war.declare(actor, target, cb, cbs.war_goal_of(cb) if cbs and cb != "" else "", co)
 			msg = Loc.s("Guerra declarada a %s (%d contra %d países)", "War declared on %s (%d against %d countries)") % [
 					name, w.get("attackers", []).size(), w.get("defenders", []).size()]
 			if cb != "":
 				msg += " — " + CasusBelli.name_of(cb)
-			elif stability:
-				stability.add(actor, CasusBelli.NO_CB_STABILITY)
-				msg += Loc.s(" — sem casus belli: %d de estabilidade", " — no casus belli: %d stability") % CasusBelli.NO_CB_STABILITY
+			msg += costs
 		"white_peace":
 			var w := war.war_between(actor, target)
 			if acceptance_score("white_peace", actor, target) > 0:
@@ -469,6 +499,16 @@ func act(action: String, actor: String, target: String) -> String:
 			msg = Loc.t("STEALMAPTITLE", "Roubar mapas") + ": " + name
 		"share_maps":
 			msg = share_maps(actor, target)
+		"claim_throne":
+			unions.claim(actor, target)
+			msg = Loc.s("Reivindicamos o trono de %s", "We claimed the throne of %s") % name
+		"annex":
+			unions.toggle_annex(actor, target)
+			msg = (Loc.s("Integração de %s começou", "Integration of %s has begun") if unions.annexing.has(target) \
+					else Loc.s("Integração de %s cancelada", "Integration of %s cancelled")) % name
+		"abandon_union":
+			unions.abandon(actor, target)
+			msg = Loc.s("A união com %s foi abandonada", "The union with %s was abandoned") % name
 		"support_rebels":
 			espionage.support(actor, target)
 			msg = Loc.s("Apoiamos os rebeldes em %s", "We supported the rebels in %s") % name
@@ -563,3 +603,36 @@ func share_maps(actor: String, target: String) -> String:
 		prestige.add(actor, _share_d("SHAREMAP_PRESTIGE_TRANSFER_LOSE", -15.0))
 		prestige.add(target, _share_d("SHAREMAP_PRESTIGE_TRANSFER_GAIN", 10.0))
 	return Loc.t("SHAREMAP_TITLE", "Mapas compartilhados") + ": " + name
+
+
+## Custos de declarar guerra (wiki do EU4, Warfare): sem casus belli, −2 de estabilidade, +2 de cansaço de guerra
+## e +20 de expansão agressiva base (`Coalition.no_cb`); contra quem tem opinião acima de 100 sobre nós, −1 de
+## estabilidade e +1 de cansaço (acima de 150, −2 e +2). Chamado antes de a guerra mudar as opiniões.
+func _war_costs(actor: String, target: String, cb: String) -> String:
+	var st := war_stability(actor, target, cb)
+	var t := war_cost_text(actor, target, cb)
+	if cb == "" and coalition:
+		coalition.no_cb(actor, target)
+	if st != 0:
+		if stability:
+			stability.add(actor, st)
+		if power.war_exhaustion:
+			power.war_exhaustion.add(actor, float(-st))
+	return " — " + t if t != "" else ""
+
+
+## Estabilidade que se perde ao declarar (o cansaço de guerra sobe o mesmo tanto).
+func war_stability(actor: String, target: String, cb: String) -> int:
+	var op := opinion(target, actor)
+	return (CasusBelli.NO_CB_STABILITY if cb == "" else 0) - (2 if op > 150 else (1 if op > 100 else 0))
+
+
+func war_cost_text(actor: String, target: String, cb: String) -> String:
+	var st := war_stability(actor, target, cb)
+	if st == 0:
+		return ""
+	var t := Loc.s("%s: %d de estabilidade, %+d de cansaço de guerra", "%s: %d stability, %+d war exhaustion") % [
+			Loc.s("Sem casus belli", "No casus belli") if cb == "" else Loc.s("Boas relações", "Good relations"), st, -st]
+	if cb == "":
+		t += Loc.s(", expansão agressiva", ", aggressive expansion")
+	return t

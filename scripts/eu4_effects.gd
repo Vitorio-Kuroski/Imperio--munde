@@ -45,6 +45,8 @@ var diplomacy: Diplomacy
 var religion: Religion
 var autonomy: Autonomy            # main.gd define (add_local_autonomy)
 var succession: Succession        # main.gd define (define_ruler, kill_heir, kill_consort)
+var estates: Estates              # main.gd define (add_estate_loyalty...)
+var construction: Construction    # main.gd define (add_building...)
 var events: Events                # main.gd define (country_event/province_event mandam eventos)
 var rebel_context := {}           # Rebels define ao rodar demands_enforced_effect: {government, leader}
 
@@ -290,6 +292,21 @@ func _owner(scope: Dictionary) -> String:
 	return str(map.provinces[pid]["owner"]) if pid >= 0 and pid < map.provinces.size() else ""
 
 
+## Valor de `key` num bloco { chave = valor ... } ("" se não tem).
+static func _arg(v: Variant, key: String) -> String:
+	for kv in (v if v is Array else []):
+		if str(kv[0]) == key and not (kv[1] is Array):
+			return str(kv[1])
+	return ""
+
+
+## Dias de um casus belli dado por script: `months` do efeito, senão os do próprio casus belli, senão sem
+## prazo (100 anos).
+func cb_days(cb: String, months: String) -> int:
+	var m := _num(months) if months != "" else float(cbs.cbs[cb].get("months", 0))
+	return roundi((m if m > 0.0 else 1200.0) * 365.0 / 12.0)
+
+
 func _num(v: Variant) -> float:
 	var s := str(v)
 	return float(s) if s.is_valid_float() else 0.0
@@ -530,6 +547,31 @@ func _country_effect(k: String, v: Variant, tag: String, scope: Dictionary, prev
 				cbs.diplo.timed.get(a + ">" + b, {}).erase(mod)
 			else:
 				cbs.diplo._add_timed(a, b, mod)
+		"add_estate_loyalty":          # { estate = x ou all, loyalty = n }
+			if estates:
+				estates.add_loyalty(tag, _arg(v, "estate"), _num(_arg(v, "loyalty")))
+		"add_estate_loyalty_modifier", "add_estate_influence_modifier":     # { estate desc loyalty/influence duration }
+			if estates:
+				var kind := "loyalty" if k == "add_estate_loyalty_modifier" else "influence"
+				var dur := _arg(v, "duration")
+				estates.add_timed(tag, _arg(v, "estate"), kind, _arg(v, "desc"), _num(_arg(v, kind)), int(_num(dur)) if dur != "" else -1)
+		"change_estate_land_share":    # { estate = x ou all, share = n }
+			if estates:
+				estates.add_land(tag, _arg(v, "estate"), _num(_arg(v, "share")))
+		"add_casus_belli", "reverse_add_casus_belli", "remove_casus_belli":   # { target type months }
+			# add_ = o país do escopo ganha contra o target; reverse_ = o target ganha contra o país do escopo
+			var other := _who(_arg(v, "target"), scope, prev, root, from)
+			var cb := _arg(v, "type")
+			if cbs == null or other == "" or other == tag or not cbs.cbs.has(cb):
+				return true
+			if k == "remove_casus_belli":
+				cbs.granted.get(tag + ">" + other, {}).erase(cb)
+			else:
+				var days := cb_days(cb, _arg(v, "months"))
+				if k == "add_casus_belli":
+					cbs.grant(tag, other, cb, days)
+				else:
+					cbs.grant(other, tag, cb, days)
 		"set_global_flag":
 			global_flags[str(v)] = day
 		"clr_global_flag":
@@ -582,6 +624,8 @@ func _country_effect(k: String, v: Variant, tag: String, scope: Dictionary, prev
 		"change_religion":
 			var o := _who(v, scope, prev, root, from)
 			c["religion"] = str(map.countries[o]["religion"]) if o != "" else str(v)
+			if power.religion:
+				power.religion._unity.erase(tag)
 		"change_primary_culture":
 			var o := _who(v, scope, prev, root, from)
 			c["primary_culture"] = str(map.countries[o]["primary_culture"]) if o != "" else str(v)
@@ -665,6 +709,8 @@ func _province_effect(k: String, v: Variant, pid: int, scope: Dictionary, prev: 
 				if not (t in cores):
 					cores.append(t)
 				p["cores"] = cores
+				if power.espionage and t in p.get("claims", []):
+					power.espionage.remove_claim(t, pid)
 		"remove_core":
 			var t := _who(v, scope, prev, root, from)
 			if t != "":
@@ -674,12 +720,11 @@ func _province_effect(k: String, v: Variant, pid: int, scope: Dictionary, prev: 
 		"add_claim", "add_permanent_claim":
 			var t := _who(v, scope, prev, root, from)
 			if t != "" and not cbs._prov_cond("is_core", t, pid, root, from) == true:
-				var cl: Array = p.get("claims", [])
-				if not (t in cl):
-					cl.append(t)
-				p["claims"] = cl
+				if power.espionage:
+					power.espionage.add_claim(t, pid, k == "add_permanent_claim")
 		"remove_claim":
-			p.get("claims", []).erase(_who(v, scope, prev, root, from))
+			if power.espionage:
+				power.espionage.remove_claim(_who(v, scope, prev, root, from), pid)
 		"change_religion":
 			var o := _who(v, scope, prev, root, from)
 			map.set_religion_of(pid, str(map.countries[o]["religion"]) if o != "" else str(v))
@@ -692,6 +737,17 @@ func _province_effect(k: String, v: Variant, pid: int, scope: Dictionary, prev: 
 				autonomy.add(pid, float(n))
 			else:
 				p["local_autonomy"] = clampf(float(p.get("local_autonomy", 0.0)) + float(n), 0.0, 100.0)
+		"add_building":
+			if construction:
+				construction.give(pid, str(v))
+		"remove_building":
+			if construction:
+				construction.take_away(pid, str(v))
+		"add_building_construction":   # { building speed cost }
+			if construction:
+				var sp := _arg(v, "speed")
+				var co := _arg(v, "cost")
+				construction.start_paid(pid, _arg(v, "building"), _num(sp) if sp != "" else 1.0, _num(co) if co != "" else 1.0)
 		"add_base_tax", "add_base_production", "add_base_manpower":
 			var f := k.trim_prefix("add_")
 			var add := int(n)
@@ -734,6 +790,7 @@ func _change_tag(key: String, new_tag: String) -> void:
 	if ideas != "":
 		c["ideas"] = ideas
 	map.owner_version += 1             # nomes no mapa, caches por país
+	map.border_version += 1
 	_recolor()
 	power.invalidate(key)
 
@@ -996,6 +1053,34 @@ func _line(k: String, v: Variant, scope: Dictionary, root: String, from: String)
 			return Loc.rich("OPINION_CHANGE", {"ACTIVE": _cname(tag), "PASSIVE": _cname(who),
 					"MUCH": "§%s%s§!" % ["G" if val >= 0.0 else "R", "%+d" % int(val) if val != 0.0 else "0"]},
 					"§Y$ACTIVE$§! muda a opinião sobre §Y$PASSIVE$§! em $MUCH$.")
+		"add_estate_loyalty", "add_estate_loyalty_modifier", "add_estate_influence_modifier", "change_estate_land_share":
+			return _estate_line(k, v, tag)
+		"add_casus_belli", "reverse_add_casus_belli", "remove_casus_belli":
+			var w := _arg(v, "target")
+			var other := root if w.to_upper() == "ROOT" else (from if w.to_upper() == "FROM" else key_of(w))
+			var cb := _arg(v, "type")
+			if other == "" or other == tag or cbs == null or not cbs.cbs.has(cb):
+				return ""
+			var a := other if k == "reverse_add_casus_belli" else tag
+			var b := tag if k == "reverse_add_casus_belli" else other
+			var args := [_cname(a), cbs.name_of(cb), _cname(b)]
+			if k == "remove_casus_belli":
+				return Loc.s("§Y%s§! perde o casus belli §Y%s§! contra §Y%s§!.", "§Y%s§! loses the casus belli §Y%s§! against §Y%s§!.") % args
+			var e := eu4_date_after(clock.year, clock.month, clock.day, cb_days(cb, _arg(v, "months")))
+			return Loc.s("§Y%s§! ganha o casus belli §Y%s§! contra §Y%s§! até §Y%s§!.",
+					"§Y%s§! gains the casus belli §Y%s§! against §Y%s§! until §Y%s§!.") % (args + [Loc.date(e[0], e[1], e[2])])
+		"add_building":
+			return Loc.rich("ADD_BUILDING", {"NAME": str(map.buildings.get(s, {}).get("name", s)), "WHERE": _scope_where(scope)},
+					"Ganha $NAME|Y$ em $WHERE|Y$.").strip_edges()
+		"remove_building":
+			return Loc.s("Perde §Y%s§! em §Y%s§!.", "Lose §Y%s§! in §Y%s§!.") % [str(map.buildings.get(s, {}).get("name", s)), _scope_where(scope)]
+		"add_building_construction":
+			var sp := _arg(v, "speed")
+			var co := _arg(v, "cost")
+			var bid := _arg(v, "building")
+			return Loc.rich("ADD_BUILDING_CONSTRUCTION_EFFECT", {"BUILDING": str(map.buildings.get(bid, {}).get("name", bid)),
+					"COST": str(roundi((_num(co) if co != "" else 1.0) * 100.0)), "SPEED": str(roundi((_num(sp) if sp != "" else 1.0) * 100.0))},
+					"Começa a construir §Y$BUILDING$§! por §Y$COST$%§! do preço e §Y$SPEED$%§! do prazo.").strip_edges()
 		"change_tag":
 			return Loc.rich("TAG_CHANGE", {"NEW": Eu4Triggers.y(Loc.t(s, s))}, "O país passa a ser $NEW$.")
 		"swap_non_generic_missions":
@@ -1062,6 +1147,42 @@ func _line(k: String, v: Variant, scope: Dictionary, root: String, from: String)
 		"set_government_rank":
 			return Loc.s("Posto do governo: ", "Government rank: ") + Eu4Triggers.y(str(int(n)))
 	return ""
+
+
+## Dica dos efeitos de estamento, uma linha por estamento que o país tem ("all" = todos).
+func _estate_line(k: String, v: Variant, tag: String) -> String:
+	if estates == null:
+		return ""
+	var out := []
+	var id := _arg(v, "estate")
+	for e in estates.targets(tag, id):
+		var nm := estates.name_of(e)
+		match k:
+			"add_estate_loyalty":
+				var n := _num(_arg(v, "loyalty"))
+				out.append(Loc.rich("ESTATE_LOYALTY_GAIN" if n >= 0.0 else "ESTATE_LOYALTY_LOSS", {"ESTATE": nm,
+						"LOYALTY": _numtxt(absf(n)), "CURRENT": "%d" % int(estates.loyalty_of(tag, e))},
+						"O estamento §Y$ESTATE$§! " + ("ganha §G" if n >= 0.0 else "perde §R") + "$LOYALTY$§! de lealdade (hoje $CURRENT$)."))
+			"change_estate_land_share":
+				var n := _num(_arg(v, "share"))
+				out.append(Loc.s("§Y%s§!: §%s%+d%%§! das terras", "§Y%s§!: §%s%+d%%§! of the land") % [nm, "G" if n <= 0.0 else "R", int(n)])
+			_:
+				var loy := k == "add_estate_loyalty_modifier"
+				var n := _num(_arg(v, "loyalty" if loy else "influence"))
+				var dur := _arg(v, "duration")
+				var time := Loc.s("para sempre", "the end of the game")
+				if dur != "" and _num(dur) >= 0.0:
+					var d := eu4_date_after(clock.year, clock.month, clock.day, int(_num(dur)))
+					time = Loc.date(d[0], d[1], d[2])
+				if loy:
+					out.append(Loc.rich("ESTATE_LOYALTY_GAIN_TEMP" if n >= 0.0 else "ESTATE_LOYALTY_LOSS_TEMP", {"ESTATE": nm,
+							"LOYALTY": _numtxt(absf(n)), "DATE": time}, "O equilíbrio da lealdade do estamento §Y$ESTATE$§! " \
+							+ ("sobe §G" if n >= 0.0 else "cai §R") + "$LOYALTY$%§! até $DATE|Y$."))
+				else:
+					out.append(Loc.rich("ESTATE_INFLUENCE_GAIN", {"ESTATE": nm, "CHANGE": ("%+d" % int(n)),
+							"CURRENT": "%d" % int(estates.influence(tag, e)), "DATE": time},
+							"O estamento §Y$ESTATE$§! muda §Y$CHANGE$§! de influência (hoje $CURRENT$) até $DATE|Y$."))
+	return "\n".join(out.map(func(t): return str(t).strip_edges()))
 
 
 const MONTH_DAYS := [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
