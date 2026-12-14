@@ -166,7 +166,7 @@ func _month_loot() -> void:
 	var by_pid := {}
 	for id in army.armies:
 		var a: Dictionary = army.armies[id]
-		if a.has("aboard") or not (a.get("path", []) as Array).is_empty() or a.get("retreat", false):
+		if a.has("aboard") or a.get("exiled", false) or not (a.get("path", []) as Array).is_empty() or a.get("retreat", false):
 			continue
 		var pid := int(a["loc"])
 		var p: Dictionary = map.provinces[pid]

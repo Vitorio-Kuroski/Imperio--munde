@@ -26,7 +26,7 @@ signal goto(pid: int)              # centralizar o mapa nesta província (main m
 signal selected_changed(id: int)   # próximo/anterior exército (main marca no mapa)
 
 ## Botões da coluna da direita que ainda não fazem nada (aparecem apagados, como no EU4 sem a opção).
-const TODO_BUTTONS := ["allow_attach", "reorganize_units_button", "detach_marines_button", "consolidate_button",
+const TODO_BUTTONS := ["reorganize_units_button", "detach_marines_button", "consolidate_button",
 		"attacknatives_button", "burncolony_button",
 		"seizecolony_button", "refill_garrison_button", "supply_depot_button",
 		"army_drill_button", "enable_carpet_siege"]
@@ -35,7 +35,8 @@ const MAIN_KEEP := ["regiment_bg", "lu_unit_type_1", "lu_unit_type_1_count", "lu
 		"lu_build_unit_2_button", "lu_unit_type_3", "lu_unit_type_3_count", "lu_unit_type_3_value",
 		"lu_build_unit_3_button", "subunitlist", "attach_unit_button", "goto_siege_button",
 		"next_unit_button", "prev_unit_button", "rebel_suppression_icon", "rebel_suppression",
-		"enable_rebel_button", "enable_rebel_button_glow", "scorch_button"] + TODO_BUTTONS
+		"enable_rebel_button", "enable_rebel_button_glow", "scorch_button", "detach_unit_button", "allow_attach",
+		"allow_attach_button_glow"] + TODO_BUTTONS
 const CARD_KEEP := ["unitpanel_bg_pc", "land_units", "unit1_type", "unit1_count", "unit2_type", "unit2_count",
 		"unit3_type", "unit3_count", "unitstrength_land", "unitlocation", "unit_destination", "disbandbutton",
 		"newunitbutton02", "unitattrition", "unit_attrition_icon", "unit_morale_bar_bg", "unit_morale",
@@ -95,7 +96,10 @@ func setup(g: Eu4Gui, m: MapView, a: Army) -> bool:
 		if ul:
 			ul.hide()
 		_button(_multi, "deselect_all", func(): close(), Loc.t("DESELECT_ALL", "Fechar todos"))
-		for n in ["mergebutton", "reorganizebutton"]:
+		_button(_multi, "mergebutton", func():          # juntar os exércitos do jogador parados aqui (MERGE_UNITS)
+			army.merge_here(id)
+			refresh(), Loc.t("MERGE_UNITS", "Juntar"))
+		for n in ["reorganizebutton"]:
 			var b := _find(_multi, n) as BaseButton
 			if b:
 				_set_enabled(b, false)
@@ -131,8 +135,14 @@ func setup(g: Eu4Gui, m: MapView, a: Army) -> bool:
 	_button(_card, "newunitbutton02", func(): _split(), Loc.t("UNIT_SPLIT", Loc.s("Dividir ao meio", "Split in half")))
 	_button(_card, "disbandbutton", func(): _disband(), Loc.s("Dispensar o exército", "Disband the army"))
 	_button(_main, "attach_unit_button", func():
-		army.merge_here(id)
-		refresh(), Loc.s("Juntar os outros exércitos parados aqui", "Merge the other armies standing here"))
+		if army.attach(id):
+			refresh(), "")
+	_button(_main, "detach_unit_button", func():
+		army.detach(id)
+		refresh(), "")
+	_button(_main, "allow_attach", func():
+		army.toggle_allow_attach(id)
+		refresh(), "")
 	_button(_main, "next_unit_button", func(): _cycle(1), Loc.s("Próximo exército", "Next army"))
 	_button(_main, "prev_unit_button", func(): _cycle(-1), Loc.s("Exército anterior", "Previous army"))
 	_button(_main, "goto_siege_button", func(): _goto(), Loc.s("Ir ao cerco", "Go to the siege"))
@@ -342,14 +352,31 @@ func refresh() -> void:
 		var x := _find(_card, n)
 		if x:
 			x.visible = mine
-	var at := _find(_main, "attach_unit_button")
 	var others := 0
 	for b in army.armies_at(int(a["loc"])):
 		if b["id"] != id and b["tag"] == tag and b["path"].is_empty():
 			others += 1
+	var mb := _find(_multi, "mergebutton") if _multi else null
+	if mb:
+		_set_enabled(mb as BaseButton, mine and others > 0)
+	var attached: bool = a.has("attached")
+	var at := _find(_main, "attach_unit_button")
 	if at:
-		at.visible = mine
-		_set_enabled(at as BaseButton, others > 0)
+		at.visible = mine and not attached
+		var why := army.why_not_attach(id)
+		_set_enabled(at as BaseButton, why == "")
+		at.tooltip_text = Loc.t("UNIT_ATTACH", "Unir") + "\n" + Loc.t("UNIT_ATTACH_DESC", "") + ("" if why == "" else "\n§R" + why + "§!")
+	var dt := _find(_main, "detach_unit_button")
+	if dt:
+		dt.visible = mine and attached
+		dt.tooltip_text = Loc.s("Soltar do exército que segue", "Detach from the army it follows")
+	var aa := _find(_main, "allow_attach")
+	if aa:
+		aa.visible = mine
+		aa.tooltip_text = Loc.t("ALLOW_ATTACH", "Amigos podem se unir").replace("\n", " ")
+	var ag := _find(_main, "allow_attach_button_glow")
+	if ag:
+		ag.visible = mine and not a.get("no_attach", false)
 	var sieging: bool = army.siege != null and army.siege.sieges.has(pid) and army.siege.sieges[pid]["tag"] == tag
 	var fmb := _find(_main, "enable_force_march_button") as BaseButton
 	if fmb:

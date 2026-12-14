@@ -18,7 +18,7 @@ extends RefCounted
 ##    um regimento de artilharia por nível do forte e nenhuma brecha (NOAB_ALREADY_BREACH).
 ##  - Província ocupada sem forte ao lado de um forte ativo do dono volta a ele no fim do mês se não há exército do ocupante
 ##    nela nem cerco ao forte (`_revert`).
-##  - Ainda sem surtida da guarnição.
+##  - Surtida da guarnição: ver `sortie` no fim do arquivo.
 
 signal captured(pid: int, by: String, from: String)
 
@@ -329,7 +329,7 @@ func _on_day() -> void:
 	var by_loc := {}
 	var fighting := war.tags_at_war()
 	for a in army.armies.values():
-		if not fighting.has(a["tag"]) or a.has("aboard"):
+		if not fighting.has(a["tag"]) or a.has("aboard") or a.get("exiled", false):
 			continue
 		if not a["path"].is_empty() or a.get("retreat", false) or army.combat and army.combat.in_battle(int(a["id"])):
 			continue
@@ -592,3 +592,82 @@ func _capture(pid: int, tag: String) -> void:
 	army.moved.emit()
 	war.changed.emit()
 	captured.emit(pid, tag, from)
+
+
+# ------------------------------------------------------------------ surtida
+## Surtida (wiki Land warfare#Sortie; textos SORTIES_* do EU4): o dono que controla a província cercada gasta
+## PS_GARRISON_SORTIES (10) mil e a guarnição sai como um exército só de infantaria (1 regimento por 1000 homens),
+## que luta com os exércitos amigos ali. Perdeu: o forte cai (`_capture`). Venceu: volta para dentro com o que sobrou.
+## A guarnição recusa com o inimigo esmagador (OVERRUN_FACTOR × os homens dela, que aniquilaria a guarnição) e precisa
+## de ao menos um regimento (GARRISON_SIZE homens). APROXIMAÇÃO: a IA não faz surtidas.
+var _sorties := {}                   # id do exército da guarnição -> pid
+
+
+func sortie_cost(tag: String) -> int:
+	var all_cost := power.modifier(tag, "all_power_cost") if power and power.state.has(tag) else 0.0
+	return int(round(float(Eu4Data.define("NCountry", "PS_GARRISON_SORTIES", 10)) * maxf(0.0, 1.0 + all_cost)))
+
+
+func why_not_sortie(tag: String, pid: int) -> String:
+	var p: Dictionary = map.provinces[pid]
+	if p["owner"] != tag:
+		return Loc.t("SORTIES_NOT_OWNING_PROVINCE", "Só nas províncias que são suas.")
+	if war.controller_of(pid) != tag:
+		return Loc.t("SORTIES_NOT_CONTROLLING_PROVINCE", "Só nas províncias que você controla.")
+	if not sieges.has(pid):
+		return Loc.t("SORTIES_NOT_SIEGE", "Só com a província cercada.")
+	var need := _rule("garrison_size", 1000)
+	var men := garrison_men(pid)
+	if men < need:
+		return Loc.f("SORTIES_NOT_ENOUGH_GARRISON", {"GARRISON": str(int(need))}, "A guarnição é pequena demais.")
+	if army.combat and army.combat.battles.has(pid):
+		return Loc.s("Já há uma batalha na província", "There is already a battle in the province")
+	var enemy := 0.0
+	for a in army.armies_at(pid):
+		if war.hostile(a["tag"], tag) and not a.has("aboard"):
+			enemy += army.strength(a) * 1000.0
+	if enemy >= men * float(Eu4Data.define("NMilitary", "OVERRUN_FACTOR", 10)):
+		return Loc.t("SORTIES_REFUSE", "A guarnição não sai contra um inimigo esmagador.")
+	if power and power.points(tag, "mil") < sortie_cost(tag):
+		return Loc.f("NO_SORTIES_NO_POINTS", {"COST": str(sortie_cost(tag)), "VAL": str(power.points(tag, "mil"))},
+				"Faltam pontos militares.")
+	return ""
+
+
+func sortie(tag: String, pid: int) -> bool:
+	if why_not_sortie(tag, pid) != "":
+		return false
+	power.state[tag]["points"]["mil"] -= sortie_cost(tag)
+	var men := garrison_men(pid)
+	var a := army._new_army(tag, pid)
+	a["name"] = Loc.t("SIEGE_SORTIES", "Surtida")
+	a["sortie"] = pid
+	var full := int(men / 1000.0)
+	for i in full:
+		a["regs"].append(army._reg(tag, "infantry"))
+	var rest := men / 1000.0 - full
+	if rest > 0.05:
+		a["regs"].append(army._reg(tag, "infantry", -1, rest))
+	_sorties[int(a["id"])] = pid
+	if not army.combat.battle_ended.is_connected(_on_sortie_battle):
+		army.combat.battle_ended.connect(_on_sortie_battle)
+	army.moved.emit()
+	power.notify(tag)
+	return true
+
+
+func _on_sortie_battle(info: Dictionary) -> void:
+	var pid := int(info.get("pid", -1))
+	for id in _sorties.keys():
+		if int(_sorties[id]) != pid:
+			continue
+		_sorties.erase(id)
+		var a: Dictionary = army.armies.get(id, {})
+		var tag: String = a.get("tag", str(map.provinces[pid]["owner"]))
+		var men := army.strength(a) * 1000.0 if not a.is_empty() else 0.0
+		if not a.is_empty():
+			army.disband(id)                # volta para dentro do forte (ou foi desfeita)
+		if str(info.get("winner", "")) != tag:
+			_capture(pid, str(info.get("winner", "")))      # perdeu a surtida: o forte cai
+		elif sieges.has(pid):
+			sieges[pid]["garrison"] = minf(garrison(pid) * 1000.0, men)

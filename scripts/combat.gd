@@ -86,8 +86,8 @@ func _start_battles() -> void:
 	if fighting.is_empty() and battles.is_empty():
 		return
 	for a in army.armies.values():
-		if a.has("aboard"):
-			continue                  # embarcado numa frota
+		if a.has("aboard") or a.get("exiled", false):
+			continue                  # embarcado numa frota ou exilado (não luta)
 		if not fighting.has(a["tag"]) and not battles.has(int(a["loc"])):
 			continue
 		if a.get("retreat", false) or not a["path"].is_empty() and int(a["days"]) > 0:

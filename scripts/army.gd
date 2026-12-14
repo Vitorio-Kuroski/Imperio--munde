@@ -580,8 +580,115 @@ func allowed_owners(tag: String) -> Dictionary:
 
 
 func can_enter(tag: String, pid: int, army_id := -1) -> bool:
+	if is_exiled(army_id):                # exilado: qualquer terra (wiki Land warfare#Exile)
+		return not map.provinces[pid]["sea"] and _known_or_enemy(tag, pid)
 	return allowed_owners(tag).has(map.provinces[pid]["owner"]) and (_known_or_enemy(tag, pid)
 			or (leaders != null and leaders.explores(army_id)))
+
+
+# ------------------------------------------------------------------ exílio
+## Exílio (wiki Land warfare#Exile): na paz, o exército que está em terra sem acesso de paz fica exilado (`a["exiled"]`,
+## bandeira negra no EU4): não luta, não cerca, não saqueia, não explora, atravessa qualquer terra sem acesso (as zonas
+## de controle não o prendem) e sofre atrito. Deixa de ser exilado ao entrar em província que o país ou um súdito dele
+## possui ou controla (não a do suserano) ou ao embarcar. A IA leva o exilado para a capital. Antes o exército era
+## teleportado para a capital.
+func is_exiled(id: int) -> bool:
+	return id >= 0 and bool(armies.get(id, {}).get("exiled", false))
+
+
+# ------------------------------------------------------------------ unir a outro exército
+## Unir (wiki Land warfare#Attach to army; UNIT_ATTACH/ALLOW_ATTACH do EU4): o exército segue um exército amigo (aliado,
+## súdito ou suserano) parado na mesma província e luta ao lado dele, sem ordens; soltar a qualquer hora fora de batalha
+## (`detach`, ou mandar marchar). Exército unido não embarca; exilado não une (ALLOW_ATTACH_CANNOT_EXILED). Quem desliga
+## `allow_attach` (`a["no_attach"]`) não recebe exércitos de amigos. APROXIMAÇÃO: a IA não se une a ninguém e não fica
+## "mais ousada" com quem se une a ela; o seu próprio exército se junta pelo "Juntar" (merge), não pelo "Unir".
+func attach_target(id: int) -> int:
+	var a: Dictionary = armies.get(id, {})
+	if a.is_empty():
+		return -1
+	var friends := allowed_owners(a["tag"])
+	var best := -1
+	var best_s := -1.0
+	for b in armies_at(int(a["loc"])):
+		if int(b["id"]) == id or b["tag"] == a["tag"] or not friends.has(b["tag"]) or b.get("no_attach", false):
+			continue
+		if b.has("aboard") or b.get("exiled", false) or b.has("attached"):
+			continue
+		if strength(b) > best_s:
+			best_s = strength(b)
+			best = int(b["id"])
+	return best
+
+
+func why_not_attach(id: int) -> String:
+	var a: Dictionary = armies.get(id, {})
+	if a.is_empty():
+		return "?"
+	if a.get("exiled", false):
+		return Loc.t("ALLOW_ATTACH_CANNOT_EXILED", "Exércitos exilados não se unem.")
+	if combat and combat.in_battle(id):
+		return Loc.s("Em batalha", "In battle")
+	if attach_target(id) < 0:
+		return Loc.s("Nenhum exército amigo nesta província", "No friendly army in this province")
+	return ""
+
+
+func attach(id: int) -> bool:
+	if why_not_attach(id) != "":
+		return false
+	armies[id]["attached"] = attach_target(id)
+	armies[id]["path"] = []
+	moved.emit()
+	return true
+
+
+func detach(id: int) -> void:
+	if armies.has(id) and not (combat and combat.in_battle(id)):
+		armies[id].erase("attached")
+		moved.emit()
+
+
+func toggle_allow_attach(id: int) -> void:
+	if armies.has(id):
+		if armies[id].get("no_attach", false):
+			armies[id].erase("no_attach")
+		else:
+			armies[id]["no_attach"] = true
+		changed.emit(armies[id]["tag"])
+
+
+## Os unidos andam atrás de quem seguem (uma vez por dia, antes de andar).
+func _follow() -> void:
+	for a in armies.values():
+		if not a.has("attached"):
+			continue
+		var b: Dictionary = armies.get(int(a["attached"]), {})
+		if b.is_empty() or b.has("aboard") or not allowed_owners(a["tag"]).has(b["tag"]):
+			a.erase("attached")
+			continue
+		if combat and combat.in_battle(int(a["id"])):
+			continue
+		var goal := int(b["path"][b["path"].size() - 1]) if not b["path"].is_empty() else int(b["loc"])
+		if goal == int(a["loc"]) and a["path"].is_empty():
+			continue
+		if a["path"].is_empty() or int(a["path"][a["path"].size() - 1]) != goal:
+			var path := find_path(a["tag"], int(a["loc"]), goal, int(a.get("prev", -1)), true, int(a["id"]))
+			if not path.is_empty():
+				a["path"] = path
+				a["days"] = 0
+				a["need"] = hop_days(a["tag"], int(a["loc"]), int(path[0]), int(a["id"]))
+
+
+func _end_exile(a: Dictionary) -> void:
+	if not a.get("exiled", false):
+		return
+	var tag: String = a["tag"]
+	var pid := int(a["loc"])
+	var mine := [tag]
+	if diplomacy:
+		mine.append_array(diplomacy.subjects(tag))
+	if a.has("aboard") or map.provinces[pid]["owner"] in mine or (war and war.controller_of(pid) in mine):
+		a.erase("exiled")
 
 
 ## Terra Incógnita: sem explorador/conquistador (o jogo ainda não tem) só se entra na terra de quem
@@ -682,6 +789,8 @@ func find_path(tag: String, from: int, to: int, prev := -1, zoc := true, army_id
 	if not _astar.has_point(from) or not _astar.has_point(to) or not can_enter(tag, to, army_id):
 		return []
 	var conq := leaders != null and leaders.explores(army_id)   # conquistador: entra na Terra Incógnita
+	if is_exiled(army_id):                  # exilado: por qualquer terra, sem zona de controle
+		zoc = false
 	if _native:                        # C++: decide onde pode entrar sem desligar ponto por ponto
 		if _native_owners != map.border_version:
 			_native_owners = map.border_version
@@ -698,6 +807,13 @@ func find_path(tag: String, from: int, to: int, prev := -1, zoc := true, army_id
 			pr["ok"] = country_mask(map, allowed_owners(tag).keys())
 			pr["en"] = country_mask(map, war.enemies_of(tag) if war else [])
 		var kn := discovery.known_of(tag) if discovery and discovery.available() else PackedByteArray()
+		if is_exiled(army_id):
+			if not _exile_mask.has("ok") or int(_exile_mask.get("v", -1)) != map.country_index.size():
+				var all := map.countries.keys()
+				all.append("")
+				_exile_mask = {"ok": country_mask(map, all), "v": map.country_index.size()}
+			return Array(_native.call("find_path", from, to, _exile_mask["ok"], PackedByteArray(), kn, conq,
+					PackedByteArray(), prev))
 		return Array(_native.call("find_path", from, to, pr["ok"], pr["en"], kn, conq,
 				pr["zmask"] if zoc else PackedByteArray(), prev))
 	var cut := []
@@ -710,9 +826,10 @@ func find_path(tag: String, from: int, to: int, prev := -1, zoc := true, army_id
 					cut.append([x, n])
 	var ok := allowed_owners(tag)
 	var off := []
+	var exiled := is_exiled(army_id)
 	var known := discovery.known_of(tag) if discovery and discovery.available() else PackedByteArray()
 	for id in _astar.get_point_ids():
-		if id != from and (not ok.has(map.provinces[id]["owner"])
+		if id != from and ((not exiled and not ok.has(map.provinces[id]["owner"]))
 				or (not conq and not known.is_empty() and known[id] == 0 and not _known_or_enemy(tag, id))):
 			_astar.set_point_disabled(id, true)
 			off.append(id)
@@ -806,6 +923,7 @@ func move(id: int, to: int) -> bool:
 		return false
 	if low_morale(a):
 		return false
+	a.erase("attached")                       # uma ordem de marcha solta o exército (detach)
 	if to == int(a["loc"]):
 		a["path"] = []
 		moved.emit()
@@ -842,6 +960,7 @@ func eta(a: Dictionary) -> int:
 func _on_day() -> void:
 	_day += 1
 	_ai_budget()
+	_follow()
 	var any := false
 	for a in armies.values():
 		if a["path"].is_empty():
@@ -851,6 +970,7 @@ func _on_day() -> void:
 		if int(a["days"]) >= int(a["need"]):
 			a["prev"] = int(a["loc"])
 			a["loc"] = int(a["path"].pop_front())
+			_end_exile(a)                       # chegou em casa (ou num súdito): deixa de ser exilado
 			if a.get("force_march", false):
 				_pay_force_march(a)
 			if discovery:
@@ -993,16 +1113,21 @@ func send_home_after_peace() -> void:
 			if not a["path"].is_empty() and not can_enter(tag, int(a["path"][a["path"].size() - 1])):
 				a["path"] = []
 			continue
-		var cap := int(map.countries.get(tag, {}).get("capital", -1))
-		if cap >= 0 and map.provinces[cap]["owner"] == tag:
-			a["loc"] = cap
-			a["path"] = []
-			a["retreat"] = false
+		a["exiled"] = true                       # exílio (ver is_exiled); a IA volta para casa andando
+		a["path"] = []
+		a["retreat"] = false
+		if tag != power.player:
+			var cap := int(map.countries.get(tag, {}).get("capital", -1))
+			if cap >= 0 and not move(int(a["id"]), cap) and map.provinces[cap]["owner"] == tag:
+				# sem caminho por terra (ilha): APROXIMAÇÃO — o EU4 levaria de navio; volta à capital como antes
+				a["loc"] = cap
+				a.erase("exiled")
 	moved.emit()
 
 
 ## Clima das províncias (map/climate.txt): pid -> [nomes], montado uma vez.
 var _climate := {}
+var _exile_mask := {}                 # máscara de "todos os donos" para a busca do exilado
 const CLIMATES := ["tropical", "arid", "arctic", "mild_winter", "normal_winter", "severe_winter"]
 var _blocks := {}
 var _equator := -1.0

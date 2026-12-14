@@ -327,6 +327,8 @@ func why_not_embark(fid: int, aid: int) -> String:
 		return "?"
 	if a.has("aboard"):
 		return Loc.s("O exército já está embarcado", "The army is already embarked")
+	if a.has("attached"):
+		return Loc.s("Um exército unido a outro não embarca", "An attached army cannot board transports")
 	if int(f["loc"]) != int(a["loc"]) or not f["path"].is_empty() or not a["path"].is_empty():
 		return Loc.s("A frota e o exército precisam estar parados no mesmo porto", "Fleet and army must be idle in the same port")
 	if cargo_regs(f) + a["regs"].size() > capacity(f):
@@ -339,6 +341,7 @@ func embark(fid: int, aid: int) -> bool:
 	if why_not_embark(fid, aid) != "":
 		return false
 	army.armies[aid]["aboard"] = fid
+	army.armies[aid].erase("exiled")             # embarcar acaba com o exílio
 	army.moved.emit()
 	moved.emit()
 	return true

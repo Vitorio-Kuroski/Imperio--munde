@@ -142,7 +142,7 @@ func _center(pid: int) -> Vector2:
 
 
 func _think(a: Dictionary) -> void:
-	if not _idle(a) or a.has("aboard") or army.low_morale(a):
+	if not _idle(a) or a.has("aboard") or a.has("sortie") or army.low_morale(a):
 		return
 	var tag: String = a["tag"]
 	var mine := army.strength(a)

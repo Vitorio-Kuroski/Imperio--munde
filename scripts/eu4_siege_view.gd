@@ -11,13 +11,13 @@ extends Control
 ##  - Atacante: infantaria/cavalaria/artilharia, moral e atrito da província.
 ##  - Barragem de artilharia (artillery_barrage_button, `Siege.barrage`), "Província" e "Exército".
 ##  - Assalto (assault_button, `Siege.assault`; has_assault durante o assalto).
-##  - Bombardeio naval, surtidas e juntar ainda não existem: apagados.
+##  - Surtida (sorties_button, `Siege.sortie`); bombardeio naval e juntar ainda não existem: apagados.
 
 signal province_requested(pid: int)
 signal army_requested(id: int)
 signal message(text: String)
 
-const TODO := ["naval_barrage_button", "sorties_button", "merge_button"]
+const TODO := ["naval_barrage_button", "merge_button"]
 const STYLES := ["siege_native", "siege_asian", "siege_muslim", "siege_indian", "siege_polynesian"]
 
 var gui: Eu4Gui
@@ -71,6 +71,10 @@ func setup(g: Eu4Gui, m: MapView, s: Siege, a: Army, w: War) -> bool:
 	_btn("artillery_barrage_button", func():
 		if siege.barrage(player, pid):
 			message.emit(Loc.s("Barragem de artilharia: as muralhas têm uma brecha", "Artillery barrage: the walls are breached"))
+		refresh())
+	_btn("sorties_button", func():
+		if siege.sortie(player, pid):
+			message.emit(Loc.t("CONFIRMSORTIES", "Surtida!"))
 		refresh())
 	_btn("assault_button", func():
 		if siege.assault(player, pid):
@@ -286,6 +290,13 @@ func refresh() -> void:
 				+ "\n" + Loc.f("ASSAULT_WIDTH", {"VAL": Loc.num(float(Eu4Data.define("NMilitary", "ASSAULT_WIDTH_LIMIT", 5)) * siege.garrison_men(pid))}, "") \
 				+ ("" if why2 == "" else "\n§R" + why2 + "§!")
 	Eu4Gui.set_enabled(_n("open_unit_view") as BaseButton, _player_army() >= 0)
+	var sb := _n("sorties_button") as BaseButton
+	if sb:
+		var why3 := siege.why_not_sortie(player, pid)
+		Eu4Gui.set_enabled(sb, why3 == "")
+		sb.tooltip_text = Loc.t("SORTIES_TITLE", "Surtida") + "\n" + Loc.f("SORTIES_DESC", {"COST": str(siege.sortie_cost(player))},
+				"Gasta %d mil para a guarnição sair e defender a província." % siege.sortie_cost(player)) \
+				+ ("" if why3 == "" else "\n§R" + why3 + "§!")
 
 
 static func _sgn(v: int) -> String:
