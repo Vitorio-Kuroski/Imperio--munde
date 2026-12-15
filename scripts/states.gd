@@ -11,9 +11,11 @@ extends RefCounted
 ##    dela a autonomia real continua mudando (`Autonomy`).
 ##  - Capacidade de governo: Σ do custo de cada província (`province_cost`) contra `capacity`; acima, as penalidades do
 ##    modificador estático `over_governing_capacity_modifier` × o excesso (`effect`).
-##  - Manutenção dos estados (`maintenance`): STATE_MAINTENANCE_DEV_FACTOR (0,007) por desenvolvimento.
+##  - Manutenção dos estados (`maintenance`): STATE_MAINTENANCE_DEV_FACTOR (0,007) por desenvolvimento, + STATE_MAINTENANCE_DISTANCE_FACTOR
+##    (0,001) por unidade de distância da capital (APROXIMAÇÃO: px do mapa).
 ##  - Éditos (`enact`): um por estado, +200% da manutenção, sem mudar por 12 meses; valem nas províncias com núcleo.
-##  - Prosperidade: por mês, com estabilidade positiva, chance de 5% por ponto de habilidade do governante de +1%; negativa, −2%.
+##  - Prosperidade: por mês, com estabilidade positiva e sem devastação no estado, chance de 5% por ponto de habilidade do
+##    governante de +1%; estabilidade negativa ou devastação, −2%.
 ##    Com 100% o estado ganha o modificador `prosperity`.
 ## Em 1444 toda área com núcleo do dono começa como estado pleno (APROXIMAÇÃO: o motor decide pelas regras dele).
 ## Ainda não: centralizar o estado (pede o progresso das reformas), companhias de comércio, devastação.
@@ -331,9 +333,16 @@ func maintenance(tag: String, area: String) -> float:
 	if area == _capital_area(tag):
 		country += float(_block("in_capital_state").get("local_state_maintenance_modifier", -0.5))
 	var s := 0.0
+	var cc := Vector2.ZERO
+	if cap >= 0:
+		var ca: Array = map.provinces[cap]["center"]
+		cc = Vector2(float(ca[0]), float(ca[1]))
 	for pid in provinces(tag, area):
 		var p: Dictionary = map.provinces[pid]
 		var f := country + map.building_mod(p, "local_state_maintenance_modifier")
+		if cap >= 0:          # STATE_MAINTENANCE_DISTANCE_FACTOR por unidade de distância da capital (APROXIMAÇÃO: px do mapa)
+			var pc: Array = p["center"]
+			f += _nc("STATE_MAINTENANCE_DISTANCE_FACTOR", 0.001) * map.wrap_distance(cc, Vector2(float(pc[0]), float(pc[1])))
 		if cont != "" and str(p.get("continent", "")) != cont:
 			f += _nc("STATE_MAINTENANCE_CONTINENT_FACTOR", 0.25)
 		if not _accepted(tag, str(p.get("culture", ""))):
@@ -455,10 +464,16 @@ func _month_of(tag: String) -> void:
 		var key: String = tag + "|" + area
 		var v := float(prosperity.get(key, 0.0))
 		var nv := v
-		if st > 0:
+		# wiki: só cresce sem devastação no estado; com devastação ou estabilidade negativa, cai
+		var devastated := false
+		for pid in provinces(tag, area):
+			if float(map.provinces[pid].get("devastation", 0.0)) > 0.0:
+				devastated = true
+				break
+		if st > 0 and not devastated:
 			if v < 100.0 and _rng.randf() < chance:
 				nv = minf(100.0, v + _nc("PROSPERITY_INCREASE_SIZE", 1.0))
-		elif st < 0 and v > 0.0:
+		elif (st < 0 or devastated) and v > 0.0:
 			nv = maxf(0.0, v + _nc("PROSPERITY_MONTHLY_DECLINE", -2.0))
 		if nv != v:
 			prosperity[key] = nv
