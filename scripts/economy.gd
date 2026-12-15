@@ -298,6 +298,7 @@ func _check_reparations() -> void:
 ## Esquece a renda guardada (efeitos do país mudaram; o suserano depende do imposto do vassalo).
 func invalidate(tag: String) -> void:
 	_inc_cache.erase(tag)
+	_exp_cache.erase(tag)
 	_fort_cache.erase(tag)
 	if _overlord.has(tag):
 		_inc_cache.erase(_overlord[tag])
@@ -305,6 +306,23 @@ func invalidate(tag: String) -> void:
 
 ## Gastos mensais: {"advisors", "interest", "diplomatic", "corruption", "missionaries", "army", "total"}.
 func expenses(tag: String) -> Dictionary:
+	# a IA lê as despesas muitas vezes por dia (balance: construir, frota, subsídios...): em cache pelo dia
+	# (~0,4 ms por país; eram ~285 ms por volta nos 665 países); o jogador é calculado na hora (a tela muda na hora)
+	if tag != power.player and clock:
+		var stamp := clock.year * 10000 + clock.month * 100 + clock.day
+		var c: Array = _exp_cache.get(tag, [])
+		if not c.is_empty() and int(c[0]) == stamp:
+			return c[1]
+		var e := _expenses(tag)
+		_exp_cache[tag] = [stamp, e]
+		return e
+	return _expenses(tag)
+
+
+var _exp_cache := {}                   # tag -> [AAAAMMDD, despesas] (só a IA)
+
+
+func _expenses(tag: String) -> Dictionary:
 	var adv := advisors.total_salary(tag) if advisors else 0.0     # já com a inflação
 	var interest := 0.0
 	for l in loans.get(tag, []):

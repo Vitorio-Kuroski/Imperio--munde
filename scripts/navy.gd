@@ -1019,17 +1019,42 @@ func _ai_day() -> void:
 
 
 func _ai_build(tag: String) -> void:
-	if (war and war.at_war(tag)) or economy.balance(tag) <= 0.0:
+	# as verificações baratas primeiro: o limite naval (`_recount`) percorre as províncias e é refeito a cada mudança de
+	# dono/obra/núcleo (~1 ms por país; eram ~420 ms por mês na ordem antiga)
+	if not _has_coast(tag) or (war and war.at_war(tag)):
 		return
+	if economy.money(tag) < ship_cost(tag, "light_ship") * AI_BUILD_RESERVE:
+		return
+	var n := ships(tag)
 	var fl := force_limit(tag)
-	if fl < 1.0 or ships(tag) >= floori(fl * AI_FLEET_SHARE):
+	if fl < 1.0 or n >= floori(fl * AI_FLEET_SHARE):
+		return
+	if economy.balance(tag) <= 0.0:          # o saldo (despesas, ~0,4 ms) por último
 		return
 	var port := home_port(tag)
 	if port < 0:
 		return
-	var t := "heavy_ship" if ships(tag) % 4 == 0 and units(tag).has("heavy_ship") else "light_ship"
+	var t := "heavy_ship" if n % 4 == 0 and units(tag).has("heavy_ship") else "light_ship"
 	if economy.money(tag) >= ship_cost(tag, t) * AI_BUILD_RESERVE:
 		build(tag, port, t)
+
+
+var _coast := {}                      # tag -> tem província costeira (refeito quando muda a fronteira)
+var _coast_ver := -1
+
+
+func _has_coast(tag: String) -> bool:
+	if _coast_ver != map.border_version:
+		_coast_ver = map.border_version
+		_coast.clear()
+	if not _coast.has(tag):
+		var c := false
+		for p in map.provinces_of(tag):
+			if p.get("coastal", false):
+				c = true
+				break
+		_coast[tag] = c
+	return _coast[tag]
 
 
 func _ai_move(f: Dictionary) -> void:

@@ -374,6 +374,7 @@ func _setup() -> void:
 		events.on_action("on_siege_lost_country", ow)
 		events.on_action("on_siege_lost_province", ow, pid, by))
 	war.changed.connect(func():
+		_update_war_borders()
 		if country_view:
 			country_view.refresh()
 		if map.map_mode == MapView.MapMode.DIPLOMACIA:
@@ -1907,6 +1908,23 @@ func _on_battle_ended(info: Dictionary) -> void:
 
 ## "Fabricar reivindicação" da aba Diplomacia: como no EU4, o jogador escolhe a província no mapa
 ## (cursor select_hint onde dá) e confirma. APROXIMAÇÃO: o EU4 também destaca as províncias possíveis.
+## Bordas de guerra do mapa (BorderLayer.set_war): inimigos do jogador e as províncias dos objetivos das guerras dele.
+func _update_war_borders() -> void:
+	if map.borders == null or player_tag == "":
+		return
+	var tags := {}
+	var pids := []
+	for w in war.wars.values():
+		var ours: bool = player_tag in w["attackers"] or player_tag in w["defenders"]
+		if not ours:
+			continue
+		for t in (w["defenders"] if player_tag in w["attackers"] else w["attackers"]):
+			tags[t] = true
+		if int(w.get("goal_pid", -1)) >= 0:
+			pids.append(int(w["goal_pid"]))
+	map.borders.set_war(tags, pids)
+
+
 func _interest_pick() -> bool:
 	return country_view != null and country_view.diplomacy_tab != null and country_view.diplomacy_tab.picking_interests()
 

@@ -171,7 +171,7 @@ nas texturas do mapa (grava em `user://eu4`): `Eu4Importer.new()`, `add_source("
      perguntado nos chamados da IA.
 2. **Sacro Império**: a autoridade imperial no print do EU4 dá +0,26/mês (príncipes +0,21) e a nossa conta dá
    +0,16 — falta outro print para achar a regra; o protestantismo ainda não se espalha (as ligas só começam pelos eventos).
-3. **Visual do mapa**: de longe as fronteiras entre países do EU4 são um pouco mais escuras que as divisas de
+3. **Visual do mapa** (bordas de guerra já feitas): de longe as fronteiras entre países do EU4 são um pouco mais escuras que as divisas de
    províncias; gelo no mar, reforço da neve nas cristas, monção, árvores, brilho/ondas dos rios; listras de
    núcleos (modo diplomacia) e religião (modo religião) na `OccupationLayer`.
 4. **Missões** (`python tools/missoes_faltam.py "C:\Users\vitor\AppData\Roaming\Godot\app_userdata\Imperium Mundi\eu4" .`):

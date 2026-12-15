@@ -174,6 +174,68 @@ static func _band_mesh_of(r: Dictionary) -> ArrayMesh:
 func _process(_d: float) -> void:
 	if map and _builder and map.border_version != _version:
 		_rebuild_bands()
+		if not _war_tags.is_empty() or not _war_pids.is_empty():
+			set_war(_war_tags, _war_pids, true)
+
+
+# ------------------------------------------------------------------ bordas de guerra
+## Como no EU4 em guerra: faixa por dentro das terras dos inimigos do jogador na cor NGraphics BORDER_COLOR_WAR
+## (0,8/0/0/0,8) e, nas províncias dos objetivos das guerras dele, BORDER_COLOR_WAR_TARGET (1,0/0,4/0). Mesma fita
+## do contorno da seleção (ImBorders.bands, shaders/selection_band.gdshader sem o brilho). APROXIMAÇÃO: a largura
+## (`WAR_WIDTH`, a da seleção por fora) e quais províncias o motor marca como alvo.
+const WAR_WIDTH := 0.8
+var _war_node: MeshInstance2D
+var _target_node: MeshInstance2D
+var _war_tags := {}
+var _war_pids: Array = []
+
+
+func _ngfx_color(prefix: String, def: Color) -> Color:
+	return Color(float(Eu4Data.define("NGraphics", prefix + "_R", def.r)), float(Eu4Data.define("NGraphics", prefix + "_G", def.g)),
+			float(Eu4Data.define("NGraphics", prefix + "_B", def.b)), float(Eu4Data.define("NGraphics", prefix + "_A", def.a)))
+
+
+func _war_band_node(col: Color) -> MeshInstance2D:
+	var mi := MeshInstance2D.new()
+	var m := ShaderMaterial.new()
+	m.shader = load("res://shaders/selection_band.gdshader") as Shader
+	m.set_shader_parameter("inner", false)
+	m.set_shader_parameter("sel_color", col)
+	m.set_shader_parameter("width", WAR_WIDTH)
+	mi.material = m
+	add_child(mi)
+	return mi
+
+
+## `tags` = países inimigos do jogador ({tag: true}), `pids` = províncias alvo. Vazios apagam.
+func set_war(tags: Dictionary, pids: Array, force := false) -> void:
+	if _builder == null:
+		return
+	if not force and tags == _war_tags and pids == _war_pids:
+		return
+	_war_tags = tags.duplicate()
+	_war_pids = pids.duplicate()
+	if _war_node == null:
+		_war_node = _war_band_node(_ngfx_color("BORDER_COLOR_WAR", Color(0.8, 0.0, 0.0, 0.8)))
+		_target_node = _war_band_node(_ngfx_color("BORDER_COLOR_WAR_TARGET", Color(1.0, 0.4, 0.0, 1.0)))
+	var n := map.palette_image.get_width()
+	var enemy := PackedInt32Array()
+	enemy.resize(n)
+	var any := false
+	if not tags.is_empty():
+		for p in map.provinces:
+			if not p["sea"] and tags.has(str(p.get("owner", ""))):
+				enemy[int(p["id"])] = 1
+				any = true
+	_war_node.mesh = _band_mesh_of(_builder.call("bands", enemy, WAR_WIDTH)) if any else null
+	var tgt := PackedInt32Array()
+	tgt.resize(n)
+	var anyt := false
+	for pid in pids:
+		if int(pid) >= 0 and int(pid) < n:
+			tgt[int(pid)] = 1
+			anyt = true
+	_target_node.mesh = _band_mesh_of(_builder.call("bands", tgt, WAR_WIDTH)) if anyt else null
 
 
 func set_border_mode(bm: int) -> void:
