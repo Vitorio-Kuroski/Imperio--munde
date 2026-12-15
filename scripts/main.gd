@@ -725,6 +725,9 @@ func _setup_eu4_hud() -> void:
 		province_view.construction = construction
 		province_view.power = power
 		province_view.diplo = diplo
+		province_view.rebels = rebels
+		province_view.peace = peace
+		province_view.navy = navy
 	else:
 		province_view.queue_free()
 		province_view = null
@@ -809,6 +812,15 @@ func _setup_eu4_hud() -> void:
 				province_view.hide()
 			macro_builder.player = player_tag
 			macro_builder.open())
+		if province_view:
+			province_view.build_requested.connect(func():
+				if player_tag == "":
+					return
+				if country_view:
+					country_view.hide()
+				province_view.hide()
+				macro_builder.player = player_tag
+				macro_builder.open())
 	else:
 		macro_builder.queue_free()
 		macro_builder = null

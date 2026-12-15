@@ -34,9 +34,28 @@ const KEEP := ["provinceview_bg", "provinceview_foreign_bg", "trade_icon", "mili
 		"demographics_header", "military_header", "trade_header", "manpower", "manpower_value", "supply",
 		"supply_value", "goodsproduced", "goodsproduced_value", "resource_icon", "resource_price_value",
 		"resource_price_gold", "tradenode_button", "modifiers", "tradepower", "tradepower_value", "tradevalue",
-		"tradevalue_value", "add_core_button", "abandon_core_button", "move_capital", "change_culture_button"]
+		"tradevalue_value", "add_core_button", "abandon_core_button", "move_capital", "change_culture_button"] + EXTRA_KEEP
+## O que o print do EU4 (Estocolmo, layout de 768) mostra além do antigo: devastação e saque no alto, fila com os
+## botões de recrutar, placar da província, rebelde provável, botão da religião, pizza do comércio e a janela das
+## construções (buildings_window) com as vagas e os "Province Values".
+const EXTRA_KEEP := ["devastation_icon", "devastation_value", "loot_icon", "loot_progress", "loot_progress_frame",
+		"buildings_button", "queue_header", "land_amount", "land_amount_icon", "naval_amount", "naval_amount_icon",
+		"build_landunit_button", "build_navy_button", "build_merc_button", "warscore_icon", "warscore_value",
+		"likely_rebel_shield", "religion_button", "religion_icon", "trade_pie", "trade_pie_overlay", "trade_shield",
+		"provinceview_building_bg", "province_improvements_label", "province_values_label", "expand_infrastructure_button",
+		"reduce_infrastructure_button", "naval_forcelimit_icon", "naval_forcelimit_value", "land_forcelimit_icon",
+		"land_forcelimit_value", "province_governing_cost_icon", "capacity_value", "build_allowed_icon",
+		"build_allowed_value", "build_cost_modifier_icon", "build_cost_modifier", "build_time_modifier_icon",
+		"build_time_modifier", "center_of_trade_icon"]
+## Grade das vagas de construção na general_buildings_window (o motor monta; medida no print do EU4: origem do ícone
+## (37, 43), passo 72 × 70, 4 por fileira — bate com o center_of_trade_button do .gui em (174, 180)). APROXIMAÇÃO.
+const SLOT_ORIGIN := Vector2(37, 43)
+const SLOT_STEP := Vector2(72, 70)
+const SLOT_COLS := 4
+signal build_requested                    # build_landunit/navy_button: abre a tela "construir"
 ## Subjanelas que o jogo ainda não usa (têm elementos com os mesmos nomes dos de KEEP).
-const HIDE_WINDOWS := ["state_window", "buildings_window", "change_culture_view", "build_army_view", "build_navy_view",
+const HIDE_WINDOWS := ["state_window", "great_projects_window", "natives_buildings_window",
+		"natives_buildings_window_large", "select_building", "select_building_large", "institutions_window", "history_window", "change_culture_view", "build_army_view", "build_navy_view",
 		"client_state_selection", "transfer_occupation_window", "tradegoods_province_window",
 		"allied_objectives_list"]
 ## Aba do estado (state_window): o que aparece. Estados, éditos, prosperidade e capacidade de
@@ -76,6 +95,11 @@ var _capitals := {}                # pid -> cidade-capital (history/provinces)
 var _flags := {}                   # tag -> ImageTexture (o recorte do escudo não aceita AtlasTexture)
 var _off := ""                     # dica dos controles que ainda não existem
 var state_mode := false            # aba do estado (área) em vez da província
+var buildings_open := true         # janela das construções (buildings_button), aberta como no print do EU4
+var rebels: Rebels                 # main.gd define (rebelde provável)
+var peace: Peace                   # main.gd define (placar da província)
+var navy: Navy                     # main.gd define (marinheiros, navios em construção)
+var _slots: Array = []             # building_progress_entry das vagas
 var _state: Control
 var _state_sort := "development"
 var _state_desc := true
@@ -138,6 +162,22 @@ func setup(g: Eu4Gui, m: MapView, inst: Institutions) -> bool:
 	_tip("development_icon", Loc.t("DEVELOPMENT", "Desenvolvimento"))
 	_off = Loc.s("Ainda não existe neste jogo", "Not in this game yet")
 	_setup_state()
+	var bbt := _n("buildings_button") as BaseButton
+	if bbt:
+		bbt.tooltip_text = Loc.t("LEDGER_BUILDINGS", "Construções")
+		bbt.pressed.connect(func():
+			buildings_open = not buildings_open
+			show_province(pid))
+	for bn in ["build_landunit_button", "build_navy_button"]:
+		var bu := _n(bn) as BaseButton
+		if bu:
+			bu.tooltip_text = Loc.t("MACRO_BUILD", "Construir") if bn == "build_navy_button" else Loc.t("RECRUIT", "Recrutar")
+			bu.pressed.connect(func(): build_requested.emit())
+	for bn in ["build_merc_button", "expand_infrastructure_button", "reduce_infrastructure_button"]:
+		var bu := _n(bn) as BaseButton
+		if bu:
+			Eu4Gui.set_enabled(bu, false)
+			bu.tooltip_text = _off
 	for n in ["select_allied_objective"]:
 		var b := _n(n) as BaseButton
 		if b:
@@ -790,11 +830,11 @@ func show_province(id: int) -> void:
 	for t in map.terrains.values():
 		if t.get("id", "") == p["terrain"]:
 			sup = float(t.get("supply_limit", 0.0))
-	if army and owner != "":
-		sup = army.supply_limit(id, owner)
+	if army and owner != "":       # do ponto de vista de quem olha (Olomouc vista pela Suécia: 14 no print do EU4)
+		sup = army.supply_limit(id, player if player != "" else owner)
 	_txt("supply_value", str(roundi(sup)) if sup > 0 else "—")
-	_show("sailor", not p.get("coastal", false))
-	_show("sailor_value", not p.get("coastal", false))
+	_show("sailor", true)                    # como o print do EU4 de Olomouc: "Sailors 0" no interior
+	_show("sailor_value", true)
 	_txt("sailor_value", "0")
 	# forte
 	var lvl := siege.fort_level(id) if siege else 0
@@ -856,17 +896,18 @@ func show_province(id: int) -> void:
 		for ch in box.get_children():
 			box.remove_child(ch)
 			ch.queue_free()
-		for bid in p.get("buildings", []):
-			var tex := map.icon_texture("building:" + bid)
-			if tex and map.buildings.has(bid):
-				var eff := map.building_effects(bid)
-				box.add_child(MapView.icon_rect(tex, 30, map.buildings[bid]["name"] + (" (%s)" % eff if eff != "" else "")))
+		# com a janela das construções, a faixa mostra os modificadores da província (as construções vão para as vagas)
+		for mid in (p.get("modifiers", []) if p.get("modifiers") is Array else []):
+			var tex := map.icon_texture("mod:" + str(mid))
+			if tex:
+				box.add_child(MapView.icon_rect(tex, 30, Loc.t(str(mid), str(mid))))
 	var inst := []
 	if institutions and institutions.enabled():
 		for i in institutions.list:
 			var pr := institutions.province_progress(i["id"], id)
 			if pr > 0.0:
 				inst.append("%s %d%%" % [i["name"], roundi(pr)])
+	_fill_extra(id, p, owner, mine)
 	_show("institution_icon", not inst.is_empty())
 	_tip("institution_icon", Loc.t("INSTITUTIONS", "Instituições") + ": " + ", ".join(inst))
 	# abas província/estado (GFX_province_tab_button: quadro 0 = a aba aberta, 1 = a outra)
@@ -880,3 +921,246 @@ func show_province(id: int) -> void:
 	if st:
 		_fill_state(id)
 	show()
+
+
+# ------------------------------------------------------------------ partes do print do EU4 (Estocolmo)
+func _fill_extra(id: int, p: Dictionary, owner: String, mine: bool) -> void:
+	# devastação e saque (devastation_value, loot_progress = o que ainda dá para saquear)
+	var dv := float(p.get("devastation", 0.0))
+	_txt("devastation_value", ("%.2f%%" % dv).replace(".", Loc.dec))
+	_tip("devastation_value", Loc.t("DEVASTATION", "Devastação"))
+	var lp := _n("loot_progress") as Eu4Gui.Progress
+	if lp and map.devastation:
+		var maxl := float(p["development"]) * float(Eu4Data.define("NMilitary", "LOOTED_SCALE", 1.0))
+		lp.set_value(map.devastation.loot_left(id) / maxf(0.0001, maxl))
+		lp.tooltip_text = Loc.s("Saque disponível: %.1f ducados", "Available loot: %.1f ducats") % map.devastation.loot_left(id)
+	# fila: regimentos/navios em construção aqui e os botões de recrutar
+	var na := 0
+	if army:
+		na = army.queue.get(id, []).size()
+	var nn := 0
+	if navy:
+		nn = navy.queue.get(id, []).size()
+	_txt("land_amount", str(na))
+	_txt("naval_amount", str(nn))
+	var own := not (owner != "" and power and owner != power.player)     # a fila só na própria província
+	for n in ["queue_header", "land_amount", "land_amount_icon", "build_landunit_button", "build_merc_button"]:
+		_show(n, own)
+	_show("build_navy_button", own and bool(p.get("coastal", false)))
+	_show("naval_amount", own and bool(p.get("coastal", false)))
+	_show("naval_amount_icon", own and bool(p.get("coastal", false)))
+	for b in ["build_landunit_button", "build_navy_button"]:
+		var bb := _n(b) as BaseButton
+		if bb:
+			Eu4Gui.set_enabled(bb, mine)
+	# placar da província (warscore_value: o que ela vale numa paz)
+	if peace and owner != "":
+		_txt("warscore_value", "%d%%" % roundi(peace.province_value(id)))
+		_tip("warscore_value", Loc.t("PROVINCE_WARSCORE_COST", "Custo em placar da província"))
+	# rebelde provável (escudo dos rebeldes, se a agitação deixa)
+	var rs := _n("likely_rebel_shield") as Eu4Gui.Button2
+	if rs:
+		var rt := rebels.type_of(id) if rebels and owner != "" else ""
+		rs.visible = rt != "" and unrest != null and unrest.of(id) > 0.0
+		if rs.visible:
+			rs.set_flag(map.flag_texture("REB"))
+			rs.tooltip_text = Loc.t(rt + "_title", rt)
+	# marinheiros (dev × local_sailors × modificadores, como Navy._recount) e trade power com 1 casa (como o EU4)
+	if navy and bool(p.get("coastal", false)) and owner != "":
+		var per := float(map.trade_rules.get("statics", {}).get("development", {}).get("local_sailors", 60))
+		var keep := 1.0 - clampf(float(p.get("local_autonomy", 0.0)) / 100.0, 0.0, 1.0)
+		var sl := (float(p["development"]) * per + map.building_mod(p, "local_sailors")) * maxf(0.0, (1.0 if not p.has("cores") \
+				or owner in p["cores"] else 0.25) + map.building_mod(p, "local_sailors_modifier") + navy._culture_sailors(owner, p)) * keep
+		_txt("sailor_value", str(roundi(sl)))
+	var tv: Trade = map.trade_view
+	if tv and tv.enabled() and not tv.prov_power.is_empty():
+		_txt("tradepower_value", ("%.1f" % tv.prov_power[id]).replace(".", Loc.dec))
+	# defensividade do forte (local_defensiveness + defensiveness do dono)
+	if owner != "" and power:
+		var df := map.building_mod(p, "local_defensiveness") + power.modifier(owner, "defensiveness")
+		_txt("defensiveness_value", "%d%%" % roundi(df * 100.0))
+	# pizza do comércio: parte do dono no nó; escudo: quem tem mais poder no nó (APROXIMAÇÃO do que o EU4 mostra)
+	_trade_pie(p, owner)
+	# janela das construções
+	_fill_buildings(id, p, owner, mine)
+
+
+var _pie: Control                   # pizza do comércio (GFX_trade_power_chart_small é um pieChartType: desenhada aqui)
+
+
+func _trade_pie(p: Dictionary, owner: String) -> void:
+	var tv: Trade = map.trade_view
+	var ov := _n("trade_pie_overlay")
+	if ov == null or tv == null or not tv.enabled():
+		return
+	if _pie == null:
+		# disco do provinceView_chart_overlay em (29,5; 25,5), raio 20 (size do .gfx) — APROXIMAÇÃO como a pizza dos estamentos
+		_pie = Control.new()
+		_pie.name = "trade_pie_drawn"
+		_pie.mouse_filter = Control.MOUSE_FILTER_STOP
+		_pie.position = ov.position + Vector2(29.5, 25.5) - Vector2(20, 20)
+		_pie.size = Vector2(40, 40)
+		ov.get_parent().add_child(_pie)
+		ov.get_parent().move_child(_pie, ov.get_index())
+	var pie := _pie
+	var ni: int = tv.node_of(int(p["id"]))
+	var share := tv.share(owner, ni) if ni >= 0 and owner != "" else 0.0
+	pie.set_meta("share", share)
+	if not pie.has_meta("hooked"):
+		pie.set_meta("hooked", true)
+		pie.draw.connect(func():
+			var s := float(pie.get_meta("share", 0.0))
+			var c := pie.size / 2.0
+			var r := minf(c.x, c.y)
+			pie.draw_circle(c, r, Color(0.75, 0.15, 0.12))
+			if s > 0.0:
+				var pts := PackedVector2Array([c])
+				var n := maxi(3, roundi(48 * s))
+				for i in n + 1:
+					var a := -PI / 2.0 + TAU * s * float(i) / float(n)
+					pts.append(c + Vector2(cos(a), sin(a)) * r)
+				pie.draw_colored_polygon(pts, Color(0.2, 0.6, 0.15)))
+	pie.queue_redraw()
+	pie.tooltip_text = Loc.s("Parte de %s no nó: %d%%", "%s's share in the node: %d%%") % [map.country_name(owner), roundi(share * 100.0)]
+	var sh := _n("trade_shield") as Eu4Gui.Button2
+	if sh and ni >= 0 and ni < tv.node_power.size():
+		var best := ""
+		var bv := -1.0
+		for t in tv.node_power[ni]:
+			if float(tv.node_power[ni][t]) > bv:
+				bv = float(tv.node_power[ni][t])
+				best = t
+		sh.visible = best != ""
+		if best != "":
+			sh.set_flag(_flag_of(best))
+			sh.tooltip_text = map.country_name(best)
+
+
+func _flag_of(t: String) -> Texture2D:
+	if not _flags.has(t):
+		var at := map.flag_texture(t)
+		_flags[t] = ImageTexture.create_from_image((at as AtlasTexture).get_image()) if at is AtlasTexture else at
+	return _flags[t]
+
+
+## Vagas de construção (building_progress_entry na general_buildings_window) e os Province Values.
+func _fill_buildings(id: int, p: Dictionary, owner: String, mine: bool) -> void:
+	var bw := _n("buildings_window")
+	if bw == null:
+		return
+	bw.visible = buildings_open
+	var bb := _n("buildings_button") as Eu4Gui.Button2
+	if bb:
+		bb.set_frame(1 if buildings_open else 0)
+	if not buildings_open or construction == null:
+		return
+	var gw := _n("general_buildings_window")
+	if gw == null:
+		return
+	if _slots.is_empty():
+		for i in 12:
+			var e := gui.build("building_progress_entry")
+			if e == null:
+				break
+			var c := i % SLOT_COLS
+			var r := i / SLOT_COLS
+			e.position = SLOT_ORIGIN + Vector2(SLOT_STEP.x * c, SLOT_STEP.y * r) - Vector2(2, 2)   # a moldura verde (2, 2) na origem
+			gw.add_child(e)
+			_slots.append(e)
+	var cot := int(p.get("center_of_trade", 0))
+	var maxs := construction.max_slots(id)
+	var free := construction.slots(id)
+	var built: Array = p.get("buildings", [])
+	var q: Dictionary = construction.queue.get(id, {})
+	var cells := 10 if cot > 0 else 12                 # o centro de comércio ocupa as 2 últimas
+	for i in _slots.size():
+		var e: Control = _slots[i]
+		e.visible = i < cells
+		if i >= cells:
+			continue
+		var bt := e.find_child("building", true, false) as Eu4Gui.Button2
+		var cb := e.find_child("building_canbuild", true, false) as Control
+		var rd := e.find_child("required_development", true, false) as Label
+		for n in ["building_status", "building_progress", "building_currentlybuilding", "building_destroy"]:
+			var x := e.find_child(n, true, false) as Control
+			if x:
+				x.hide()
+		var bid := ""
+		if i < built.size():
+			bid = str(built[i])
+		elif i == built.size() and not q.is_empty():
+			bid = str(q.get("id", ""))
+			var cbd := e.find_child("building_currentlybuilding", true, false) as Control
+			if cbd:
+				cbd.show()
+		if bt:
+			bt.show()
+			if bid != "" and gui.sprites.has("GFX_" + bid):
+				bt.setup(gui, "GFX_" + bid)
+				bt.tooltip_text = str(map.buildings.get(bid, {}).get("name", bid))
+			elif i == free and i < maxs and gui.sprites.has("GFX_locked_building_slot"):     # só a próxima vaga, como o EU4
+				bt.setup(gui, "GFX_locked_building_slot")
+				bt.tooltip_text = Loc.s("Vaga liberada com %d de desenvolvimento", "Slot unlocked at %d development") % _dev_for_slot(id, i + 1)
+			elif i < free:
+				bt.setup(gui, "GFX_building_default")        # vaga livre: a casa dentro da moldura verde
+				bt.tooltip_text = ""
+			else:
+				bt.hide()                                    # vaga que ainda não existe: só o quadrado escuro
+				bt.tooltip_text = ""
+		var dark := e.get_node_or_null("empty_cell") as Panel
+		if dark == null:
+			# APROXIMAÇÃO: o EU4 desenha a vaga inexistente como um quadrado escuro (cor 38/47/51 medida no print)
+			dark = Panel.new()
+			dark.name = "empty_cell"
+			var sb := StyleBoxFlat.new()
+			sb.bg_color = Color8(38, 47, 51)
+			sb.border_color = Color8(28, 35, 38)
+			sb.set_border_width_all(1)
+			sb.set_corner_radius_all(4)
+			dark.add_theme_stylebox_override("panel", sb)
+			dark.position = Vector2(6, 6)
+			dark.size = Vector2(52, 52)
+			dark.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			e.add_child(dark)
+			e.move_child(dark, 0)
+		dark.visible = bid == "" and i > free
+		if cb:
+			cb.visible = mine and bid == "" and i < free
+		if rd:
+			rd.visible = bid == "" and i == free and i < maxs
+			rd.text = str(_dev_for_slot(id, i + 1)) if rd.visible else ""
+	var ci := _n("center_of_trade_icon") as Eu4Gui.Icon
+	if ci:
+		var spr := "GFX_center_of_trade_%s_%d" % ["coastal" if p.get("coastal", false) else "inland", cot]
+		ci.visible = cot > 0 and gui.sprites.has(spr)
+		if ci.visible:
+			ci.set_sprite(gui, spr, 0)
+			ci.tooltip_text = Loc.s("Centro de comércio nível %d", "Center of Trade level %d") % cot
+	# Province Values
+	_txt("build_allowed_value", str(free))
+	_tip("build_allowed_value", Loc.s("Vagas de construção", "Building slots"))
+	if owner != "":
+		var cf := power.modifier(owner, "build_cost") + map.building_mod(p, "local_build_cost")
+		_txt("build_cost_modifier", ("%+.1f%%" % (cf * 100.0)).replace(".", Loc.dec))
+		var tf := power.modifier(owner, "build_time") + map.building_mod(p, "local_build_time") \
+				- 0.01 * float(p.get("base_tax", 0.0))
+		_txt("build_time_modifier", ("%+.1f%%" % (tf * 100.0)).replace(".", Loc.dec))
+		for pair in [["build_cost_modifier", cf], ["build_time_modifier", tf]]:
+			var l := _n(pair[0]) as Label
+			if l:
+				l.add_theme_color_override("font_color", Eu4Gui.TEXT_GREEN if float(pair[1]) < 0.0 else (Eu4Gui.TEXT_RED if float(pair[1]) > 0.0 else Color.WHITE))
+		var keep := 1.0 - clampf(float(p.get("local_autonomy", 0.0)) / 100.0, 0.0, 1.0)
+		var stat: Dictionary = map.trade_rules.get("statics", {}).get("development", {})
+		var nfl := (float(p["development"]) * float(stat.get("naval_forcelimit", 0.1)) + map.building_mod(p, "naval_forcelimit")) * keep \
+				if p.get("coastal", false) else 0.0
+		var lfl := (float(p["development"]) * float(stat.get("land_forcelimit", 0.1)) + map.building_mod(p, "land_forcelimit")) * keep
+		_txt("naval_forcelimit_value", _num(nfl))
+		_txt("land_forcelimit_value", _num(lfl))
+		_txt("capacity_value", ("%.1f" % states.province_cost(p)).replace(".", Loc.dec) if states else "")
+		_tip("capacity_value", Loc.s("Custo de governo da província", "Province governing cost"))
+
+
+## Desenvolvimento em que a província ganha a vaga `n` (2 + 0,1 × desenvolvimento + vagas do terreno/construções).
+func _dev_for_slot(id: int, n: int) -> int:
+	var extra := construction.slots(id) - int(floor(2.0 + 0.1 * float(map.provinces[id]["development"])))
+	return maxi(0, int(ceil((float(n - extra) - 2.0) / 0.1)))

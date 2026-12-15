@@ -46,7 +46,9 @@ func province_manpower(p: Dictionary, nat := {}) -> float:
 	if nat.is_empty():
 		nat = _national(owner)
 	var base := float(p.get("base_manpower", float(p["development"]) / 3.0))
-	var mod: float = 1.0 + _static("land_province", 0.25) + map.building_mod(p, "local_manpower_modifier") + nat["all"]
+	# as parcelas somam a partir de zero (terra 25% + núcleo 75%...), como o imposto: Estocolmo 3 × 250 = 750 no print do
+	# EU4 (antes 1 + 0,25 + 0,75 dava o dobro)
+	var mod: float = _static("land_province", 0.25) + map.building_mod(p, "local_manpower_modifier") + nat["all"]
 	if not p.has("cores") or owner in p["cores"]:
 		mod += _rule("core_manpower", 0.75)
 	var cul: String = p.get("culture", "")

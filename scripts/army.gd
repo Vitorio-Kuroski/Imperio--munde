@@ -1182,7 +1182,9 @@ func climate_of(pid: int) -> Array:
 func supply_limit(pid: int, tag: String) -> float:
 	var p: Dictionary = map.provinces[pid]
 	var t: Dictionary = map.terrains.get(p.get("terrain", ""), {})
-	var base := float(t.get("supply_limit", _rule("supplylimit_base_multiplier", 6.0)))
+	# wiki Army#Supply limit: base +6 (SUPPLYLIMIT_BASE_MULTIPLIER) + o do terreno (pastagem 8: Estocolmo (6 + 8) × 2,03 = 28,
+	# como o print do EU4; antes só o terreno dava 16)
+	var base := float(Eu4Data.define("NMilitary", "SUPPLYLIMIT_BASE_MULTIPLIER", 6.0)) + float(t.get("supply_limit", 0.0))
 	var f := 1.0 + float(_static_of("development").get("supply_limit_modifier", 0.02)) * float(p["development"])
 	f += map.building_mod(p, "supply_limit_modifier") + power.modifier(tag, "supply_limit") + power.modifier(tag, "global_supply_limit_modifier")
 	if bool(p.get("coastal", false)):
