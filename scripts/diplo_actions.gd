@@ -47,6 +47,9 @@ var rivals: Rivals                 # main.gd define (opinião rival/enemy, sem a
 var prestige: Prestige             # main.gd define (pedir mapas transfere prestígio)
 var espionage: Espionage           # main.gd define (rede de espiões e apoiar rebeldes; os diplomatas são os mesmos)
 var hre: HRE                       # main.gd define (ações do imperador)
+var trust: Trust                   # main.gd define (confiança)
+var mind: AIMind                   # main.gd define (atitudes, na aceitação de aliança)
+var navy: Navy                     # main.gd define (força naval, na aceitação de aliança)
 var unions: Unions                  # main.gd define
 var mods := {}                     # opinion_modifiers do EU4
 var timed := {}                    # "A>B" -> {modificador: [valor, meses restantes ou -1]} (opinião de A sobre B)
@@ -203,18 +206,8 @@ func acceptance(action: String, actor: String, target: String) -> Array:
 			and map.religions[ra]["group"] == map.religions[rt]["group"]
 	match action:
 		"alliance":
-			out.append([Loc.s("Relutância básica", "Base reluctance"), -20])
-			if ra == rt:
-				out.append([Loc.s("Mesma religião", "Same religion"), 10])
-			elif not same_group:
-				out.append([Loc.s("Religião de outro grupo", "Different religion group"), -20])
-			var dev_a := maxf(1.0, economy.development(actor))
-			var dev_t := maxf(1.0, economy.development(target))
-			out.append([Loc.s("Tamanho relativo", "Relative strength"), clampi(roundi((dev_a / dev_t - 1.0) * 10.0), -30, 30)])
-			out.append([Loc.s("Distância", "Distance"), -mini(60, roundi(_distance(actor, target) / 40.0))])
-			var n := diplomacy.allies(target).size()
-			if n >= 2:
-				out.append([Loc.s("Já tem %d alianças", "Already has %d alliances") % n, -10 * (n - 1)])
+			out.clear()
+			out.append_array(_alliance_reasons(actor, target, op))
 		"royal_marriage":
 			out.append([Loc.s("Relutância básica", "Base reluctance"), -10])
 			if ra == rt:
@@ -233,6 +226,80 @@ func acceptance(action: String, actor: String, target: String) -> Array:
 				if w.get("coalition", false) and target in w["attackers"]:
 					out.append([Loc.s("Guerra de coalizão", "Coalition war"), -roundi(float(map.diplomacy_data.get(
 							"defines", {}).get("PEACE_COALITION_FACTOR", 30)))])
+	return out
+
+
+## Razões da IA para aceitar aliança (wiki Alliance#Alliance with AI): força do exército de quem propõe (+20 a −30) e da
+## frota (+10 a −20, se o alvo tem porto), atitude (amigo/protetor +50, ameaçado +20, neutro −20, hostil −100, rival −1000),
+## súdito −1000 (quem propõe ou o alvo), rival em comum +10, casamento real +10, opinião positiva × 0,25, confiança
+## (acima de 50 +0,5/ponto, abaixo −2/ponto, ≤ 30 −1000), aliado de um rival −50 (cada lado), reputação diplomática ±5/ponto,
+## quem propõe em guerra ofensiva −1000 cada e defensiva −50 cada, outro grupo religioso −20, distância (só neutro)
+## −0,2 por unidade acima de 30, ameaçado pelo rival do alvo +20. APROXIMAÇÕES: força = regimentos/navios de quem propõe ÷ os
+## do alvo (a escala exata é do motor); distância entre fronteiras = entre capitais em px do mapa ÷ 2.
+func _alliance_reasons(actor: String, target: String, op: float) -> Array:
+	var out := []
+	var army_ref: Army = war.army if war else null
+	if army_ref:
+		var ra := float(army_ref.regiments(actor))
+		var rt := maxf(1.0, float(army_ref.regiments(target)))
+		out.append([Loc.s("Força do exército", "Army strength"), clampi(roundi((ra / rt - 1.0) * 20.0), -30, 20)])
+	if navy and map.provinces_of(target).any(func(p): return bool(p.get("coastal", false))):
+		var na := float(navy.fleets_of(actor).reduce(func(acc, f): return acc + f["ships"].size(), 0))
+		var nt := maxf(1.0, float(navy.fleets_of(target).reduce(func(acc, f): return acc + f["ships"].size(), 0)))
+		out.append([Loc.s("Força naval", "Navy strength"), clampi(roundi((na / nt - 1.0) * 10.0), -20, 10)])
+	if mind:
+		var att := str(mind.attitude(target, actor))
+		var v: int = {"friendly": 50, "protective": 50, "threatened": 20, "neutral": -20, "hostile": -100, "rivalry": -1000}.get(att, 0)
+		if v != 0:
+			out.append([Loc.s("Atitude: %s", "Attitude: %s") % att, v])
+	if not diplomacy.overlord(actor).is_empty():
+		out.append([Loc.s("Quem propõe é súdito", "Proposer is a subject"), -1000])
+	if not diplomacy.overlord(target).is_empty():
+		out.append([Loc.s("É súdito", "Is a subject"), -1000])
+	if rivals:
+		var common := rivals.of(actor).filter(func(x): return x in rivals.of(target))
+		if not common.is_empty():
+			out.append([Loc.s("Rival em comum", "Common rival"), 10])
+		for al in diplomacy.allies(target):
+			if rivals.is_rival(actor, al):
+				out.append([Loc.s("Aliado de um rival nosso", "Allied to our rival"), -50])
+				break
+		for al in diplomacy.allies(actor):
+			if rivals.is_rival(target, al):
+				out.append([Loc.s("Somos aliados de um rival dele", "We are allied to their rival"), -50])
+				break
+	if target in diplomacy.marriages(actor):
+		out.append([Loc.s("Casamento real", "Royal marriage"), 10])
+	if op > 0.0:
+		out.append([Loc.s("Opinião sobre nós", "Opinion of us"), roundi(op * 0.25)])
+	if trust:
+		var t := trust.of(target, actor)
+		if t <= 30.0:
+			out.append([Loc.t("DIPLO_TRUST", "Confiança: "), -1000])
+		elif t != 50.0:
+			out.append([Loc.t("DIPLO_TRUST", "Confiança: "), roundi((t - 50.0) * (0.5 if t > 50.0 else 2.0))])
+	var rep := power.modifier(actor, "diplomatic_reputation")
+	if rep != 0.0:
+		out.append([Loc.s("Reputação diplomática", "Diplomatic reputation"), roundi(rep * 5.0)])
+	if war:
+		for w in war.wars_of(actor):
+			if actor in w["attackers"]:
+				out.append([Loc.s("Em guerra ofensiva", "In an offensive war"), -1000])
+			else:
+				out.append([Loc.s("Em guerra defensiva", "In a defensive war"), -50])
+	var r1 := str(map.countries[actor].get("religion", ""))
+	var r2 := str(map.countries[target].get("religion", ""))
+	if map.religions.has(r1) and map.religions.has(r2) and map.religions[r1]["group"] != map.religions[r2]["group"]:
+		out.append([Loc.s("Outro grupo religioso", "Not the same religious group"), -20])
+	if mind and str(mind.attitude(target, actor)) == "neutral":
+		var dist := _distance(actor, target) / 2.0
+		if dist > 30.0:
+			out.append([Loc.s("Distância entre as fronteiras", "Distance between borders"), -roundi((dist - 30.0) * 0.2)])
+	if rivals and mind:
+		for rv in rivals.of(target):
+			if str(mind.attitude(actor, rv)) == "threatened":
+				out.append([Loc.s("Ameaçados pelo rival dele", "Threatened by their rival"), 20])
+				break
 	return out
 
 
@@ -448,6 +515,8 @@ func act(action: String, actor: String, target: String) -> String:
 		"break_alliance":
 			diplomacy.remove_relation("alliance", actor, target)
 			_add_timed(target, actor, "break_alliance")
+			if trust:
+				trust.add(target, actor, -5.0)
 			msg = Loc.s("Aliança com %s rompida", "Alliance with %s broken") % name
 		"break_marriage":
 			diplomacy.remove_relation("royal_marriage", actor, target)
@@ -457,6 +526,8 @@ func act(action: String, actor: String, target: String) -> String:
 			msg = Loc.s("Casamento com %s rompido", "Marriage with %s broken") % name
 		"insult":
 			_add_timed(target, actor, "insulted")
+			if trust:
+				trust.add(target, actor, -float(Eu4Data.define("NDiplomacy", "INSULT_TRUST", 5)))
 			if cbs and cbs.cbs.has("cb_insult"):      # quem foi insultado ganha o casus belli por 12 meses
 				cbs.grant(target, actor, "cb_insult", roundi(float(cbs.cbs["cb_insult"].get("months", 12)) * 365.0 / 12.0))
 			msg = Loc.s("%s foi insultado", "%s was insulted") % name

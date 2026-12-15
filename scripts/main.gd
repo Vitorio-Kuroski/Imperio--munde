@@ -50,6 +50,7 @@ var diplo_ai := DiploAI.new()           # IA diplomática (alianças, casamentos
 var unions := Unions.new()             # uniões pessoais, sucessões disputadas e integração de súditos
 var states := States.new()             # estados, territórios, éditos e capacidade de governo
 var mind := AIMind.new()               # atitudes, personalidades, sorte e entusiasmo da IA
+var trust := Trust.new()               # confiança entre países
 var declare_ai := DeclareAI.new()       # IA que declara guerra
 var country_maker := CountryMaker.new()   # países criados em jogo (libertar na paz)
 var events := Events.new()            # eventos do EU4 (events/, on_actions)
@@ -608,6 +609,13 @@ func _setup_eu4_hud() -> void:
 	espionage.effects = effects
 	discovery.espionage = espionage
 	espionage.discovery = discovery
+	trust.setup(map, clock, diplomacy)
+	trust.rivals = rivals
+	diplo.trust = trust
+	war.trust = trust
+	diplo.mind = mind
+	diplo.navy = navy
+	rivals.diplo_ref = diplo
 	liberty.setup(map, clock, power, diplomacy)
 	war_ai.liberty = liberty
 	liberty.diplo = diplo

@@ -20,6 +20,7 @@ const RANGE := 150.0               # px do mapa entre as capitais (sem fronteira
 const MIN_POWER := 0.5             # fração mínima do desenvolvimento de quem escolhe ("fraco demais")
 const MAX_POWER := 2.0             # fração máxima ("forte demais")
 
+var diplo_ref: DiploActions        # main.gd define (confiança)
 var map: MapView
 var clock: GameClock
 var power: MonarchPower
@@ -242,6 +243,8 @@ func ai_pick(tag: String) -> void:
 		_no_cand[tag] = clock.year
 		return
 	_no_cand.erase(tag)
+	if diplo_ref and diplo_ref.trust:      # a IA não escolhe rival em quem confia mais de 80 (wiki Diplomatic feedback)
+		cands = cands.filter(func(x): return diplo_ref.trust.of(tag, x) <= 80.0)
 	for b in cands:
 		if of(tag).size() >= _max:
 			break

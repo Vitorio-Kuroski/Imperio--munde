@@ -24,6 +24,7 @@ var truces := {}                  # "A|B" (ordenado) -> data AAAAMMDD em que a t
 var rebel_wars := {}              # dono -> true: há rebeldes (tag REBELS) levantados contra ele
 const REBELS := "REB"             # tag dos exércitos rebeldes (no EU4 "REB")
 var army: Army                    # main.gd define (paz: exércitos voltam para casa)
+var trust: Trust                  # main.gd define (confiança: chamados atendidos e declarar guerra)
 var _next := 1
 var _start_unix := 0               # data de início do jogo (DAYS_TO_DECLARE_WAR conta a partir dela)
 var _rules := {}
@@ -293,6 +294,16 @@ func declare(a: String, b: String, cb := "", goal := "", coalition: Array = [], 
 	wars[_next] = w
 	_foes_ok = false
 	_next += 1
+	if trust:
+		# confiança (wiki Diplomatic feedback#Trust): atender um chamado às armas +10 com quem chamou; ir à guerra −5 com o inimigo
+		for al in diplomacy.allies(a):
+			if al in attackers:
+				trust.honored_call(a, al)
+		for al in diplomacy.allies(b):
+			if al in defenders:
+				trust.honored_call(b, al)
+		for d in defenders:
+			trust.add(d, a, -5.0)
 	if hre:
 		hre.on_war_declared(w, a, b, cb)
 		if cb == "cb_religious_league":

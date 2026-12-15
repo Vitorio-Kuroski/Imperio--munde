@@ -248,7 +248,10 @@ func fill(tag: String) -> void:
 		_value(root, "relation_value", _num(o1), o1, Loc.f("OPINIONOF", {"WHO_ADJ": c["name"], "NAME": map.countries[player]["name"]},
 				"Opinião de %s sobre %s:" % [c["name"], map.countries[player]["name"]]) + "\n" \
 				+ DiploActions.breakdown_text(dip.breakdown(tag, player)) \
-				+ ("\n\n" + view.power.mind.text(tag, player) if view.power.mind else ""))
+				+ ("\n\n" + view.power.mind.text(tag, player) if view.power.mind else "") \
+				+ ("\n\n" + Loc.clean(Loc.f("DIPLO_WHO_TRUST", {"WHO1": c["name"], "WHO2": map.countries[player]["name"]},
+						"%s confia em %s: " % [c["name"], map.countries[player]["name"]])) + str(roundi(dip.trust.of(tag, player))) \
+						+ " (" + Trust.level_text(dip.trust.of(tag, player)) + ")" if dip.trust else ""))
 		_value(root, "relation_value_2", _num(o2), o2, Loc.f("OPINIONOF", {"WHO_ADJ": map.countries[player]["name"],
 				"NAME": c["name"]}, "Opinião de %s sobre %s:" % [map.countries[player]["name"], c["name"]]) + "\n" \
 				+ DiploActions.breakdown_text(dip.breakdown(player, tag)))

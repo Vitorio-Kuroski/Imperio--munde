@@ -136,6 +136,11 @@ func _compute(sub: String) -> Array:
 		if op != 0.0:
 			out.append([Loc.clean(Loc.f("LIBERTY_DESIRE_FROM_OPINION", {"OVERLORD": oname, "VAL": ""}, "Opinião sobre $OVERLORD$:")),
 					op * (_d("LIBERTY_DESIRE_POSITIVE_OPINION", -0.1) if op > 0.0 else _d("LIBERTY_DESIRE_NEGATIVE_OPINION", 0.2))])
+	if diplo and diplo.trust:             # LIBERTY_DESIRE_TRUST (−0,4) por ponto de confiança no suserano acima de 50
+		var tr := diplo.trust.of(sub, ov) - 50.0
+		if tr != 0.0:
+			out.append([Loc.clean(Loc.f("LIBERTY_DESIRE_FROM_TRUST", {"OVERLORD": oname, "VAL": ""}, "Confiança em $OVERLORD$:")),
+					tr * _d("LIBERTY_DESIRE_TRUST", -0.4)])
 	var rep := power.modifier(ov, "diplomatic_reputation")
 	if rep != 0.0:
 		out.append([Loc.clean(Loc.f("LIBERTY_DESIRE_FROM_DIP_REP", {"OVERLORD": oname, "VAL": ""}, "Reputação diplomática de $OVERLORD$:")),

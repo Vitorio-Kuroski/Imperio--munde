@@ -341,6 +341,8 @@ func claim(actor: String, target: String) -> void:
 	claims[actor + ">" + target] = true
 	prestige.add(actor, _d("CLAIM_THRONE_PRESTIGE_PENALTY", -20.0, "NCountry"))
 	diplo._add_timed(target, actor, CLAIM_OPINION)
+	if diplo.trust:
+		diplo.trust.add(target, actor, -float(Eu4Data.define("NDiplomacy", "CLAIM_THRONE_TRUST", 25)))
 	for t in diplomacy.marriages(target):
 		if t != actor:
 			diplo._add_timed(t, actor, "claimed_throne_other_rm")

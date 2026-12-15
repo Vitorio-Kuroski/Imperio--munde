@@ -885,6 +885,14 @@ func sign(deal: Dictionary) -> void:
 	if full:
 		war.end_war(int(w["id"]))
 	else:
+		# paz separada: os que ficam do mesmo lado perdem TRUST_PENALTY_FOR_SEPARATE_PEACE (10) de confiança em quem sai
+		if power.diplo and power.diplo.trust:
+			for side in [w["attackers"], w["defenders"]]:
+				for t in leaving:
+					if t in side:
+						for o in side:
+							if not (o in leaving):
+								power.diplo.trust.add(o, t, -float(Eu4Data.define("NDiplomacy", "TRUST_PENALTY_FOR_SEPARATE_PEACE", 10)))
 		war.leave_war(int(w["id"]), leaving)
 	for t in losers:
 		if map.provinces_of(t).is_empty():

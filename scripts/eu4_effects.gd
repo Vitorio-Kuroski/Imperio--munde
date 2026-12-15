@@ -575,6 +575,15 @@ func _country_effect(k: String, v: Variant, tag: String, scope: Dictionary, prev
 				cbs.diplo.timed.get(a + ">" + b, {}).erase(mod)
 			else:
 				cbs.diplo._add_timed(a, b, mod)
+		"add_trust":                   # { who = X value = n mutual = yes }: o país do escopo confia n a mais em X
+			if not (v is Array) or cbs == null or cbs.diplo == null or cbs.diplo.trust == null:
+				return true
+			var who := _who(_arg(v, "who"), scope, prev, root, from)
+			var tval := _num(_arg(v, "value"))
+			if who != "" and who != tag:
+				cbs.diplo.trust.add(tag, who, tval)
+				if _arg(v, "mutual") == "yes":
+					cbs.diplo.trust.add(who, tag, tval)
 		"add_estate_loyalty":          # { estate = x ou all, loyalty = n }
 			if estates:
 				estates.add_loyalty(tag, _arg(v, "estate"), _num(_arg(v, "loyalty")))
@@ -1068,6 +1077,13 @@ func _line(k: String, v: Variant, scope: Dictionary, root: String, from: String)
 		"add_years_of_income":
 			return _gain("TREASURY_EFFECT", n * 12.0 * float(economy.income(tag).get("total", 0.0)) if economy else n, true,
 					"$DIRECTION$ $VALUE$ ducados.")
+		"add_trust":
+			var tw := str(_arg(v, "who"))
+			tw = root if tw == "ROOT" else (from if tw == "FROM" else key_of(tw))
+			var tv := _num(_arg(v, "value"))
+			return Loc.rich("ADD_TRUST_EFFECT" if tv >= 0.0 else "ADD_TRUST_EFFECT_NEG",
+					{"VAL": "§%s%d§!" % ["G" if tv >= 0.0 else "R", absi(roundi(tv))], "TOWARDS": map.country_name(tw)},
+					"Confiança em $TOWARDS$: $VAL$")
 		"add_opinion":
 			var who := tag
 			var mod := ""
