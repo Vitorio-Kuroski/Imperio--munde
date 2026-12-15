@@ -90,6 +90,12 @@ var national_ideas: Array = []     # ideias nacionais/de grupo/genéricas (start
 var institutions: Array = []       # instituições (id, name, color, bonus, start_date, start_province)
 var inst_view: Institutions        # presença atual (para o modo de mapa instituições)
 var diplo_view: Diplomacy          # relações (modo diplomacia)
+var interests: Interests           # main.gd define (feedback diplomático no modo diplomacia)
+var feedback_tag := ""             # país do feedback diplomático aberto ("" = modo diplomacia normal)
+## Cores do feedback diplomático (wiki: verde próprio, turquesa súdito, vermelho vital, amarelo estratégico, cinza o resto).
+## APROXIMAÇÃO: os tons exatos são do motor.
+const FEEDBACK_COLORS := {"owned": Color(0.25, 0.62, 0.22), "owned_vassal": Color(0.25, 0.62, 0.60),
+		"vital": Color(0.75, 0.18, 0.15), "interesting": Color(0.85, 0.75, 0.20), "none": Color(0.42, 0.41, 0.38)}
 var diplo_focus := ""              # país em foco no modo diplomacia
 var diplomacy: Array = []          # relações de 1444 (type, first, second, subject_type)
 var emperor := ""                  # imperador do Sacro Império
@@ -519,6 +525,8 @@ func trade_node_color(nid: String) -> Color:
 ## Império em cinza dourado).
 func diplomacy_color(pid: int) -> Color:
 	var p: Dictionary = provinces[pid]
+	if feedback_tag != "" and interests and not p.get("sea", false):
+		return FEEDBACK_COLORS[interests.level(feedback_tag, pid)]
 	var rel := diplo_view.relation(diplo_focus, p["owner"]) if diplo_view else ""
 	if DIPLO_COLORS.has(rel):
 		return DIPLO_COLORS[rel]

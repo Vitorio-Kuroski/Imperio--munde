@@ -52,6 +52,7 @@ var states := States.new()             # estados, territórios, éditos e capaci
 var mind := AIMind.new()               # atitudes, personalidades, sorte e entusiasmo da IA
 var trust := Trust.new()               # confiança entre países
 var favors := Favors.new()             # favores e chamado às armas
+var interests := Interests.new()       # províncias de interesse e atitude escolhida
 var declare_ai := DeclareAI.new()       # IA que declara guerra
 var country_maker := CountryMaker.new()   # países criados em jogo (libertar na paz)
 var events := Events.new()            # eventos do EU4 (events/, on_actions)
@@ -629,6 +630,16 @@ func _setup_eu4_hud() -> void:
 	favors.hre = hre
 	diplo.favors = favors
 	war.favors = favors
+	interests.setup(map, clock, power, diplomacy)
+	interests.war = war
+	interests.army = army
+	interests.economy = economy
+	interests.rivals = rivals
+	interests.mind = mind
+	interests.cbs = cbs
+	diplo.interests = interests
+	mind.interests = interests
+	map.interests = interests
 	liberty.setup(map, clock, power, diplomacy)
 	war_ai.liberty = liberty
 	liberty.diplo = diplo
@@ -736,6 +747,9 @@ func _setup_eu4_hud() -> void:
 			advisors_window.show_for(map, t))
 		country_view.summary_requested.connect(func(t: String):
 			country_panel.show_country(map, t))
+		country_view.visibility_changed.connect(func():
+			if not country_view.visible and country_view.diplomacy_tab:
+				country_view.diplomacy_tab.close_feedback())
 		country_view.shown.connect(func(t: String):
 			if map.diplo_focus != t:
 				map.diplo_focus = t
@@ -1846,6 +1860,10 @@ func _on_battle_ended(info: Dictionary) -> void:
 
 ## "Fabricar reivindicação" da aba Diplomacia: como no EU4, o jogador escolhe a província no mapa
 ## (cursor select_hint onde dá) e confirma. APROXIMAÇÃO: o EU4 também destaca as províncias possíveis.
+func _interest_pick() -> bool:
+	return country_view != null and country_view.diplomacy_tab != null and country_view.diplomacy_tab.picking_interests()
+
+
 func _start_claim_pick(tag: String) -> void:
 	claim_pick = tag
 	for c in [country_view, province_view, macro_builder]:
@@ -1979,6 +1997,22 @@ func _unhandled_input(event: InputEvent) -> void:
 		if not event.pressed and _ui_press.has(event.button_index):
 			_ui_press.erase(event.button_index)
 			return
+	# feedback diplomático aberto no próprio país: um toque numa província marca/desmarca o interesse vital
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and _interest_pick():
+		if event.pressed:
+			_press_pos = event.position
+			_dragged = false
+		elif not _dragged:
+			var ip := map.province_at_mouse()
+			if ip >= 0 and not map.hidden(ip):
+				var why := interests.why_not_toggle(player_tag, ip)
+				if why != "":
+					_toast(why)
+				else:
+					interests.toggle(player_tag, ip)
+					map.refresh_colors()
+					country_view.refresh()
+		return
 	# "Fabricar reivindicação": um toque numa província a escolhe; o botão direito cancela
 	if event is InputEventMouseButton and claim_pick != "" and event.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
 		if event.pressed:

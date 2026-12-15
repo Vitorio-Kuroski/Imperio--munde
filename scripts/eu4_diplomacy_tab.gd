@@ -22,15 +22,24 @@ const HIDE := ["secondary_religion_icon", "religious_school_icon", "countryshiel
 		"naval_forcelimit_icon",
 		"techgroup_icon", "election_info", "sort_search", "sort_search_edit", "sort_name",
 		"sort_opinion", "sort_opinion_1", "sort_opinion_2", "sort_opinion_3", "sort_opinion_4", "sort_opinion_5",
-		"show_diplofeedback", "button_createvassals", "feedback_bg", "trust_label", "diplomacy_trust_progress_bar",
+		"button_createvassals", "button_view_player_country",
+		"join_offensive_wars_checkbox",
+		"vassal_select_window", "monarch_gender", "heir_gender", "member_of_HRE"] + FEEDBACK_NODES
+## Painel de feedback diplomático (show_diplofeedback): confiança e favores, atitude manual e, no próprio país,
+## as províncias de interesse (wiki Diplomatic feedback).
+const FEEDBACK_NODES := ["feedback_bg", "trust_label", "diplomacy_trust_progress_bar",
 		"diplomacy_trust_progress_frame", "diplomacy_trust_progress_indicator", "trust_value", "favors_label",
 		"diplomacy_favors_progress_bar", "diplomacy_favors_progress_frame", "diplomacy_favors_progress_indicator",
-		"favors_value", "button_view_player_country", "provincelist_label", "provincelist_desc", "provincelist",
-		"join_offensive_wars_checkbox", "manual_manage_label", "manual_manage_checkbox", "neutral_icon",
+		"favors_value", "provincelist_label", "provincelist_desc", "provincelist",
+		"manual_manage_label", "manual_manage_checkbox", "neutral_icon",
 		"neutral_label", "neutral_checkbox", "friendly_icon", "friendly_label", "friendly_checkbox", "hostile_icon",
-		"hostile_label", "hostile_checkbox", "threatened_icon", "threat_label", "threat_checkbox",
-		"vassal_select_window", "monarch_gender", "heir_gender", "attitude_icons_strip",
-		"attitude_icons_strip02", "member_of_HRE"]
+		"hostile_label", "hostile_checkbox", "threatened_icon", "threat_label", "threat_checkbox"]
+## Quadro (0 = primeiro) da GFX_attitude_icons_strip de cada atitude: neutro 1, hostil 2, amigável 6 e ameaçado 11
+## vêm dos `frame` do .gui (neutral/hostile/friendly/threatened_icon); os outros pelo desenho da tira — APROXIMAÇÃO.
+const ATT_FRAME := {"unknown": 0, "neutral": 1, "hostile": 2, "rivalry": 3, "outraged": 4, "defensive": 5,
+		"friendly": 6, "protective": 7, "loyal": 8, "overlord": 9, "domineering": 10, "threatened": 11,
+		"disloyal": 12, "rebellious": 13, "allied": 14}
+const ATT_ROWS := [["neutral", "neutral"], ["friendly", "friendly"], ["hostile", "hostile"], ["threatened", "threat"]]
 ## Ação -> [chave da localização, nome em português, ícone]
 const ACTIONS := {"improve": ["IMPROVERELATIONTITLE", "Melhorar relações", "GFX_diplomacy_action_relation"],
 		"alliance": ["ALLIANCETITLE", "Propor aliança", "GFX_diplomacy_action_alliance"],
@@ -121,6 +130,8 @@ var _war_cb := ""                   # casus belli escolhido ("" = sem casus bell
 var _armed := ""                     # ação esperando o segundo clique
 var _called: Array = []             # aliados chamados              # janela de escolher rivais aberta (select_rivals_window)
 var last_message := ""
+var feedback := false                 # painel de feedback diplomático aberto
+var _prev_mode := -1                 # modo de mapa antes do feedback
 
 
 func setup(v: Eu4CountryView) -> bool:
@@ -171,7 +182,52 @@ func setup(v: Eu4CountryView) -> bool:
 	var sh := root.find_child("countryshield", true, false) as BaseButton
 	if sh:
 		sh.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var fb := root.find_child("show_diplofeedback", true, false) as BaseButton
+	if fb:
+		fb.tooltip_text = Loc.t("SHOW_DIPLOMATIC_FEEDBACK", "Mostrar o feedback diplomático")
+		fb.pressed.connect(func():
+			if feedback:
+				close_feedback()
+			else:
+				feedback = true
+				_prev_mode = int(view.map.map_mode)
+				view.map.feedback_tag = view.tag
+				view.map.set_map_mode(MapView.MapMode.DIPLOMACIA)
+			view.refresh())
+	var mm := root.find_child("manual_manage_checkbox", true, false) as BaseButton
+	if mm:
+		mm.pressed.connect(func():
+			var it: Interests = view.diplo.interests if view.diplo else null
+			if it:
+				it.toggle_manage(view.player, view.tag)
+			view.refresh())
+	for r in ATT_ROWS:
+		var cbx := root.find_child(r[1] + "_checkbox", true, false) as BaseButton
+		var att: String = r[0]
+		if cbx:
+			cbx.pressed.connect(func():
+				var it: Interests = view.diplo.interests if view.diplo else null
+				if it:
+					it.set_attitude(view.player, view.tag, att)
+				view.refresh())
 	return true
+
+
+## Fecha o feedback diplomático e devolve o modo de mapa.
+func close_feedback() -> void:
+	if not feedback:
+		return
+	feedback = false
+	view.map.feedback_tag = ""
+	if _prev_mode >= 0:
+		view.map.set_map_mode(_prev_mode as MapView.MapMode)
+	else:
+		view.map.refresh_colors()
+
+
+## O jogador escolhe províncias de interesse no mapa (feedback aberto no próprio país).
+func picking_interests() -> bool:
+	return feedback and root.is_visible_in_tree() and view.tag == view.player and view.diplo != null and view.diplo.interests != null
 
 
 func _flag_tex(t: String) -> Texture2D:
@@ -271,15 +327,16 @@ func fill(tag: String) -> void:
 		view._txt(root, "improve_relation_value", _num(imp), Loc.t("IMPROVE_RELATION_MODIFIER", "Relações melhoradas"))
 	_fill_relations(tag)
 	_fill_rivals(tag)
+	_fill_feedback(tag, player, rel_vis)
 	var m2 := mode if mode != "" else ("opinions" if tag == player else "actions")
 	if tag == player or not rel_vis:
 		m2 = "opinions"
 	var al := root.find_child("diploaction_list", true, false) as Control
 	var ol := root.find_child("diploopinion_list", true, false) as Control
 	if al:
-		al.visible = m2 == "actions"
+		al.visible = m2 == "actions" and not feedback
 	if ol:
-		ol.visible = m2 == "opinions"
+		ol.visible = m2 == "opinions" and not feedback
 		if not ol.has_meta("tall") and al:       # a lista de opiniões ocupa o lugar das duas
 			ol.set_meta("tall", true)
 			ol.offset_top = al.offset_top
@@ -292,6 +349,122 @@ func fill(tag: String) -> void:
 		_fill_actions(tag)
 	else:
 		_fill_opinions(tag)
+
+
+## Ícones de atitude ao lado das opiniões e o painel de feedback diplomático.
+func _fill_feedback(tag: String, player: String, rel_vis: bool) -> void:
+	var dip := view.diplo
+	var mind: AIMind = view.power.mind if view.power else null
+	var it: Interests = dip.interests if dip else null
+	var a1 := root.find_child("attitude_icons_strip", true, false) as Eu4Gui.Icon
+	var a2 := root.find_child("attitude_icons_strip02", true, false) as Eu4Gui.Icon
+	for pair in [[a1, tag, player], [a2, player, tag]]:
+		var ic: Eu4Gui.Icon = pair[0]
+		if ic == null:
+			continue
+		ic.visible = rel_vis and mind != null
+		if ic.visible:
+			var att := str(mind.attitude(pair[1], pair[2]))
+			ic.set_frame(int(ATT_FRAME.get(att, 0)))
+			ic.tooltip_text = Loc.t("attitude_" + att, AIMind.NAMES.get(att, att)) + "\n" + Loc.clean(Loc.f("attitude_%s_desc" % att,
+					{"COUNTRY": view.map.country_name(pair[1]), "TARGET": view.map.country_name(pair[2])}, AIMind.DESC.get(att, "")))
+	var fb := root.find_child("show_diplofeedback", true, false) as Eu4Gui.Button2
+	if fb:
+		fb.visible = player != "" and dip != null and it != null
+		fb.set_frame(1 if feedback else 0)
+	if feedback and view.map.feedback_tag != tag:
+		view.map.feedback_tag = tag
+		view.map.refresh_colors()
+	var own := tag == player
+	for n in FEEDBACK_NODES:
+		_show(root, n, false)
+	if not feedback or it == null:
+		return
+	_show(root, "feedback_bg", true)
+	if own:
+		for n in ["provincelist_label", "provincelist_desc", "provincelist"]:
+			_show(root, n, true)
+		var pl := root.find_child("provincelist", true, false) as Control
+		if pl:
+			view.gui.fill_list(pl, "", 0)
+			var items := pl.find_child("Items", true, false) as Control
+			if items:
+				for pid in it.list_of(tag):
+					var l := Label.new()
+					view.gui.style_label(l, "vic_18")
+					var lv := it.level(tag, pid)
+					l.text = str(view.map.provinces[pid]["name"])
+					l.add_theme_color_override("font_color", Eu4Gui.TEXT_RED if lv == "vital" else Eu4Gui.TEXT_YELLOW)
+					l.tooltip_text = it.desire_text(tag, pid) + "\n" + Loc.clean(Loc.t("DESIRE_PROV_VITAL_DESC" if lv == "vital"
+							else "DESIRE_PROV_INTERESTING_DESC", ""))
+					l.mouse_filter = Control.MOUSE_FILTER_STOP
+					items.add_child(l)
+		var desc := root.find_child("provincelist_desc", true, false) as Control
+		if desc and pl:
+			desc.visible = it.list_of(tag).is_empty()
+		return
+	if not rel_vis:
+		return
+	for n in ["trust_label", "diplomacy_trust_progress_bar", "diplomacy_trust_progress_frame", "diplomacy_trust_progress_indicator",
+			"trust_value", "favors_label", "diplomacy_favors_progress_bar", "diplomacy_favors_progress_frame",
+			"diplomacy_favors_progress_indicator", "favors_value", "manual_manage_label", "manual_manage_checkbox"]:
+		_show(root, n, true)
+	var tv: float = dip.trust.of(tag, player) if dip.trust else 50.0
+	var fv: float = dip.favors.of(player, tag) if dip.favors else 0.0
+	var ttip := Loc.clean(Loc.f("TRUST_DESC", {"COUNTRY": view.map.country_name(tag)}, "")) + "\n" \
+			+ Loc.clean(Loc.f("DIPLO_WHO_TRUST", {"WHO1": view.map.country_name(tag), "WHO2": view.map.country_name(player)}, "")) \
+			+ str(roundi(tv)) + " (" + Trust.level_text(tv) + ")"
+	var ftip := Loc.clean(Loc.f("FAVORS_DESC", {"COUNTRY": view.map.country_name(tag)}, "")) + "\n" \
+			+ (dip.favors.tooltip(player, tag) if dip.favors else "")
+	_bar("trust", tv / 100.0, str(roundi(tv)), ttip)
+	_bar("favors", fv / 100.0, str(roundi(fv)), ftip)
+	var managed := it.manual.has(player + ">" + tag)
+	var why := it.why_not_manage(player, tag)
+	var mm := root.find_child("manual_manage_checkbox", true, false) as Eu4Gui.Button2
+	if mm:
+		mm.set_frame(1 if managed else 0)
+		mm.tooltip_text = why if why != "" else Loc.clean(Loc.f("MANAGE_ATTITUDE_DESC", {"COUNTRY": view.map.country_name(tag)}, ""))
+		Eu4Gui.set_enabled(mm, why == "" or managed)
+	if not managed:
+		return
+	var cur := it.manual_of(player, tag)
+	for r in ATT_ROWS:
+		for suf in ["_icon", "_label", "_checkbox"]:
+			_show(root, (r[0] if suf == "_icon" else r[1]) + suf, true)
+		var cbx := root.find_child(r[1] + "_checkbox", true, false) as Eu4Gui.Button2
+		if cbx:
+			cbx.set_frame(1 if cur == r[0] else 0)
+			var w := it.why_not_set(player, tag, r[0])
+			cbx.tooltip_text = w if w != "" else Loc.t("attitude_" + r[0], AIMind.NAMES.get(r[0], r[0]))
+			Eu4Gui.set_enabled(cbx, w == "")
+
+
+## Barra de confiança/favores (0–1) com o indicador deslizando e o valor dentro dele. APROXIMAÇÃO: o .gui não dá a
+## posição do indicador (o motor a calcula); fica centrado na barra, na altura dela.
+func _bar(kind: String, r: float, txt: String, tip: String) -> void:
+	var bar := root.find_child("diplomacy_%s_progress_bar" % kind, true, false) as Control
+	var ind := root.find_child("diplomacy_%s_progress_indicator" % kind, true, false) as Control
+	var val := root.find_child(kind + "_value", true, false) as Label
+	if bar is Eu4Gui.Progress:
+		(bar as Eu4Gui.Progress).set_value(r)
+		bar.tooltip_text = tip
+	if bar and ind:
+		if not ind.has_meta("base_y"):
+			ind.set_meta("base_y", true)
+		ind.position = Vector2(bar.position.x + clampf(r, 0.0, 1.0) * bar.size.x - ind.size.x / 2.0,
+				bar.position.y + bar.size.y / 2.0 - ind.size.y / 2.0)
+		ind.tooltip_text = tip
+		if val:
+			val.text = txt
+			val.size.x = 30
+			val.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			val.position = Vector2(ind.position.x + ind.size.x / 2.0 - 15.0, ind.position.y + ind.size.y / 2.0 - val.size.y / 2.0)
+			val.z_index = 1
+			ind.z_index = 1
+	var lbl := root.find_child(kind + "_label", true, false) as Control
+	if lbl:
+		lbl.tooltip_text = tip
+		lbl.mouse_filter = Control.MOUSE_FILTER_STOP
 
 
 ## Linhas "Enemies:" (quem tem o país como rival) e "Rivals:" (os rivais dele) com os escudos; no

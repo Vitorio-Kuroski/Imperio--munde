@@ -34,6 +34,7 @@ var economy: Economy
 var liberty: Liberty
 var coalition: Coalition
 var war_exhaustion: WarExhaustion
+var interests: Interests              # main.gd define (atitude escolhida pelo jogador)
 var lucky := {}                       # tag -> true
 var _pers := {}                       # tag -> [governante, personalidade]
 var _att := {}                        # "A>B" -> atitude (do mês)
@@ -184,6 +185,8 @@ func _attitude(a: String, b: String) -> String:
 		return "overlord"
 	if not war.war_between(a, b).is_empty():
 		return "hostile"
+	if interests and interests.manual.has(a + ">" + b):      # atitude escolhida (Manage Attitude)
+		return str(interests.manual[a + ">" + b])
 	if rivals.is_rival(a, b):
 		return "rivalry"
 	var op := diplo.opinion(a, b)

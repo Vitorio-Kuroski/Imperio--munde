@@ -50,6 +50,7 @@ var espionage: Espionage           # main.gd define (rede de espiões e apoiar r
 var hre: HRE                       # main.gd define (ações do imperador)
 var trust: Trust                   # main.gd define (confiança)
 var favors: Favors                 # main.gd define (favores)
+var interests: Interests           # main.gd define (províncias de interesse)
 var mind: AIMind                   # main.gd define (atitudes, na aceitação de aliança)
 var navy: Navy                     # main.gd define (força naval, na aceitação de aliança)
 var unions: Unions                  # main.gd define
@@ -297,6 +298,10 @@ func _alliance_reasons(actor: String, target: String, op: float) -> Array:
 		var dist := _distance(actor, target) / 2.0
 		if dist > 30.0:
 			out.append([Loc.s("Distância entre as fronteiras", "Distance between borders"), -roundi((dist - 30.0) * 0.2)])
+	if interests:                       # mesma província de interesse vital: −10 cada (wiki Diplomatic feedback)
+		var sv := interests.shared_vital(actor, target)
+		if sv > 0:
+			out.append([Loc.s("Interesses vitais em conflito (%d)", "Conflicting vital interests (%d)") % sv, -10 * sv])
 	if rivals and mind:
 		for rv in rivals.of(target):
 			if str(mind.attitude(actor, rv)) == "threatened":

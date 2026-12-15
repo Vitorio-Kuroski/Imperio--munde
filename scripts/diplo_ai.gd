@@ -163,6 +163,8 @@ func _think(tag: String) -> void:
 		for t in cands:
 			if t in diplomacy.allies(tag):
 				continue
+			if t == power.player and diplo.interests and diplo.interests.manual_of(t, tag) in ["neutral", "hostile"]:
+				continue                # o jogador marcou neutro/hostil: a IA não oferece aliança
 			var s := _rand(alliance_score(tag, t))
 			if s < propose or (s <= best_ally_s and s <= best_refused_s):
 				continue
