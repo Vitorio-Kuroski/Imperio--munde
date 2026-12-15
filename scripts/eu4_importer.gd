@@ -103,7 +103,7 @@ func _walk(dir: String, depth: int) -> void:
 					_walk(dir + "/" + sub + "/" + s2, depth + 1)
 				elif s2.to_lower() == "models":     # só os modelos das unidades
 					for s3 in DirAccess.get_directories_at(dir + "/" + sub + "/" + s2):
-						if s3.to_lower() == "units":
+						if s3.to_lower() in ["units", "mapitems"]:
 							_walk(dir + "/" + sub + "/" + s2 + "/" + s3, depth + 2)
 			continue
 		_walk(dir + "/" + sub, depth + 1)
@@ -128,7 +128,7 @@ func _rel(p: String) -> String:
 		return p.substr(j)
 	# modelos das unidades (gfx/models/units: .mesh/.anim/.dds/.asset) e entidades (gfx/entities/*.asset)
 	if low.get_extension() in ["mesh", "anim", "dds", "asset"]:
-		for sub in ["gfx/models/units/", "gfx/entities/"]:
+		for sub in ["gfx/models/units/", "gfx/models/mapitems/", "gfx/entities/"]:
 			if low.begins_with(sub):
 				return low
 			if low.contains("/" + sub):
@@ -1529,6 +1529,8 @@ func _models(out: String) -> int:
 	var jobs := []
 	for r in _list("gfx/models/units/"):
 		jobs.append([r, "units/" + (r as String).substr("gfx/models/units/".length())])
+	for r in _list("gfx/models/mapitems/selection"):     # o anel de seleção, junto das unidades
+		jobs.append([r, "units/" + (r as String).get_file()])
 	for r in _list("gfx/entities/"):
 		if (r as String).ends_with(".asset"):
 			jobs.append([r, "entities/" + (r as String).get_file()])

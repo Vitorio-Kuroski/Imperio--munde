@@ -193,7 +193,7 @@ static func read_pdx(data: PackedByteArray) -> Dictionary:
 func _pdx(file: String) -> Dictionary:
 	if not _parsed.has(file):
 		var p := dir + "/units/" + file.get_file().to_lower()
-		if file.to_lower().ends_with(".anim"):
+		if file.to_lower().ends_with(".anim") and FileAccess.file_exists(dir + "/units/animation/" + file.get_file().to_lower()):
 			p = dir + "/units/animation/" + file.get_file().to_lower()
 		_parsed[file] = read_pdx(FileAccess.get_file_as_bytes(p)) if FileAccess.file_exists(p) else {}
 	return _parsed[file]
@@ -388,5 +388,7 @@ func _add_surface(out: ArrayMesh, mesh: Dictionary, skin_of: Dictionary, base: T
 	sm.set_shader_parameter("diffuse", texture((mp.get("diff", [""]) as Array)[0]))
 	var spec := texture((mp.get("spec", [""]) as Array)[0]) if mp.has("spec") else null
 	sm.set_shader_parameter("specular", spec)
-	sm.set_shader_parameter("use_color", str((mp.get("shader", [""]) as Array)[0]) == "PdxMeshColor" and spec != null)
+	var shader_name := str((mp.get("shader", [""]) as Array)[0])
+	sm.set_shader_parameter("use_color", shader_name == "PdxMeshColor" and spec != null)
+	sm.set_shader_parameter("use_alpha", shader_name.to_lower().contains("alpha"))     # o anel de seleção
 	out.surface_set_material(out.get_surface_count() - 1, sm)

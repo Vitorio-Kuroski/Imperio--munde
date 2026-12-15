@@ -1563,6 +1563,12 @@ def make_models(root, out):
             for d in os.listdir(mdir):
                 if d.lower() == "units":
                     udir = os.path.join(mdir, d)
+        if os.path.isdir(mdir):              # o anel de selecao (gfx/models/Mapitems/selection*) junto das unidades
+            for d in os.listdir(mdir):
+                if d.lower() == "mapitems":
+                    for f in os.listdir(os.path.join(mdir, d)):
+                        if f.lower().startswith("selection"):
+                            found["units/" + f.lower()] = os.path.join(mdir, d, f)
         if udir:
             for dp, _dn, fs in os.walk(udir):
                 for f in fs:
