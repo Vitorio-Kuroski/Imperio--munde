@@ -141,14 +141,15 @@ func monthly_parts() -> Array:
 		if not peace:
 			break
 	if peace:
-		out.append([Loc.s("Paz no Império", "Peace in the Empire"), 0.1])
+		out.append([Loc.s("Paz no Império", "Peace in the Empire"), 0.1, "PEACE_IN_EMPIRE", {}])
 	var fc := free_cities().size()
 	if fc > 0:
 		out.append([Loc.s("Cidades livres", "Free cities"), fc * _d("IMPERIAL_CITY_IA", 0.005)
-				* (1.0 + power.modifier(emp, "free_city_imperial_authority"))])
+				* (1.0 + power.modifier(emp, "free_city_imperial_authority")), "FREE_CITIES_IA", {"NUM": str(fc)}])
 	var th := _d("HRE_PRINCE_AUTHORITY_THRESHOLD", 25.0)
 	var per := _d("IMPERIAL_AUTHORITY_FROM_PRINCES", 0.075) / maxf(1.0, th)
-	out.append([Loc.s("Príncipes (%d)", "Princes (%d)") % mem.size(), (mem.size() - th) * per])
+	out.append([Loc.s("Príncipes (%d)", "Princes (%d)") % mem.size(), (mem.size() - th) * per, "HRE_NUM_PRINCES_IMPACT",
+			{"CURR": str(mem.size()), "NEED": str(int(th))}])
 	var foreign := 0
 	for p in map.provinces:
 		if not p.get("hre", false) or p.get("sea", false):
@@ -164,21 +165,27 @@ func monthly_parts() -> Array:
 			foreign += 1
 	if foreign > 0:
 		out.append([Loc.s("Províncias do Império em mãos de fora (%d)", "Imperial provinces held by outsiders (%d)") % foreign,
-				foreign * _d("HRE_FOREIGN_CONTROL_PENALTY", -0.005)])
+				foreign * _d("HRE_FOREIGN_CONTROL_PENALTY", -0.005), "HRE_FOREIGN_CONTROL_IMPACT", {"NUM": str(foreign)}])
 	var her := 0
 	for t in mem:
 		if str(map.countries[t].get("religion", "")) != OFFICIAL_RELIGION:
 			her += 1
 	if her > 0:
-		out.append([Loc.s("Príncipes de outra religião (%d)", "Heretic princes (%d)") % her, her * _d("HRE_HERETIC_PENALTY", -0.01)])
+		out.append([Loc.s("Príncipes de outra religião (%d)", "Heretic princes (%d)") % her, her * _d("HRE_HERETIC_PENALTY", -0.01),
+				"HRE_HERETIC_IMPACT", {"NUM": str(her)}])
 	var want := int(_d("DESIRED_NUM_OF_ELECTORS", 7.0) + power.modifier(emp, "max_electors"))
 	var el := electors()
 	var lack := maxi(0, want - el.size())
+	if lack > 0:
+		out.append([Loc.s("Eleitores faltando", "Missing electors"), lack * _d("LACK_OF_ELECTORS_HIT", -0.1), "LACK_OF_ELECTORS",
+				{"CURR": str(el.size()), "NEED": str(want)}])
+	var vas := 0
 	for t in el:
 		if not diplomacy.overlord(t).is_empty():
-			lack += 1
-	if lack > 0:
-		out.append([Loc.s("Eleitores faltando ou vassalos", "Missing or vassal electors"), lack * _d("LACK_OF_ELECTORS_HIT", -0.1)])
+			vas += 1
+	if vas > 0:
+		out.append([Loc.s("Eleitores vassalos", "Vassal electors"), vas * _d("LACK_OF_ELECTORS_HIT", -0.1), "VASSALIZED_ELECTORS",
+				{"CURR": str(vas)}])
 	var mod := power.modifier(emp, "imperial_authority")
 	if mod != 0.0:
 		out.append([Loc.s("Efeitos", "Effects"), mod])
@@ -197,11 +204,31 @@ func monthly() -> float:
 	return s
 
 
+## Dica da mudança mensal como a do EU4 (IA_CHANGE_TOTAL e um parágrafo por parcela: PEACE_IN_EMPIRE, FREE_CITIES_IA...).
 func authority_tooltip() -> String:
-	var t := Loc.t("IMPERIAL_AUTHORITY", "Autoridade imperial") + ": " + _n(authority) + "\n"
+	var mo := monthly()
+	var t := Loc.rich("IA_CHANGE_TOTAL", {"VAL": _signed(mo)}, "A autoridade imperial muda %s por mês." % _signed(mo)) + "\n--------------"
 	for e in monthly_parts():
-		t += "%s: %s%s\n" % [e[0], "+" if float(e[1]) >= 0.0 else "", ("%.3f" % float(e[1])).replace(".", Loc.dec)]
+		var vars: Dictionary = (e[3] as Dictionary).duplicate() if e.size() > 3 else {}
+		var key: String = e[2] if e.size() > 2 else ""
+		# PEACE_IN_EMPIRE já traz "§G+$VAL$§!": o valor vai sem sinal e sem cor
+		vars["VAL"] = ("%.2f" % float(e[1])).replace(".", Loc.dec) if key == "PEACE_IN_EMPIRE" else _signed(float(e[1]))
+		var line := Loc.rich(key, vars, "") if key != "" else ""
+		if line == "":
+			line = "%s: %s" % [e[0], _signed(float(e[1]))]
+		t += "\n" + line + "\n"
 	return t.strip_edges()
+
+
+## Descrição da autoridade imperial (HRE_INFLUENCE_DESC, _GAIN, _LOSS), a dica do ícone e do rótulo.
+func authority_desc() -> String:
+	return Loc.rich("HRE_INFLUENCE_DESC", {}, "A autoridade imperial é o controle do imperador sobre os príncipes.") \
+			+ "\n--------------\n" + Loc.rich("HRE_INFLUENCE_GAIN", {}, "") + "\n\n" + Loc.rich("HRE_INFLUENCE_LOSS", {}, "")
+
+
+static func _signed(v: float) -> String:
+	var s := ("%+.2f" % v).replace(".", Loc.dec)
+	return ("§G" if v >= 0.0 else "§R") + s + "§!"
 
 
 static func _n(v: float) -> String:

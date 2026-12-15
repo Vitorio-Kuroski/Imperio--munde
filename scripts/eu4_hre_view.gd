@@ -22,10 +22,13 @@ extends Control
 signal country_requested(tag: String)
 signal message(text: String)
 
-const HIDE := ["join_league_button", "join_heretic_league_button", "hre_heretic_religion_icon", "dominantfaith_label",
+## Fora da guerra das ligas (o print do EU4 do usuário): só o fundo hre_bg, sem as colunas das ligas (hre_bg_extended,
+## join_*_league_button, hre_league/hre_heretic_league, os ícones de religião dos lados) e sem o ícone de paz/guerra;
+## a caixa ao lado da autoridade mostra "Dominant Faith" com a cruz (hre_religion_icon_2).
+const HIDE := ["join_league_button", "join_heretic_league_button", "hre_heretic_religion_icon", "hre_religion_icon",
 		"hre_official_religion_icon", "hre_league", "hre_heretic_league", "feature_window", "incident_label",
 		"incident_options", "past_incidents_label", "previous_incidents_container", "permanent_diet_location",
-		"hre_status_icon"]
+		"hre_status_icon", "hre_bg_extended", "hre_war_peace_icon"]
 
 var gui: Eu4Gui
 var map: MapView
@@ -172,19 +175,23 @@ func refresh() -> void:
 	if es:
 		es.set_flag(_flag(emp))
 		es.tooltip_text = Loc.s("Imperador: %s", "Emperor: %s") % map.country_name(emp)
-	_txt("influence_value", ("%.2f" % hre.authority).replace(".", Loc.dec), hre.authority_tooltip())
+	var tip := hre.authority_tooltip()
+	var desc := hre.authority_desc()
+	_txt("influence_value", ("%.2f" % hre.authority).replace(".", Loc.dec), tip)
 	var mo := hre.monthly()
-	_txt("influence_growth", ("%+.2f" % mo).replace(".", Loc.dec), hre.authority_tooltip(),
-			Eu4Gui.TEXT_GREEN if mo >= 0.0 else Eu4Gui.TEXT_RED)
-	var wp := _n("hre_war_peace_icon") as Eu4Gui.Icon
-	var peace: bool = hre.monthly_parts().any(func(e): return e[0] == Loc.s("Paz no Império", "Peace in the Empire"))
-	if wp:
-		wp.set_frame(1 if peace else 0)
-		wp.tooltip_text = Loc.s("Paz no Império", "Peace in the Empire") if peace else Loc.s("Guerra entre príncipes", "War between princes")
-	for n in ["hre_religion_icon", "hre_religion_icon_2"]:
-		var ri := _n(n) as Eu4Gui.Icon
-		if ri:
-			ri.set_religion(map.religions.get(HRE.OFFICIAL_RELIGION, {}))
+	_txt("influence_growth", ("%+.2f" % mo).replace(".", Loc.dec), tip, Eu4Gui.TEXT_GREEN if mo >= 0.0 else Eu4Gui.TEXT_RED)
+	_txt("imperialauthority_label", Loc.t("HRE_IMPERIALAUTHORITY", "Autoridade imperial"), desc)
+	var ia := _n("hre_imperial_authority_icon")
+	if ia:
+		ia.tooltip_text = desc
+		ia.mouse_filter = Control.MOUSE_FILTER_PASS
+	var rname := Loc.t(HRE.OFFICIAL_RELIGION, str(map.religions.get(HRE.OFFICIAL_RELIGION, {}).get("name", "")))
+	_txt("dominantfaith_label", Loc.t("HRE_DOMINANTFAITH", "Fé dominante"), rname)
+	var ri := _n("hre_religion_icon_2") as Eu4Gui.Icon
+	if ri:
+		ri.set_religion(map.religions.get(HRE.OFFICIAL_RELIGION, {}))
+		ri.tooltip_text = rname
+		ri.mouse_filter = Control.MOUSE_FILTER_PASS
 	_electors()
 	_reforms()
 	_members()
@@ -246,7 +253,7 @@ func _electors() -> void:
 				if c != player:
 					best = maxf(best, hre.vote_score(el, c))
 			var d := mine - (best if best > -INF else 0.0)
-			rel.text = ("%+d" % roundi(d)) if mine > -1000.0 else "-"
+			rel.text = "%+d" % roundi(d)          # como o EU4: −1187 quando não podemos ser eleitos
 			rel.add_theme_color_override("font_color", Eu4Gui.TEXT_GREEN if d > 0.0 else Eu4Gui.TEXT_RED)
 
 
@@ -335,7 +342,8 @@ func _reform_tip(rid: String, is_next: bool) -> String:
 
 func _members() -> void:
 	var fc := hre.free_cities()
-	var mem := hre.members().filter(func(t): return not hre.is_free_city(t))
+	# príncipes = membros que não são cidades livres nem eleitores (o EU4 mostra 59 em 1444: 78 − 12 − 7)
+	var mem := hre.members().filter(func(t): return not hre.is_free_city(t) and not diplomacy.is_elector(t))
 	_txt("freecity_label", Loc.s("%d cidades livres", "%d Free Cities") % fc.size())
 	_txt("members_label", Loc.f("HRE_MEMBER_STAT", {"NUM": str(mem.size())}, "%d príncipes" % mem.size()))
 	_fill("hre_free_cities", "hre_free_cities_grid", fc)
