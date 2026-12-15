@@ -27,6 +27,7 @@ var combat: Combat
 var siege: Siege
 var discovery: Discovery           # névoa de guerra: exércitos de fora escondidos
 var selected := -1
+var selected_set := {}              # id -> true: vários exércitos selecionados (seleção por área)
 var _zoom := -1.0
 var _font: Font
 var _rects := {}                   # id -> Rect2 (mapa) do último desenho, para o clique
@@ -59,6 +60,19 @@ func _process(_d: float) -> void:
 
 
 ## Exército sob o ponto (coordenadas do mapa), ou −1.
+## Exércitos cujo marcador cruza o retângulo `r` (coordenadas do mapa).
+func armies_in(r: Rect2) -> Array:
+	var out := []
+	for id in _rects:
+		if (_rects[id] as Rect2).intersects(r):
+			out.append(id)
+	return out
+
+
+func _is_sel(id: int) -> bool:
+	return id == selected or selected_set.has(id)
+
+
 func army_at(p: Vector2) -> int:
 	var best := -1
 	for id in _rects:
@@ -182,7 +196,7 @@ func _draw() -> void:
 				if cam and not _seen(views, r):
 					continue
 				_rects[int(a["id"])] = r
-				_mapicon(a, o - Vector2(0, 18.0) * ui_scale * s, s * ui_scale, int(a["id"]) == selected,
+				_mapicon(a, o - Vector2(0, 18.0) * ui_scale * s, s * ui_scale, _is_sel(int(a["id"])),
 						i == 0 and key >= 0 and siege != null and siege.sieges.has(key), key)
 			if key >= 0 and combat and combat.battles.has(key):
 				var cb := base + Vector2(box.x * 0.5, -10.0 * s)
@@ -196,7 +210,7 @@ func _draw() -> void:
 			if cam and not _seen(views, r):
 				continue
 			_rects[int(a["id"])] = r
-			_counter(a, r, s, int(a["id"]) == selected)
+			_counter(a, r, s, _is_sel(int(a["id"])))
 		if key >= 0:
 			var bottom := base + Vector2(0, (box.y + GAP * s) * list.size())
 			if siege and siege.sieges.has(key):          # barra da fase do cerco

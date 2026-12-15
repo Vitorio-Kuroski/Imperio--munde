@@ -20,10 +20,16 @@ extends Control
 ##    dica "Ainda não existe neste jogo". home_at_war, detach_unit e exércitos estrangeiros não
 ##    aparecem (o EU4 também não os mostra aqui); missões, transporte e frota escondidos.
 ## Só os exércitos do jogador têm botões; os de outros países só mostram.
+## Vários exércitos selecionados (`show_armies`, seleção por área no mapa): como o EU4, só a faixa
+## multi_unitpanel ("2 Armies") e a lista unitlist com um cartão `unitpanel` por exército (nome, general,
+## Select — escolhe só aquele —, tirar da seleção, homens, moral, onde está, saque, cerco e atrito);
+## o painel de baixo (single_unitpanel) some. Juntar (mergebutton) junta os selecionados parados na
+## mesma província.
 
 signal closed
 signal goto(pid: int)              # centralizar o mapa nesta província (main move a câmera)
 signal selected_changed(id: int)   # próximo/anterior exército (main marca no mapa)
+signal multi_changed(ids: Array)   # a seleção de vários exércitos mudou (tirar um da seleção, juntar)
 
 ## Botões da coluna da direita que ainda não fazem nada (aparecem apagados, como no EU4 sem a opção).
 const TODO_BUTTONS := ["reorganize_units_button", "detach_marines_button", "consolidate_button",
@@ -45,7 +51,7 @@ const CARD_KEEP := ["unitpanel_bg_pc", "land_units", "unit1_type", "unit1_count"
 		"conform_to_template_button", "loot_capability_icon", "loot_capability", "siege_capability_icon",
 		"siege_capability"]
 ## Faixa de cima ("1 Armies") do multi_unitpanel: o EU4 a mostra também com um exército só.
-const MULTI_KEEP := ["multiselect_bg", "desc", "mergebutton", "deselect_all", "reorganizebutton"]
+const MULTI_KEEP := ["multiselect_bg", "desc", "mergebutton", "deselect_all", "reorganizebutton", "unitlist"]
 ## Botões do cartão que o jogo ainda não tem (apagados).
 const CARD_TODO := ["detach_siege_button", "attach_to_transport_button", "conform_to_template_button"]
 const SUB_KEEP := ["band_regiment", "icon_type", "subunit_amount", "subunit_type", "RegName"]
@@ -64,6 +70,8 @@ var _card: Control
 var _multi: Control                # faixa "1 Armies" (multi_unitpanel)
 var _name: Label
 var _rows: Array = []              # linhas da lista de regimentos (reaproveitadas)
+var ids: Array = []                # exércitos selecionados (mais de um: modo de vários)
+var _cards: Array = []             # cartões da unitlist no modo de vários
 
 
 func setup(g: Eu4Gui, m: MapView, a: Army) -> bool:
@@ -97,8 +105,11 @@ func setup(g: Eu4Gui, m: MapView, a: Army) -> bool:
 			ul.hide()
 		_button(_multi, "deselect_all", func(): close(), Loc.t("DESELECT_ALL", "Fechar todos"))
 		_button(_multi, "mergebutton", func():          # juntar os exércitos do jogador parados aqui (MERGE_UNITS)
-			army.merge_here(id)
-			refresh(), Loc.t("MERGE_UNITS", "Juntar"))
+			if ids.size() > 1:
+				_merge_selected()
+			else:
+				army.merge_here(id)
+				refresh(), Loc.t("MERGE_UNITS", "Juntar"))
 		for n in ["reorganizebutton"]:
 			var b := _find(_multi, n) as BaseButton
 			if b:
@@ -242,6 +253,7 @@ func _inside_kept(c: Node, root: Control, keep: Array) -> bool:
 
 
 func show_army(a_id: int) -> void:
+	ids = []
 	id = a_id
 	if not army.armies.has(id):
 		hide()
@@ -250,7 +262,26 @@ func show_army(a_id: int) -> void:
 	refresh()
 
 
+## Vários exércitos (o primeiro vale como `id`); com um só, o painel normal.
+func show_armies(list: Array) -> void:
+	var ok := []
+	for x in list:
+		if army.armies.has(int(x)) and not ok.has(int(x)):
+			ok.append(int(x))
+	if ok.size() <= 1:
+		if ok.is_empty():
+			close()
+		else:
+			show_army(ok[0])
+		return
+	ids = ok
+	id = ok[0]
+	show()
+	refresh()
+
+
 func close() -> void:
+	ids = []
 	id = -1
 	hide()
 	closed.emit()
@@ -259,6 +290,14 @@ func close() -> void:
 func refresh() -> void:
 	if not visible:
 		return
+	var ul := _find(_multi, "unitlist") if _multi else null
+	if ids.size() > 1:
+		_refresh_multi(ul)
+		return
+	_main.show()
+	_card.show()
+	if ul:
+		ul.hide()
 	var a: Dictionary = army.armies.get(id, {})
 	if a.is_empty():
 		close()
@@ -443,6 +482,193 @@ func refresh() -> void:
 		_reg_row(_rows[i], regs[i])
 
 
+# ------------------------------------------------------------------ vários exércitos
+func _refresh_multi(ul: Control) -> void:
+	ids = ids.filter(func(x): return army.armies.has(int(x)))
+	if ids.size() <= 1:
+		var keep := ids.duplicate()
+		multi_changed.emit(keep)
+		if keep.is_empty():
+			close()
+		else:
+			show_army(keep[0])
+		return
+	_main.hide()
+	_card.hide()
+	_txt(_multi, "desc", "%d %s" % [ids.size(), Loc.t("ARMIES", "Exércitos")])
+	var mb := _find(_multi, "mergebutton") as BaseButton
+	if mb:
+		_set_enabled(mb, _mergeable().size() > 1)
+	if ul == null:
+		return
+	ul.show()
+	if _cards.size() != ids.size() or (not _cards.is_empty() and not is_instance_valid(_cards[0])):
+		_cards = gui.fill_list(ul, "unitpanel", ids.size())
+		for c in _cards:
+			_setup_card(c)
+	for i in mini(_cards.size(), ids.size()):
+		_fill_card(_cards[i], army.armies[int(ids[i])])
+
+
+## Os selecionados do jogador parados na província do primeiro deles.
+func _mergeable() -> Array:
+	var out := []
+	var loc := -1
+	for x in ids:
+		var a: Dictionary = army.armies.get(int(x), {})
+		if a.is_empty() or a["tag"] != player or not a["path"].is_empty() or a.has("aboard"):
+			continue
+		if loc < 0:
+			loc = int(a["loc"])
+		if int(a["loc"]) == loc:
+			out.append(int(x))
+	return out
+
+
+func _merge_selected() -> void:
+	var m := _mergeable()
+	if m.size() < 2:
+		return
+	for i in range(1, m.size()):
+		army.merge_into(int(m[i]), int(m[0]))
+	var left := ids.filter(func(x): return army.armies.has(int(x)))
+	multi_changed.emit(left)
+	show_armies(left)
+
+
+func _setup_card(c: Control) -> void:
+	_keep(c, CARD_KEEP)
+	var nm := Label.new()
+	nm.name = "MultiName"
+	gui.style_label(nm, "vic_18")
+	nm.position = Vector2(52, 49)
+	nm.size = Vector2(170, 22)
+	nm.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var bg := _find(c, "unitpanel_bg_pc")
+	if bg:
+		bg.get_parent().add_child(nm)
+	var sel := _find(c, "select_army_button")
+	if sel and sel.get_node_or_null("Text") == null:     # "Select" (SELECT): escolhe só este exército
+		var l := Label.new()
+		l.name = "Text"
+		l.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		gui.style_label(l, "vic_18")
+		l.text = Loc.t("SELECT", "Selecionar")
+		sel.add_child(l)
+	if sel is BaseButton:
+		(sel as BaseButton).pressed.connect(func():
+			var aid := int(c.get_meta("army", -1))
+			if army.armies.has(aid):
+				show_army(aid)
+				selected_changed.emit(aid))
+	var rm := _find(c, "remove_unit_from_selection_button")
+	if rm is BaseButton:
+		rm.tooltip_text = Loc.t("DESELECT_UNIT", "Tirar da seleção")
+		(rm as BaseButton).pressed.connect(func():
+			var aid := int(c.get_meta("army", -1))
+			var left := ids.filter(func(x): return int(x) != aid)
+			multi_changed.emit(left)
+			show_armies(left))
+	var sp := _find(c, "newunitbutton02")
+	if sp is BaseButton:
+		sp.tooltip_text = Loc.t("UNIT_SPLIT", Loc.s("Dividir ao meio", "Split in half"))
+		(sp as BaseButton).pressed.connect(func():
+			var aid := int(c.get_meta("army", -1))
+			if army.armies.has(aid):
+				var b := army.split(aid)
+				if not b.is_empty():
+					ids.append(int(b["id"]))
+					multi_changed.emit(ids.duplicate())
+				refresh())
+	var db := _find(c, "disbandbutton")
+	if db is BaseButton:
+		db.tooltip_text = Loc.s("Dispensar o exército", "Disband the army")
+		(db as BaseButton).pressed.connect(func():
+			var aid := int(c.get_meta("army", -1))
+			if army.armies.has(aid):
+				army.disband(aid)
+				refresh())
+	var lb := _find(c, "leader_button")
+	if lb is BaseButton:
+		(lb as BaseButton).pressed.connect(func(): _on_leader_of(int(c.get_meta("army", -1))))
+	for n in CARD_TODO:
+		var b := _find(c, n) as BaseButton
+		if b:
+			_set_enabled(b, false)
+			b.tooltip_text = Loc.s("Ainda não existe neste jogo", "Not in this game yet")
+	for n in ["unit_morale", "unit_drill"]:
+		var pb := _find(c, n)
+		if pb is Eu4Gui.Progress:
+			(pb as Eu4Gui.Progress).vertical = true
+			(pb as Eu4Gui.Progress).set_value(0.0)
+
+
+func _fill_card(c: Control, a: Dictionary) -> void:
+	c.set_meta("army", int(a["id"]))
+	var tag: String = a["tag"]
+	var mine := tag == player
+	var nm := c.find_child("MultiName", true, false) as Label
+	if nm:
+		nm.text = str(a["name"])
+		Eu4Gui.fit_label(nm)
+	var mor := _find(c, "unit_morale")
+	if mor is Eu4Gui.Progress:
+		var mx := army.max_morale(tag)
+		(mor as Eu4Gui.Progress).set_value(army.morale(a) / mx if mx > 0.0 else 0.0)
+		mor.tooltip_text = Loc.s("Moral: %s / %s", "Morale: %s / %s") % [_n(army.morale(a)), _n(mx)]
+	var l: Dictionary = leaders.of_army(int(a["id"])) if leaders else {}
+	_txt(c, "unitleader", Loc.t("NO_LEADER", "Sem general") if l.is_empty() else str(l["name"]))
+	var ty := _find(c, "leader_types") as Eu4Gui.Icon
+	if ty:
+		ty.visible = not l.is_empty()
+		ty.set_frame(Leaders.type_frame(l))
+	var lb := _find(c, "leader_button") as BaseButton
+	if lb:
+		var free := leaders.best_free(tag) if leaders else {}
+		_set_enabled(lb, mine and leaders != null and (not l.is_empty() or not free.is_empty()))
+	for i in 3:
+		var men := 0.0
+		for r in a["regs"]:
+			if r["type"] == Army.TYPES[i]:
+				men += float(r["str"])
+		_txt(c, "unit%d_count" % (i + 1), Loc.num(men * 1000.0))
+		var ci := _find(c, "unit%d_type" % (i + 1)) as Eu4Gui.Button2
+		if ci:
+			ci.set_frame(FRAMES[Army.TYPES[i]])
+	_txt(c, "unitstrength_land", Loc.num(army.strength(a) * 1000.0))
+	var pid := int(a["loc"])
+	var dest := _find(c, "unit_destination")
+	if a["path"].is_empty():
+		_txt(c, "unitlocation", map.provinces[pid]["name"])
+		if dest:
+			dest.hide()
+	else:
+		var to: String = map.provinces[int(a["path"][a["path"].size() - 1])]["name"]
+		_txt(c, "unitlocation", map.provinces[pid]["name"], Loc.s("Indo para %s: %d dias", "Moving to %s: %d days") % [to, army.eta(a)])
+		if dest:
+			dest.show()
+	_txt(c, "unitattrition", ("%.1f%%" % army.attrition_at(pid, tag)).replace(".", Loc.dec))
+	var loot := 0.0
+	for r in a["regs"]:
+		var k: String = {"infantry": "INF", "cavalry": "CAV", "artillery": "ART"}.get(r["type"], "INF")
+		loot += float(Eu4Data.define("NMilitary", k + "_LOOT", 0.1)) * float(r["str"])
+	_txt(c, "loot_capability", ("%.1f" % loot).replace(".", Loc.dec), Loc.t("LOOT_CAPABILITY", "Saque máximo por mês"))
+	var need := float(Eu4Data.define("NMilitary", "SIEGE_FORCE_NEEDED_MULTIPLIER", 3)) * float(Eu4Data.define("NMilitary", "GARRISON_SIZE", 1000))
+	_txt(c, "siege_capability", str(int(army.strength(a) * 1000.0 / need)) if need > 0 else "0",
+			Loc.t("SIEGE_CAPABILITY", "Maior forte que dá para cercar"))
+	for n in ["loot_capability", "siege_capability"]:
+		var lab := _find(c, n) as Label
+		if lab:
+			lab.add_theme_color_override("font_color", Color(0.3, 0.9, 0.3))
+	for n in ["newunitbutton02", "disbandbutton"] + CARD_TODO:
+		var x := _find(c, n)
+		if x:
+			x.visible = mine
+
+
 func _queue_text(pid: int, tag: String) -> String:
 	var q: Array = army.queue.get(pid, [])
 	var parts := []
@@ -569,14 +795,18 @@ func _fill_leader(a: Dictionary, mine: bool) -> void:
 
 
 func _on_leader() -> void:
-	if leaders == null or not army.armies.has(id):
+	_on_leader_of(id)
+
+
+func _on_leader_of(aid: int) -> void:
+	if leaders == null or not army.armies.has(aid):
 		return
-	var a: Dictionary = army.armies[id]
-	var l := leaders.of_army(id)
+	var a: Dictionary = army.armies[aid]
+	var l := leaders.of_army(aid)
 	if not l.is_empty():
 		leaders.assign(int(l["id"]), -1)
 	else:
 		var f := leaders.best_free(a["tag"])
 		if not f.is_empty():
-			leaders.assign(int(f["id"]), id)
+			leaders.assign(int(f["id"]), aid)
 	_queue()

@@ -67,6 +67,9 @@ var cursors := Eu4Cursors.new()    # cursores do mouse do EU4
 var fog_layer: FogLayer            # Terra Incógnita e névoa de guerra
 var unit_panel: Eu4UnitPanel       # painel do exército selecionado (telas do EU4)
 var selected_army := -1
+var selected_armies: Array = []    # vários exércitos (seleção por área: arrastar com o botão esquerdo)
+var _boxing := false               # o botão esquerdo desceu fora de marcador: arrastar desenha a área
+var _box: ReferenceRect            # retângulo da seleção por área (branco, 1 px, como o EU4)
 var claim_pick := ""                  # "Fabricar reivindicação": país-alvo enquanto o jogador escolhe a província
 var _press_pos := Vector2.ZERO     # onde o botão/dedo desceu (ordem de marcha só num toque, não ao arrastar)
 var _press_army := false           # o toque começou num marcador de exército
@@ -779,6 +782,7 @@ func _setup_eu4_hud() -> void:
 			camera.position = map.province_center(pid)
 			_clamp_camera())
 		unit_panel.selected_changed.connect(_select_army)
+		unit_panel.multi_changed.connect(_set_selection)
 	else:
 		unit_panel.queue_free()
 		unit_panel = null
@@ -1596,7 +1600,9 @@ func _click_province() -> void:
 ## das telas da província/país.
 func _select_army(id: int) -> void:
 	selected_army = id if army.armies.has(id) else -1
+	selected_armies = [selected_army] if selected_army >= 0 else []
 	army_layer.selected = selected_army
+	army_layer.selected_set = {}
 	army_layer.queue_redraw()
 	if selected_army >= 0:
 		for c in [province_view, country_view, macro_builder]:
@@ -1606,6 +1612,59 @@ func _select_army(id: int) -> void:
 			unit_panel.show_army(selected_army)
 	elif unit_panel and unit_panel.visible:
 		unit_panel.hide()
+
+
+## Vários exércitos (seleção por área): o painel do EU4 com um cartão por exército.
+func _select_armies(list: Array) -> void:
+	if list.size() <= 1:
+		_select_army(int(list[0]) if not list.is_empty() else -1)
+		return
+	_set_selection(list)
+	for c in [province_view, country_view, macro_builder]:
+		if c:
+			c.hide()
+	if unit_panel:
+		unit_panel.show_armies(selected_armies)
+
+
+## Só a marcação no mapa (o painel já mostra a seleção).
+func _set_selection(list: Array) -> void:
+	selected_armies = list.filter(func(x): return army.armies.has(int(x)))
+	selected_army = int(selected_armies[0]) if not selected_armies.is_empty() else -1
+	army_layer.selected = selected_army
+	army_layer.selected_set = {}
+	if selected_armies.size() > 1:
+		for x in selected_armies:
+			army_layer.selected_set[int(x)] = true
+	army_layer.queue_redraw()
+
+
+## Seleção por área: os exércitos do jogador com o marcador dentro do retângulo da tela `r`.
+func _select_box(r: Rect2) -> void:
+	var inv := army_layer.get_global_transform_with_canvas().affine_inverse()
+	var a: Vector2 = inv * r.position
+	var b: Vector2 = inv * r.end
+	var area := Rect2(a, Vector2.ZERO).expand(b)
+	var list := []
+	for id in army_layer.armies_in(area):
+		if army.armies.has(id) and army.armies[id]["tag"] == player_tag:
+			list.append(id)
+	list.sort()
+	_select_fleet(-1)
+	_select_armies(list)
+
+
+func _show_box(r: Rect2) -> void:
+	if _box == null:
+		_box = ReferenceRect.new()
+		_box.editor_only = false
+		_box.border_color = Color.WHITE
+		_box.border_width = 1.0
+		_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		ui.add_child(_box)
+	_box.position = r.position
+	_box.size = r.size
+	_box.visible = r.size != Vector2.ZERO
 
 
 ## Frota selecionada (sem painel próprio ainda: o aviso mostra nome, navios e destino).
@@ -1653,10 +1712,30 @@ func _my_army_selected() -> bool:
 	return selected_army >= 0 and army.armies.has(selected_army) and army.armies[selected_army]["tag"] == player_tag
 
 
+## Os exércitos selecionados que são do jogador.
+func _my_selected() -> Array:
+	var out := []
+	for x in (selected_armies if selected_armies.size() > 1 else [selected_army]):
+		if army.armies.has(int(x)) and army.armies[int(x)]["tag"] == player_tag:
+			out.append(int(x))
+	return out
+
+
 ## Ordem de marcha do exército selecionado para a província sob o mouse.
 func _order_move() -> void:
 	var pid := map.province_at_mouse()
 	if pid < 0 or map.provinces[pid]["sea"]:
+		return
+	var mine := _my_selected()
+	if mine.size() > 1:                 # vários: cada um marcha; aviso só se nenhum anda
+		var ok := 0
+		for x in mine:
+			if not army.low_morale(army.armies[x]) and army.move(x, pid):
+				ok += 1
+		if ok == 0:
+			_toast(Loc.s("Nenhum dos exércitos chega a %s", "None of the armies can reach %s") % map.provinces[pid]["name"])
+		if unit_panel:
+			unit_panel.refresh()
 		return
 	if army.low_morale(army.armies[selected_army]):
 		_toast(Loc.s("Moral baixa: o exército só anda depois de se recuperar até 0,50",
@@ -1847,10 +1926,17 @@ func _unhandled_input(event: InputEvent) -> void:
 	# mapa; soltar sem ter arrastado é um clique. Tocar no marcador seleciona o exército; com um
 	# exército seu selecionado, um clique numa província manda marchar (botão direito também).
 	if event is InputEventMouseButton and event.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
+		if not event.pressed and _boxing and event.button_index == MOUSE_BUTTON_LEFT:
+			_boxing = false
+			_show_box(Rect2())
+			if _dragged:
+				_select_box(Rect2(_press_pos, Vector2.ZERO).expand(event.position))
+				return
 		if event.pressed:
 			_press_pos = event.position
 			_press_army = false
 			_dragged = false
+			_boxing = false
 			if event.button_index == MOUSE_BUTTON_LEFT and player_tag != "":
 				var fh := navy_layer.fleet_at(map.wrap_point(navy_layer.get_local_mouse_position())) if navy_layer else -1
 				var hit := army_layer.army_at(map.wrap_point(army_layer.get_local_mouse_position()))
@@ -1869,7 +1955,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				elif hit >= 0:
 					_press_army = true
 					_select_fleet(-1)
-					_select_army(-1 if hit == selected_army else hit)
+					_select_army(-1 if hit == selected_army and selected_armies.size() <= 1 else hit)
+				elif event.device != InputEvent.DEVICE_ID_EMULATION and not OS.has_feature("mobile"):
+					_boxing = true         # mouse: arrastar com o botão esquerdo seleciona por área (o mapa anda com o direito/meio)
 		elif not _dragged and not _press_army:
 			if player_tag != "" and _my_fleet_selected():
 				_order_fleet_move()
@@ -1899,6 +1987,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.button_mask & MOUSE_BUTTON_MASK_MIDDLE:
 			camera.position -= event.relative / camera.zoom
 			_clamp_camera()
+		elif _boxing and event.button_mask & MOUSE_BUTTON_MASK_LEFT:
+			if not _dragged and event.position.distance_to(_press_pos) >= DRAG_THRESHOLD:
+				_dragged = true
+			if _dragged:
+				_show_box(Rect2(_press_pos, Vector2.ZERO).expand(event.position))
 		elif event.button_mask & (MOUSE_BUTTON_MASK_LEFT | MOUSE_BUTTON_MASK_RIGHT) and not _press_army:
 			var rel: Vector2 = event.relative
 			if not _dragged:
