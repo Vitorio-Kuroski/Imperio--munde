@@ -316,7 +316,8 @@ func revocable(receiver: String, giver: String) -> Array:
 	var out := []
 	var cul := str(map.countries.get(giver, {}).get("primary_culture", ""))
 	for p in map.provinces_of(receiver):           # não nas províncias da cultura principal de quem entrega
-		if giver in p.get("cores", []) and str(p.get("culture", "")) != cul:
+		# nem onde quem recebe não tem o próprio núcleo (wiki Core#Losing cores: contra a perda pela criação hostil)
+		if giver in p.get("cores", []) and str(p.get("culture", "")) != cul and receiver in p.get("cores", []):
 			out.append(int(p["id"]))
 	return out
 

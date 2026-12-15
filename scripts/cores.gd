@@ -103,8 +103,31 @@ func cost(tag: String, pid: int) -> int:
 	var half := 1.0                    # num território o núcleo é territorial e custa a metade
 	if states and not states.is_state(tag, states.area_of(p)):
 		half = 0.5
+	# a eficiência administrativa e o território multiplicam depois dos modificadores somados (wiki Core)
+	var eff := clampf(admin_efficiency(tag), 0.0, 0.9)
 	return maxi(1, floori(_d("PS_MAKE_PROVINCE_CORE", 10.0) * minf(DEV_CAP, float(p["development"])) \
-			* maxf(1.0 - MAX_DISCOUNT, 1.0 + mod) * half + 0.001))
+			* maxf(1.0 - MAX_DISCOUNT, 1.0 + mod) * (1.0 - eff) * half + 0.001))
+
+
+## Eficiência administrativa: Σ administrative_efficiency das tecnologias adm pesquisadas + efeitos.
+func admin_efficiency(tag: String) -> float:
+	var lvl := TechWindow.level_of(map, tag, "adm", power)
+	var s := 0.0
+	var techs: Array = map.technologies.get("adm", [])
+	for i in mini(lvl + 1, techs.size()):
+		s += float(techs[i].get("modifiers", {}).get("administrative_efficiency", 0.0))
+	return s + power.modifier(tag, "administrative_efficiency")
+
+
+## Alcance colonial (= alcance dos núcleos pelo mar, wiki Core#Range): Σ `range` das tecnologias dip pesquisadas
+## × (1 + `range` das ideias, conselheiro navegador...), em px do mapa (APROXIMAÇÃO da unidade de distância do motor).
+func colonial_range(tag: String) -> float:
+	var lvl := TechWindow.level_of(map, tag, "dip", power)
+	var s := 0.0
+	var techs: Array = map.technologies.get("dip", [])
+	for i in mini(lvl + 1, techs.size()):
+		s += float(techs[i].get("modifiers", {}).get("range", 0.0))
+	return s * maxf(0.0, 1.0 + power.modifier(tag, "range"))
 
 
 ## Núcleo territorial num estado → pleno, na hora, pela outra metade do custo.
@@ -163,29 +186,138 @@ func _halted(tag: String, pid: int) -> String:
 	return ""
 
 
-## Ligação para criar o núcleo: vizinha (por terra ou estreito) de província nossa, de um súdito ou com núcleo nosso; pelo
-## mar, se ela e alguma província nossa com núcleo são costeiras; o imperador pode em todo o Sacro Império.
-## APROXIMAÇÃO: o alcance colonial (dos núcleos pelo mar) não existe no jogo.
+## Ligação para criar o núcleo (wiki Core#Range):
+##  - ligada por terra (e estreitos) à capital por províncias próprias e controladas;
+##  - vizinha de uma província com núcleo nosso (de qualquer dono);
+##  - vizinha de uma província de súdito com núcleo dele, se não for ultramar (APROXIMAÇÃO: no mesmo continente da
+##    capital);
+##  - ligada por províncias próprias a uma costeira que está no alcance colonial (`colonial_range`) de uma costeira
+##    própria, controlada e com núcleo (a costeira dela mesma conta);
+##  - o imperador pode em todo o Sacro Império.
 func _reachable(tag: String, pid: int) -> bool:
 	var p: Dictionary = map.provinces[pid]
 	if bool(p.get("hre", false)) and map.emperor == tag:
 		return true
-	var ours := {tag: true}
+	if _connected(tag).has(pid):
+		return true
+	var near := _near(pid)
+	var cap := int(map.countries.get(tag, {}).get("capital", -1))
+	var cont := str(map.provinces[cap].get("continent", "")) if cap >= 0 else ""
+	var subs := {}
 	if diplomacy:
 		for sv in diplomacy.subjects(tag):
-			ours[str(sv[0])] = true
-	var near: Array = p.get("neighbors", [])
-	if power.espionage:
-		near = near + power.espionage._straits().get(pid, [])
+			subs[str(sv[0])] = true
 	for n in near:
 		var q: Dictionary = map.provinces[int(n)]
-		if not q.get("sea", false) and (ours.has(str(q.get("owner", ""))) or tag in q.get("cores", [])):
+		if q.get("sea", false):
+			continue
+		if is_core(tag, int(n)) or tag in q.get("cores", []):
 			return true
-	if bool(p.get("coastal", false)):
-		for q in map.provinces_of(tag):
-			if int(q["id"]) != pid and bool(q.get("coastal", false)) and is_core(tag, int(q["id"])):
+		var o := str(q.get("owner", ""))
+		if subs.has(o) and is_core(o, int(n)) and str(p.get("continent", "")) == cont:
+			return true
+	# pelo mar: as costeiras da parte própria ligada a ela, no alcance de uma costeira própria, controlada e com núcleo
+	var rng := colonial_range(tag)
+	var comp := _owned_component(tag, pid)
+	var bases := []
+	for q in map.provinces_of(tag):
+		var qid := int(q["id"])
+		if bool(q.get("coastal", false)) and is_core(tag, qid) and (war == null or war.controller_of(qid) == tag):
+			bases.append(map.province_center(qid))
+	for c in comp:
+		if not bool(map.provinces[c].get("coastal", false)):
+			continue
+		var cc := map.province_center(c)
+		for b in bases:
+			if map.wrap_distance(cc, b) <= rng:
 				return true
 	return false
+
+
+func _near(pid: int) -> Array:
+	var near: Array = map.provinces[pid].get("neighbors", [])
+	if power.espionage:
+		near = near + power.espionage._straits().get(pid, [])
+	return near
+
+
+var _conn := {}                       # tag -> {pid: true} ligadas à capital
+var _conn_key := {}
+
+
+## Províncias próprias e controladas ligadas por terra (e estreitos) à capital, em cache até mudar o dia ou os donos.
+func _connected(tag: String) -> Dictionary:
+	var key := "%d|%d|%d" % [map.owner_version, clock.day, clock.month]
+	if _conn_key.get(tag, "") == key:
+		return _conn[tag]
+	var out := {}
+	var cap := int(map.countries.get(tag, {}).get("capital", -1))
+	if cap >= 0 and str(map.provinces[cap].get("owner", "")) == tag:
+		var todo := [cap]
+		out[cap] = true
+		while not todo.is_empty():
+			var c: int = todo.pop_back()
+			for n in _near(c):
+				var q: Dictionary = map.provinces[int(n)]
+				if out.has(int(n)) or q.get("sea", false) or str(q.get("owner", "")) != tag:
+					continue
+				if war and war.controller_of(int(n)) != tag:
+					continue
+				out[int(n)] = true
+				todo.append(int(n))
+	_conn[tag] = out
+	_conn_key[tag] = key
+	return out
+
+
+## A parte de terras próprias (por terra e estreitos) que contém `pid`.
+func _owned_component(tag: String, pid: int) -> Array:
+	var seen := {pid: true}
+	var todo := [pid]
+	while not todo.is_empty() and seen.size() < 400:
+		var c: int = todo.pop_back()
+		for n in _near(c):
+			var q: Dictionary = map.provinces[int(n)]
+			if not seen.has(int(n)) and not q.get("sea", false) and str(q.get("owner", "")) == tag:
+				seen[int(n)] = true
+				todo.append(int(n))
+	return seen.keys()
+
+
+# ------------------------------------------------------------------ abandonar núcleo
+## Abandonar o núcleo numa província de outro dono (abandon_core_button; ABANDON_CORE_*): custa
+## ABANDON_CORE_PRESTIGE (−10) de prestígio.
+func why_not_abandon(tag: String, pid: int) -> String:
+	var p: Dictionary = map.provinces[pid]
+	if not (tag in p.get("cores", [])):
+		return "?"
+	if str(p.get("owner", "")) == tag:
+		return Loc.t("ABANDON_CORE_OWNER", "Não dá para abandonar o núcleo numa província sua.")
+	return ""
+
+
+func abandon_tooltip(tag: String, pid: int) -> String:
+	var t := Loc.rich("ABANDON_CORE_TITLE", {}, "Abandonar núcleo") + "\n" + Loc.rich("ABANDON_CORE_COST",
+			{"COST": str(absi(int(_d("ABANDON_CORE_PRESTIGE", -10.0))))}, "Custa %d de prestígio." % absi(int(_d("ABANDON_CORE_PRESTIGE", -10.0))))
+	var why := why_not_abandon(tag, pid)
+	if why != "" and why != "?":
+		t += "\n§R" + why + "§!"
+	return t
+
+
+func abandon(tag: String, pid: int) -> bool:
+	if why_not_abandon(tag, pid) != "":
+		return false
+	var p: Dictionary = map.provinces[pid]
+	p["cores"] = (p["cores"] as Array).filter(func(x): return x != tag)
+	since.erase("%d|%s" % [pid, tag])
+	if power.prestige:
+		power.prestige.add(tag, _d("ABANDON_CORE_PRESTIGE", -10.0))
+	map.owner_version += 1
+	_held_version = -1
+	if tag == power.player:
+		changed.emit(pid)
+	return true
 
 
 ## Motivo de não poder criar o núcleo ("" = pode).
