@@ -209,6 +209,14 @@ func _refresh_floating() -> void:
 		b.tooltip_text = it[3]
 		if num:
 			num.text = it[2]
+			# a caixa do .gui tem 50 px (maxWidth) com format = centre: o número fica no meio do botão
+			num.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			num.size.x = 50.0
+			# na altura: no print do EU4 do usuário os algarismos vão de ~15 a ~5 px acima da borda de baixo; a vic_18
+			# daqui desenha ~5 px mais baixo que a do EU4 na mesma caixa (medido), então a caixa sobe 5 px
+			if not num.has_meta("y0"):
+				num.set_meta("y0", num.position.y)
+			num.position.y = float(num.get_meta("y0")) - 5.0
 		var key := "f%d" % i
 		if _float_conn.get(key, "") != it[0]:
 			for cn in b.pressed.get_connections():
