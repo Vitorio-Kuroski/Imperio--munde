@@ -255,10 +255,9 @@ func _yes(v: Variant) -> bool:
 
 ## Coisas que o jogo ainda não tem (flags, missões, eventos...): sempre falsas.
 const ALWAYS_FALSE := ["mission_completed", "has_ruler_flag", "is_excommunicated", "is_defender_of_faith",
-		"is_hegemon", "trade_embargo_by", "trade_league_embargoed_by", "is_trade_league_leader", "is_league_leader",
-		"is_in_league_war", "is_league_enemy", "is_colonial_nation_of", "has_privateers",
+		"is_hegemon", "trade_embargo_by", "trade_league_embargoed_by", "is_trade_league_leader", "is_colonial_nation_of", "has_privateers",
 		"has_spawned_supported_rebels", "is_revolution_target",
-		"hre_religion_treaty", "crusade_target", "is_religion_reformed",
+		"crusade_target", "is_religion_reformed",
 		"invasion_nation", "colony_claim", "cb_on_government_enemies"]
 var unknown := {}                 # condições que o jogo não conhece (para depurar): chave -> vezes
 var root_pid := -1                # ROOT é uma província (spawn_chance dos rebeldes): "religion = ROOT" etc.
@@ -458,7 +457,7 @@ func _cond(k: String, v: Variant, scope: Dictionary, root: String, from: String)
 			return o != "" and discovery.knows(o, pid)
 		"is_female", "ruler_age", "num_of_allies", "num_of_royal_marriages", "num_of_merchants", \
 				"manpower_percentage", "crown_land_share", "colony", "num_of_colonists", "secondary_religion", \
-				"has_secondary_religion", "is_incident_active", "papacy_active", "hre_leagues_enabled", \
+				"has_secondary_religion", "is_incident_active", "papacy_active", \
 				"num_of_trade_embargos", "has_divert_trade", "has_send_officers", "has_subsidize_armies":
 			if tag == "":
 				return null
@@ -503,8 +502,6 @@ func _cond(k: String, v: Variant, scope: Dictionary, root: String, from: String)
 					return false
 				"papacy_active":       # o papado existe enquanto o Estado Papal tem terras (APROXIMAÇÃO)
 					return (not map.provinces_of("PAP").is_empty()) == _yes(v)
-				"hre_leagues_enabled":  # ligas do Sacro Império: não existem no jogo
-					return not _yes(v)
 			return null
 	# área/região/super-região/continente como escopo (normandy_area = { type = all owned_by = ROOT }):
 	# as províncias dela; `type = all` = todas valem, sem `type` (ou any) = alguma vale (wiki do EU4: Scopes)
@@ -1120,6 +1117,33 @@ func _country_cond(k: String, v: Variant, tag: String, root: String, from: Strin
 			return s.is_valid_int() and int(s) < map.provinces.size() and map.provinces[int(s)]["owner"] == tag
 		"capital":
 			return s.is_valid_int() and int(c.get("capital", -1)) == int(s)
+		# ligas e fé do Sacro Império (HRE, passo 6)
+		"hre_religion":
+			return hre != null and hre.religion == _rel_of(str(v), root, from)
+		"hre_heretic_religion":
+			return hre != null and hre.heretic_religion == _rel_of(str(v), root, from)
+		"hre_leagues_enabled":
+			return (hre != null and hre.leagues_enabled) == _yes(v)
+		"hre_religion_locked":
+			return (hre != null and hre.locked) == _yes(v)
+		"hre_religion_treaty":
+			return (hre != null and hre.treaty) == _yes(v)
+		"is_league_leader":
+			var ll := hre.league_of(tag) if hre else ""
+			return (ll != "" and hre.league_leader(ll) == tag) == _yes(v)
+		"is_in_league_war":
+			var lw: bool = hre != null and hre.league_war >= 0 and war != null and war.wars.has(hre.league_war) \
+					and (tag in war.wars[hre.league_war]["attackers"] or tag in war.wars[hre.league_war]["defenders"])
+			return lw == _yes(v)
+		"is_league_enemy":
+			return hre != null and hre.is_league_enemy(tag, _country(str(v), root, from))
+		"is_league_friend":
+			var o2 := _country(str(v), root, from)
+			return hre != null and hre.league_of(tag) != "" and hre.league_of(tag) == hre.league_of(o2)
+		"active_imperial_incident":
+			if hre == null:
+				return false
+			return (not hre.incident.is_empty()) if str(v) == "any" else str(hre.incident.get("key", "")) == str(v)
 		"hre_reform_passed":
 			return hre != null and hre.is_passed(str(v))
 		"is_imperial_ban_allowed":
@@ -1485,3 +1509,11 @@ func _current_age() -> String:
 			bs = st
 			best = id
 	return best
+
+
+## Religião de um valor de condição: ROOT/FROM/tag = a religião do país, senão o próprio id.
+func _rel_of(v: String, root: String, from: String) -> String:
+	var t := _country(v, root, from)
+	if t != "" and map.countries.has(t):
+		return str(map.countries[t].get("religion", ""))
+	return v

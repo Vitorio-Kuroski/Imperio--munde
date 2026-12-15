@@ -25,10 +25,10 @@ signal message(text: String)
 ## Fora da guerra das ligas (o print do EU4 do usuário): só o fundo hre_bg, sem as colunas das ligas (hre_bg_extended,
 ## join_*_league_button, hre_league/hre_heretic_league, os ícones de religião dos lados) e sem o ícone de paz/guerra;
 ## a caixa ao lado da autoridade mostra "Dominant Faith" com a cruz (hre_religion_icon_2).
-const HIDE := ["join_league_button", "join_heretic_league_button", "hre_heretic_religion_icon", "hre_religion_icon",
-		"hre_official_religion_icon", "hre_league", "hre_heretic_league", "feature_window", "incident_label",
-		"incident_options", "past_incidents_label", "previous_incidents_container", "permanent_diet_location",
-		"hre_status_icon", "hre_bg_extended", "hre_war_peace_icon"]
+const HIDE := ["hre_official_religion_icon", "feature_window", "permanent_diet_location", "hre_war_peace_icon"]
+## Só com as ligas religiosas (o print do EU4 da guerra das ligas): fundo largo e as duas colunas.
+const LEAGUE_NODES := ["hre_bg_extended", "join_league_button", "join_heretic_league_button", "hre_religion_icon",
+		"hre_heretic_religion_icon", "hre_league", "hre_heretic_league", "hre_status_icon"]
 
 var gui: Eu4Gui
 var map: MapView
@@ -76,6 +76,14 @@ func setup(g: Eu4Gui, m: MapView, h: HRE, d: Diplomacy) -> bool:
 		message.emit(Loc.s("%d províncias acrescentadas ao Império", "%d provinces added to the Empire") % n)
 		refresh())
 	_btn("vote_button", func(): _open_vote())
+	_btn("join_league_button", func():
+		var r := hre.join_league(player, hre.religion)
+		message.emit(r if r != "" else Loc.s("Entramos na liga", "We joined the league"))
+		refresh())
+	_btn("join_heretic_league_button", func():
+		var r := hre.join_league(player, hre.heretic_religion)
+		message.emit(r if r != "" else Loc.s("Entramos na liga", "We joined the league"))
+		refresh())
 	var dis := _n("dismantel_button") as BaseButton
 	if dis:
 		Eu4Gui.set_enabled(dis, false)
@@ -185,16 +193,18 @@ func refresh() -> void:
 	if ia:
 		ia.tooltip_text = desc
 		ia.mouse_filter = Control.MOUSE_FILTER_PASS
-	var rname := Loc.t(HRE.OFFICIAL_RELIGION, str(map.religions.get(HRE.OFFICIAL_RELIGION, {}).get("name", "")))
+	var rname := Loc.t(hre.religion, str(map.religions.get(hre.religion, {}).get("name", "")))
 	_txt("dominantfaith_label", Loc.t("HRE_DOMINANTFAITH", "Fé dominante"), rname)
 	var ri := _n("hre_religion_icon_2") as Eu4Gui.Icon
 	if ri:
-		ri.set_religion(map.religions.get(HRE.OFFICIAL_RELIGION, {}))
+		ri.set_religion(map.religions.get(hre.religion, {}))
 		ri.tooltip_text = rname
 		ri.mouse_filter = Control.MOUSE_FILTER_PASS
 	_electors()
 	_reforms()
 	_members()
+	_leagues()
+	_incidents()
 	var me_in := hre.is_member(player)
 	var jb := _n("join_button") as BaseButton
 	var lb := _n("leave_button") as BaseButton
@@ -380,6 +390,131 @@ func _fill(list_name: String, grid_window: String, tags: Array) -> void:
 		var eo := e.find_child("elector_outliner", true, false)
 		if eo:
 			eo.visible = diplomacy.is_elector(t)
+
+
+# ------------------------------------------------------------------ ligas e incidentes (passo 6)
+func _leagues() -> void:
+	var on := hre.leagues_enabled
+	for n in LEAGUE_NODES:
+		var c := _n(n)
+		if c:
+			c.visible = on
+	var bg := _n("hre_bg")
+	if bg:
+		bg.visible = not on
+	if not on:
+		return
+	var ri := _n("hre_religion_icon") as Eu4Gui.Icon
+	if ri:
+		ri.set_religion(map.religions.get(hre.religion, {}))
+	var hi := _n("hre_heretic_religion_icon") as Eu4Gui.Icon
+	if hi:
+		hi.set_religion(map.religions.get(hre.heretic_religion, {}))
+	for pair in [["join_league_button", hre.religion], ["join_heretic_league_button", hre.heretic_religion]]:
+		var b := _n(pair[0]) as BaseButton
+		if b:
+			var why := hre.why_not_join_league(player, pair[1])
+			Eu4Gui.set_enabled(b, why == "")
+			b.tooltip_text = Loc.s("Entrar na liga (%s)", "Join the league (%s)") % Loc.t(pair[1], pair[1]) + ("\n§R" + why + "§!" if why != "" else "")
+	var st := _n("hre_status_icon")
+	if st:
+		st.tooltip_text = Loc.s("Estado de guerra religiosa", "State of religious war") if hre.league_war >= 0 \
+				else Loc.s("Ligas religiosas formadas", "Religious leagues formed")
+	_fill_league("hre_league", hre.leagues.get(hre.religion, []), hre.league_leader(hre.religion))
+	_fill_league("hre_heretic_league", hre.leagues.get(hre.heretic_religion, []), hre.heretic_leader)
+
+
+func _fill_league(list_name: String, tags: Array, leader: String) -> void:
+	var list := _n(list_name)
+	if list == null:
+		return
+	var rows := gui.fill_list(list, "hre_league_grid", 1)
+	if rows.is_empty():
+		return
+	var holder: Control = rows[0]
+	var g := _grid("gridbox", "hre_league_grid")
+	var ordered := tags.duplicate()
+	if leader in ordered:
+		ordered.erase(leader)
+		ordered.push_front(leader)
+	holder.custom_minimum_size.y = ceili(ordered.size() / float(maxi(1, int(g[2])))) * (g[1] as Vector2).y
+	for i in ordered.size():
+		var t: String = ordered[i]
+		var e := _place(holder, "hre_member", g, i)
+		if e == null:
+			continue
+		var sh := e.find_child("member_shield", true, false) as Eu4Gui.Button2
+		if sh:
+			sh.set_flag(_flag(t))
+			sh.tooltip_text = map.country_name(t) + ("\n" + Loc.s("Líder da liga", "League leader") if t == leader else "")
+			sh.pressed.connect(func(): country_requested.emit(t))
+		for o in ["free_city_outliner", "elector_outliner"]:
+			var x := e.find_child(o, true, false)
+			if x:
+				x.visible = false
+
+
+func _incidents() -> void:
+	var inc: Dictionary = hre.incident
+	var no := _n("no_incidents_label")
+	if no:
+		no.visible = inc.is_empty()
+	_txt("incident_label", hre.incident_name(str(inc.get("key", ""))) if not inc.is_empty() else "")
+	var lbl := _n("incident_label")
+	if lbl:
+		lbl.visible = not inc.is_empty()
+	var box := _n("incident_options")
+	if box:
+		for ch in box.get_children():
+			ch.queue_free()
+	if not inc.is_empty() and box:
+		var key: String = inc["key"]
+		var opts := hre.incident_options(key)
+		var tally := hre.incident_tally()
+		var mine := int(inc["votes"].get(player, -1))
+		for i in opts.size():
+			var o: int = opts[i]
+			var e := gui.build("incident_option_entry")
+			if e == null:
+				continue
+			# a OverlappingElementsBox (format center, spacing 72) vem como HBoxContainer: cada saída ocupa 72 px, centradas
+			e.custom_minimum_size = Vector2(72, 48)
+			if box is BoxContainer:
+				(box as BoxContainer).alignment = BoxContainer.ALIGNMENT_CENTER
+				box.add_theme_constant_override("separation", 0)
+			box.add_child(e)
+			var b := e.find_child("select_button", true, false) as BaseButton
+			if b is Eu4Gui.Button2 and gui.sprites.has("GFX_imperial_diet_incident_%d" % o):     # I, II, III
+				(b as Eu4Gui.Button2).setup(gui, "GFX_imperial_diet_incident_%d" % o)
+			var tip := hre.option_name(key, o) + "\n" + Loc.s("Apoio: %d", "Support: %d") % int(tally.get(o, 0))
+			if b:
+				b.tooltip_text = tip
+				b.pressed.connect(func():
+					hre.support(player, o)
+					refresh())
+			var cb := e.find_child("checkbox", true, false) as Eu4Gui.Button2
+			if cb:
+				cb.set_frame(1 if mine == o else 0)
+				cb.pressed.connect(func():
+					hre.support(player, o)
+					refresh())
+			var sp := e.find_child("support", true, false) as Label
+			if sp:
+				sp.text = str(int(tally.get(o, 0)))
+	var plist := _n("previous_incidents_container")
+	if plist:
+		var rows := gui.fill_list(plist, "hre_previous_incident", hre.past.size())
+		for i in rows.size():
+			var p: Dictionary = hre.past[i]
+			var nm := (rows[i] as Control).find_child("name", true, false) as Label
+			if nm:
+				nm.text = hre.incident_name(str(p["key"]))
+				Eu4Gui.fit_label(nm)
+				nm.tooltip_text = hre.option_name(str(p["key"]), int(p["option"])) if int(p["option"]) >= 0 else Loc.s("Encerrado", "Ended")
+				nm.mouse_filter = Control.MOUSE_FILTER_PASS
+	var pl := _n("past_incidents_label")
+	if pl:
+		pl.visible = true
 
 
 # ------------------------------------------------------------------ voto (hre_vote_box)

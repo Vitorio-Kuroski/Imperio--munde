@@ -263,6 +263,7 @@ func _setup() -> void:
 	hre.setup(map, clock, power, war, diplomacy, cbs)
 	hre.effects = effects
 	hre.succession = succession
+	hre.events = events
 	hre.army = army
 	hre.cbs = cbs
 	war.hre = hre

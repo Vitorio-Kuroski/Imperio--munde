@@ -262,6 +262,16 @@ func mtth_like_factor(block: Array, ev: Dictionary) -> float:
 
 
 ## O jogador escolheu a opção `i` do evento que está na janela.
+## Roda o evento com a opção já escolhida (o incidente imperial decidido pelo imperador).
+func fire_option(id: String, tag: String, opt: int) -> void:
+	var e := event(id)
+	if e.is_empty() or not map.owns_any(tag):
+		return
+	if e.get("immediate") is Array:
+		_run(e["immediate"], tag, -1, tag)
+	_choose({"id": id, "tag": tag, "pid": -1, "from": tag}, opt)
+
+
 func choose(i: int) -> void:
 	if waiting.is_empty():
 		return

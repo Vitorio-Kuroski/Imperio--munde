@@ -494,6 +494,27 @@ func _country_effect(k: String, v: Variant, tag: String, scope: Dictionary, prev
 	var c: Dictionary = map.countries[tag]
 	var n := _num(v)
 	match k:
+		"enable_hre_leagues":
+			if hre and str(v) == "yes":
+				hre.enable_leagues()
+		"join_league":
+			if hre:
+				hre.join_league(tag, str(v))
+		"set_hre_religion":
+			if hre:
+				hre.set_religion(str(v))
+		"set_hre_heretic_religion":
+			if hre:
+				hre.heretic_religion = str(v)
+		"set_hre_religion_locked":
+			if hre:
+				hre.set_locked(str(v) == "yes")
+		"set_hre_religion_treaty":
+			if hre:
+				hre.set_treaty(str(v) == "yes")
+		"set_imperial_incident":
+			if hre:
+				hre.start_incident(str(v))
 		"imperial_ban_allowed":            # on_effect da 1ª reforma imperial (o casus belli do banimento)
 			if hre:
 				hre.ban_allowed = str(v) == "yes"

@@ -168,10 +168,11 @@ func monthly_parts() -> Array:
 				foreign * _d("HRE_FOREIGN_CONTROL_PENALTY", -0.005), "HRE_FOREIGN_CONTROL_IMPACT", {"NUM": str(foreign)}])
 	var her := 0
 	for t in mem:
-		if str(map.countries[t].get("religion", "")) != OFFICIAL_RELIGION:
+		if str(map.countries[t].get("religion", "")) != religion:
 			her += 1
 	if her > 0:
-		out.append([Loc.s("Príncipes de outra religião (%d)", "Heretic princes (%d)") % her, her * _d("HRE_HERETIC_PENALTY", -0.01),
+		out.append([Loc.s("Príncipes de outra religião (%d)", "Heretic princes (%d)") % her,
+				her * _d("HRE_HERETIC_PENALTY", -0.01) * (0.5 if treaty else 1.0),
 				"HRE_HERETIC_IMPACT", {"NUM": str(her)}])
 	var want := int(_d("DESIRED_NUM_OF_ELECTORS", 7.0) + power.modifier(emp, "max_electors"))
 	var el := electors()
@@ -249,6 +250,8 @@ func _on_month() -> void:
 	_ai_demand()
 	_check_free_cities()
 	_ai_princes()
+	_ai_leagues()
+	_incident_month()
 	changed.emit()
 
 
@@ -505,7 +508,7 @@ func why_not_eligible(tag: String) -> String:
 		return "?"
 	if str(c.get("government", "")) != "monarchy":
 		return Loc.s("Não é monarquia", "Not a monarchy")
-	if str(c.get("religion", "")) != OFFICIAL_RELIGION:
+	if (not treaty and str(c.get("religion", "")) != religion) or (treaty and not _christian(tag)):
 		return Loc.s("Não é da religião do Império", "Not of the Empire's religion")
 	if not diplomacy.overlord(tag).is_empty():
 		return Loc.s("Não é independente", "Not independent")
@@ -1066,7 +1069,7 @@ func why_not_grant_elector(emp: String, t: String) -> String:
 		return Loc.s("Cidades livres não podem ser eleitoras", "Free cities cannot be electors")
 	if not diplomacy.overlord(t).is_empty():
 		return Loc.s("É súdito", "Is a subject")
-	if str(map.countries[t].get("religion", "")) != OFFICIAL_RELIGION:
+	if str(map.countries[t].get("religion", "")) != religion and not treaty:
 		return Loc.s("Não é da religião do Império", "Not of the Empire's religion")
 	return ""
 
@@ -1087,7 +1090,7 @@ func grant_elector(emp: String, t: String) -> String:
 func why_not_remove_elector(emp: String, t: String) -> String:
 	if emp != diplomacy.emperor or not diplomacy.is_elector(t):
 		return "?"
-	if str(map.countries[t].get("religion", "")) == OFFICIAL_RELIGION:
+	if str(map.countries[t].get("religion", "")) == religion or treaty:
 		return Loc.s("Só de eleitor herege", "Only from a heretic elector")
 	if electors().size() < int(_d("MIN_NUM_ELECTORS_FOR_REMOVE_ELECTORATE", 2.0)):
 		return Loc.s("Eleitores de menos", "Too few electors")
@@ -1390,7 +1393,7 @@ func invite_acceptance(emp: String, t: String) -> float:
 		s -= 100.0
 	if t == "PAP":
 		s -= 150.0
-	if str(map.countries[t].get("religion", "")) != OFFICIAL_RELIGION:
+	if str(map.countries[t].get("religion", "")) != religion:
 		s -= 80.0
 	if power.mind:
 		s += float({"protective": -30, "rivalry": -80, "hostile": -130, "domineering": -180, "outraged": -1000,
@@ -1415,3 +1418,387 @@ func invite(emp: String, t: String) -> String:
 	map.owner_version += 1
 	changed.emit()
 	return ""
+
+
+# ------------------------------------------------------------------ ligas religiosas (passo 6)
+## Wiki #Religious leagues; eventos de events/ReligiousLeagues.txt (religious_leagues.5 "The Evangelical Union" liga
+## as ligas com enable_hre_leagues) e os gatilhos on_lock_hre_religion / on_change_hre_religion /
+## on_hre_religion_white_peace de common/on_actions.
+##  - Estado: `religion` (fé oficial, católica em 1444), `heretic_religion` (oposição, protestante), `locked`
+##    (fé oficial travada), `treaty` (paz religiosa: qualquer cristão pode ser imperador, o −0,01 por príncipe herege cai
+##    à metade), `leagues_enabled`, `leagues` {religião: [membros]}.
+##  - Efeitos (Eu4Effects): enable_hre_leagues (o imperador lidera a liga da fé oficial), join_league = religião,
+##    set_hre_religion, set_hre_heretic_religion, set_hre_religion_locked, set_hre_religion_treaty.
+##  - Condições (CasusBelli): hre_religion, hre_heretic_religion, hre_leagues_enabled, hre_religion_locked,
+##    hre_religion_treaty, is_league_leader, is_in_league_war, is_league_enemy, is_league_friend.
+##  - Líder da liga herege: o protestante de maior força (regimentos × 0,2 em guerra × 1,5 eleitor — APROXIMAÇÃO do
+##    "military score" do motor); troca só com LEAGUE_LEADER_CHANGE_SCORE_THRESHOLD (1,5) × o atual.
+##  - Entrar (join_league_button / join_heretic_league_button): capital na Europa, cristão, o imperador não sai da sua.
+##    IA: os membros do Império entram na liga da própria religião (APROXIMAÇÃO).
+##  - Guerra das ligas (cb_religious_league, `league_war`): todos os membros entram dos seus lados e ganham
+##    joined_league_war por 100 anos. Fim: atacantes ≥ +50 de placar → a fé herege vira a oficial e travada
+##    (on_change_hre_religion), defensores ≥ +50 → a oficial travada (on_lock_hre_religion), senão (ou 25 anos de guerra)
+##    paz religiosa (on_hre_religion_white_peace) — APROXIMAÇÃO: o EU4 decide pelo termo de paz "supremacia religiosa".
+##    IA: o líder herege declara quando a liga dele tem mais regimentos que a do imperador (APROXIMAÇÃO).
+var religion := OFFICIAL_RELIGION
+var heretic_religion := "protestant"
+var locked := false
+var treaty := false
+var leagues_enabled := false
+var leagues := {}                  # religião -> [membros]
+var heretic_leader := ""
+var league_war := -1
+var league_war_start := 0
+var events: Events                 # main.gd define (gatilhos on_*_hre_religion e o evento do incidente)
+
+
+func league_of(tag: String) -> String:
+	for r in leagues:
+		if tag in leagues[r]:
+			return r
+	return ""
+
+
+func league_leader(rel: String) -> String:
+	if rel == religion:
+		return diplomacy.emperor
+	return heretic_leader
+
+
+func enable_leagues() -> void:
+	if leagues_enabled:
+		return
+	leagues_enabled = true
+	leagues = {religion: [diplomacy.emperor], heretic_religion: []}
+	changed.emit()
+
+
+func why_not_join_league(tag: String, rel: String) -> String:
+	if not leagues_enabled:
+		return Loc.s("As ligas ainda não existem", "The leagues do not exist yet")
+	if tag == diplomacy.emperor:
+		return Loc.s("O imperador lidera a liga da fé oficial", "The Emperor leads the official faith's league")
+	if league_of(tag) != "":
+		return Loc.s("Já está numa liga", "Already in a league")
+	var cap := int(map.countries.get(tag, {}).get("capital", -1))
+	if cap < 0 or not _europe(map.provinces[cap]) or not _christian(tag):
+		return Loc.s("Só países cristãos da Europa", "Only Christian European countries")
+	if league_war >= 0 and war.wars.has(league_war):
+		return Loc.s("Durante a guerra das ligas", "During the league war")
+	return ""
+
+
+func join_league(tag: String, rel: String) -> String:
+	if not leagues_enabled:
+		enable_leagues()
+	var why := why_not_join_league(tag, rel)
+	if why != "":
+		return why
+	var key := religion if rel == religion else heretic_religion
+	if not leagues.has(key):
+		leagues[key] = []
+	leagues[key].append(tag)
+	if key == heretic_religion and heretic_leader == "" and str(map.countries[tag].get("religion", "")) == "protestant":
+		heretic_leader = tag
+	changed.emit()
+	return ""
+
+
+func _league_score(tag: String) -> float:
+	var s := float(army.regiments(tag)) if army else 0.0
+	if war.at_war(tag):
+		s *= 0.2
+	if diplomacy.is_elector(tag):
+		s *= 1.5
+	return s
+
+
+func _update_leader() -> void:
+	var best := heretic_leader
+	var bs := _league_score(best) if best != "" else 0.0
+	for t in leagues.get(heretic_religion, []):
+		if str(map.countries.get(t, {}).get("religion", "")) != "protestant" or not map.owns_any(t):
+			continue
+		var s := _league_score(t)
+		if best == "" or (s > bs * float(Eu4Data.define("NAI", "LEAGUE_LEADER_CHANGE_SCORE_THRESHOLD", 1.5)) and t != best):
+			best = t
+			bs = s
+	heretic_leader = best
+
+
+func is_league_enemy(a: String, b: String) -> bool:
+	var la := league_of(a)
+	var lb := league_of(b)
+	return la != "" and lb != "" and la != lb
+
+
+func set_religion(rel: String) -> void:
+	var old := religion
+	religion = rel
+	if rel == heretic_religion:
+		heretic_religion = old
+	if events:
+		events.on_action("on_change_hre_religion", diplomacy.emperor)
+	power.invalidate_all()
+	changed.emit()
+
+
+func set_locked(v: bool) -> void:
+	locked = v
+	if v:
+		_end_leagues()
+		if events:
+			events.on_action("on_lock_hre_religion", diplomacy.emperor)
+	changed.emit()
+
+
+func set_treaty(v: bool) -> void:
+	treaty = v
+	if v:
+		_end_leagues()
+	changed.emit()
+
+
+func _end_leagues() -> void:
+	leagues_enabled = false
+	leagues = {}
+	heretic_leader = ""
+
+
+## A guerra declarada com cb_religious_league: os membros entram dos seus lados (chamado pelo War.declare).
+func on_league_war(w: Dictionary, a: String, b: String) -> void:
+	league_war = int(w["id"])
+	league_war_start = _today()
+	for t in leagues.get(heretic_religion, []):
+		if map.owns_any(t) and not (t in w["defenders"]):
+			war.join_war(league_war, t, true)
+	for t in leagues.get(religion, []):
+		if map.owns_any(t) and not (t in w["attackers"]):
+			war.join_war(league_war, t, false)
+	if effects:
+		for t in w["attackers"] + w["defenders"]:
+			effects.add_timed_modifier(t, "joined_league_war", 36500)
+	changed.emit()
+
+
+## Fim da guerra das ligas (chamado pelo War.end_war com o placar dos atacantes).
+func on_war_ended(id: int, score: float) -> void:
+	if id != league_war:
+		return
+	league_war = -1
+	if score >= 50.0:
+		set_religion(heretic_religion)
+		set_locked(true)
+	elif score <= -50.0:
+		set_locked(true)
+	else:
+		set_treaty(true)
+		if events:
+			events.on_action("on_hre_religion_white_peace", diplomacy.emperor)
+
+
+func _ai_leagues() -> void:
+	if not leagues_enabled:
+		return
+	for t in map.countries:
+		if t == power.player or not map.owns_any(t) or league_of(t) != "":
+			continue
+		if not is_member(t):          # APROXIMAÇÃO: a IA de fora do Império não entra nas ligas
+			continue
+		var r := str(map.countries[t].get("religion", ""))
+		if r == religion or r == heretic_religion:
+			join_league(t, r)
+	_update_leader()
+	# 25 anos de guerra das ligas = paz religiosa
+	if league_war >= 0 and war.wars.has(league_war) and _today() - league_war_start >= 250000:
+		war.end_war(league_war)
+		return
+	var lead := heretic_leader
+	if lead == "" or lead == power.player or league_war >= 0 or war.at_war(lead):
+		return
+	if cbs and not cbs.available(lead, diplomacy.emperor).has("cb_religious_league"):
+		return
+	var mine := 0
+	var theirs := 0
+	for t in leagues.get(heretic_religion, []):
+		mine += army.regiments(t) if army else 0
+	for t in leagues.get(religion, []):
+		theirs += army.regiments(t) if army else 0
+	if mine > theirs and war.why_not_declare(lead, diplomacy.emperor) == "":
+		war.declare(lead, diplomacy.emperor, "cb_religious_league", "superiority_religious_league")
+
+
+# ------------------------------------------------------------------ incidentes imperiais
+## Wiki #Imperial incidents; common/imperial_incidents (event, default_option, can_stop, 0/1/2 = { factor modifier });
+## NDiplomacy HRE_INCIDENT_*. set_imperial_incident = chave (efeito dos eventos) abre o incidente por
+## HRE_INCIDENT_DAYS_ACTIVE (365) dias; cada membro apoia uma saída (IA: pelos factor/modifier com ROOT = ele +
+## HRE_INCIDENT_AI_EMPEROR_OPINION × opinião do imperador na saída que o imperador prefere ± HRE_INCIDENT_AI_RANDOM_FACTOR;
+## o jogador escolhe na tela); no fim o imperador decide (IA pelos factor com ROOT = ele; o jogador na tela) e o evento
+## do incidente roda com a opção escolhida; o imperador ganha HRE_INCIDENT_MEMBER_SUPPORT_IA (0,2) por príncipe e
+## HRE_INCIDENT_ELECTOR_SUPPORT_IA (1) por eleitor que apoiou a escolhida e perde o mesmo pelos da saída mais apoiada
+## que ficou de fora; picked_wrong_incident_option (−25) / picked_right_incident_option (+10) dos membros. can_stop
+## verdadeiro encerra sem decisão. Os 4 últimos ficam em `past`.
+var incidents := {}                # chave -> árvore
+var incident := {}                 # {key, start, votes {tag: opção}, emperor_pick}
+var past: Array = []               # [{key, option}]
+
+
+func _load_incidents() -> void:
+	if not incidents.is_empty():
+		return
+	for f in Eu4Data.folder("common/imperial_incidents").values():
+		for kv in f:
+			if kv[1] is Array:
+				incidents[kv[0]] = kv[1]
+
+
+func incident_options(key: String) -> Array:
+	var out := []
+	for kv in incidents.get(key, []):
+		if str(kv[0]).is_valid_int():
+			out.append(int(kv[0]))
+	out.sort()
+	return out
+
+
+func start_incident(key: String) -> void:
+	_load_incidents()
+	if not incidents.has(key) or not incident.is_empty():
+		return
+	incident = {"key": key, "start": _today(), "votes": {}, "emperor_pick": -1}
+	notice.emit(Loc.s("Incidente imperial: %s", "Imperial incident: %s") % incident_name(key))
+	changed.emit()
+
+
+func incident_name(key: String) -> String:
+	return Loc.t(key, key)
+
+
+func option_name(key: String, opt: int) -> String:
+	var ev := _incident_event(key)
+	var e: Dictionary = events.event(ev) if events else {}
+	var opts: Array = e.get("options", [])
+	if opt < opts.size():
+		return Loc.t(str(HRE._v(opts[opt], "name")), str(opt))
+	return str(opt)
+
+
+func _incident_event(key: String) -> String:
+	return str(_v(incidents.get(key, []), "event"))
+
+
+func _option_weight(key: String, opt: int, tag: String) -> float:
+	var blk: Array = []
+	for kv in incidents.get(key, []):
+		if str(kv[0]) == str(opt) and kv[1] is Array:
+			blk = kv[1]
+	var f := float(str(_v(blk, "factor"))) if str(_v(blk, "factor")).is_valid_float() else 1.0
+	for kv in blk:
+		if kv[0] == "modifier" and kv[1] is Array and cbs:
+			var cond: Array = (kv[1] as Array).filter(func(x): return x[0] != "factor")
+			if cbs.check(cond, tag, "") == true:
+				f *= float(str(_v(kv[1], "factor")))
+	return f
+
+
+func _pick_for(tag: String) -> int:
+	var key: String = incident["key"]
+	var best := 0
+	var bs := -INF
+	var fav := int(incident.get("emperor_pick", -1))
+	if fav < 0:
+		fav = _emperor_choice()
+	for o in incident_options(key):
+		var s := _option_weight(key, o, tag)
+		if tag != diplomacy.emperor:
+			if o == fav and power.diplo:
+				s += float(power.diplo.opinion(tag, diplomacy.emperor)) * _d("HRE_INCIDENT_AI_EMPEROR_OPINION", 0.05)
+			var r := _d("HRE_INCIDENT_AI_RANDOM_FACTOR", 10.0)
+			s += randf_range(-r, r)
+		if s > bs:
+			bs = s
+			best = o
+	return best
+
+
+func _emperor_choice() -> int:
+	var key: String = incident["key"]
+	var best := int(str(_v(incidents.get(key, []), "default_option"))) if str(_v(incidents.get(key, []), "default_option")).is_valid_int() else 0
+	var bs := -INF
+	for o in incident_options(key):
+		var s := _option_weight(key, o, diplomacy.emperor)
+		if s > bs:
+			bs = s
+			best = o
+	return best
+
+
+func support(tag: String, opt: int) -> void:
+	if incident.is_empty():
+		return
+	incident["votes"][tag] = opt
+	if tag == diplomacy.emperor:
+		incident["emperor_pick"] = opt
+	changed.emit()
+
+
+func incident_tally() -> Dictionary:
+	var t := {}
+	for tag in incident.get("votes", {}):
+		var o := int(incident["votes"][tag])
+		t[o] = int(t.get(o, 0)) + 1
+	return t
+
+
+func _incident_month() -> void:
+	if incident.is_empty():
+		return
+	var key: String = incident["key"]
+	var cs := _b(incidents.get(key, []), "can_stop")
+	if not cs.is_empty() and cbs and cbs.check(cs, diplomacy.emperor, "") == true:
+		past.push_front({"key": key, "option": -1})
+		past = past.slice(0, 4)
+		incident = {}
+		changed.emit()
+		return
+	for t in members():
+		if t != power.player and t != diplomacy.emperor and not incident["votes"].has(t):
+			incident["votes"][t] = _pick_for(t)
+	var days := int(_d("HRE_INCIDENT_DAYS_ACTIVE", 365.0))
+	if _days_between(int(incident["start"]), _today()) < days:
+		return
+	var emp := diplomacy.emperor
+	var pick := int(incident.get("emperor_pick", -1))
+	if pick < 0:
+		pick = _emperor_choice()
+	var t := incident_tally()
+	var top := -1
+	var tn := -1
+	for o in t:
+		if o != pick and int(t[o]) > tn:
+			tn = int(t[o])
+			top = o
+	for tag in incident["votes"]:
+		var o := int(incident["votes"][tag])
+		var w := _d("HRE_INCIDENT_ELECTOR_SUPPORT_IA", 1.0) if diplomacy.is_elector(tag) else _d("HRE_INCIDENT_MEMBER_SUPPORT_IA", 0.2)
+		if o == pick:
+			add_authority(w)
+			if power.diplo:
+				power.diplo._add_timed(tag, emp, "picked_right_incident_option")
+		else:
+			if o == top:
+				add_authority(-w)
+			if power.diplo:
+				power.diplo._add_timed(tag, emp, "picked_wrong_incident_option")
+	past.push_front({"key": key, "option": pick})
+	past = past.slice(0, 4)
+	incident = {}
+	if events:
+		events.fire_option(_incident_event(key), emp, pick)
+	changed.emit()
+
+
+static func _days_between(a: int, b: int) -> int:
+	var da := Time.get_unix_time_from_datetime_dict({"year": a / 10000, "month": (a / 100) % 100, "day": a % 100})
+	var db := Time.get_unix_time_from_datetime_dict({"year": b / 10000, "month": (b / 100) % 100, "day": b % 100})
+	return int((db - da) / 86400)

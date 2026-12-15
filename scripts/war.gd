@@ -295,6 +295,8 @@ func declare(a: String, b: String, cb := "", goal := "", coalition: Array = [], 
 	_next += 1
 	if hre:
 		hre.on_war_declared(w, a, b, cb)
+		if cb == "cb_religious_league":
+			hre.on_league_war(w, a, b)
 	changed.emit()
 	return w
 
@@ -422,7 +424,10 @@ func end_war(id: int) -> void:
 	var w: Dictionary = wars.get(id, {})
 	if w.is_empty():
 		return
+	var final_score := score(w)
 	wars.erase(id)
+	if hre:
+		hre.on_war_ended(id, final_score)
 	_foes_ok = false
 	if w.get("coalition", false) and not w["defenders"].is_empty():
 		# guerra de coalizão: trégua de todos os membros com o alvo (saem da coalizão)
