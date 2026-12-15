@@ -148,12 +148,18 @@ static func fmt(thousands: float) -> String:
 	return "%dk" % roundi(thousands)
 
 
-## Partida nova: o efetivo cheio, já com todos os bônus do país (no `setup` os outros sistemas ainda não existem).
+## Fração do máximo com que cada país começa em 11/11/1444. APROXIMAÇÃO: a regra é do motor (não está no
+## history/countries nem no defines.lua); "metade do máximo" vem da comunidade (r/eu4) e confere com os números do
+## EU4 que o usuário mandou: Suécia 9.505 (50% do nosso máximo = 9.024), Noruega 9.886 (7.532).
+const START_FRACTION := 0.5
+
+
+## Partida nova: START_FRACTION do máximo, já com todos os bônus do país (no `setup` os outros sistemas ainda não existem).
 func fill() -> void:
 	_max.clear()
 	for t in map.countries:
 		if map.owns_any(t):
-			current[t] = max_of(t)
+			current[t] = max_of(t) * START_FRACTION
 
 
 ## Homens que voltam ao efetivo (metade dos que sobravam num exército aniquilado).
