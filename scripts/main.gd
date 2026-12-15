@@ -495,6 +495,9 @@ func _apply_gui_scale() -> void:
 			c.position = Vector2.ZERO
 			c.scale = Vector2(gui_scale, gui_scale)
 			c.size = vp / gui_scale
+	if army_layer:
+		army_layer.ui_scale = gui_scale
+		army_layer.queue_redraw()
 	country_panel.top_margin = 112.0 * gui_scale
 	country_panel.bottom_margin = 240.0 * gui_scale
 
@@ -506,6 +509,10 @@ func _setup_eu4_hud() -> void:
 		return
 	g.res_height = int(gui_design_height)      # layout padrão em qualquer tela
 	eu4_gui = g
+	if army_layer:
+		army_layer.gui = g
+		army_layer.leaders = leaders
+		army_layer.ui_scale = gui_scale
 	eu4_tooltip = Eu4Tooltip.new()
 	add_child(eu4_tooltip)
 	eu4_tooltip.setup(g, func(): return gui_scale)

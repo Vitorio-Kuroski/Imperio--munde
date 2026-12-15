@@ -8,6 +8,13 @@ extends Node2D
 ## com espadas cruzadas sobre a província; cerco com a barra da fase embaixo do marcador; província
 ## ocupada com a bandeira de quem a controla no centro.
 ## Tamanho constante na tela (redesenha quando o zoom muda).
+## Com as telas do EU4 importadas (`gui`), o marcador é o `unit_mapicon` do interface/mapicons.gui, nas posições do .gui:
+## escudo pequeno com a bandeira (GFX_shield_small: bandeira cortada pela máscara de 24 px + moldura de 32, montado uma
+## vez por país, `_shield`), fundo GFX_unit_panel_bg, caixa GFX_unit_panel_relation (quadro 0 seu, 1 aliado/súdito/
+## suserano, 2 neutro, 3 inimigo, 4 rebeldes), tamanho em Arial12 ("18k"), barra de moral GFX_unitpanel_moralebar_on_map
+## em pé (girada 90° como no .gui), estrelas GFX_stars_small_3 com general (APROXIMAÇÃO: 1 estrela até 6 pontos, 2 até
+## 12, 3 acima — a regra é do motor), retirada/exílio/marcha forçada/atrito e, cercando, a extensão do cerco com o
+## ícone e o %. Escala = a da interface (`ui_scale`).
 
 const BOX := Vector2(58, 18)       # na tela
 const FLAG := Vector2(24, 16)
@@ -24,6 +31,12 @@ var _zoom := -1.0
 var _font: Font
 var _rects := {}                   # id -> Rect2 (mapa) do último desenho, para o clique
 var arrow: MoveArrow               # seta de movimento com a textura do EU4 (se importada)
+var gui: Eu4Gui                    # main.gd define (marcador unit_mapicon do EU4)
+var leaders: Leaders               # main.gd define (estrelas do general)
+var ui_scale := 1.0                # escala da interface (main.gui_scale)
+var _shields := {}                 # tag -> ImageTexture do escudo pequeno
+var _arial: Array = []
+const EU4_BOX := Vector2(84, 30)   # área do unit_mapicon usada para empilhar e clicar (px da tela)
 
 
 func setup(m: MapView, a: Army) -> void:
@@ -144,8 +157,8 @@ func _draw() -> void:
 				draw_string(_font, Vector2.ZERO, Loc.s("%d dias", "%d days") % army.eta(sel), HORIZONTAL_ALIGNMENT_LEFT,
 						-1, 14, Color.WHITE)
 			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-	# províncias ocupadas: bandeira de quem controla
-	if war:
+	# províncias ocupadas: bandeira de quem controla (com as listras de ocupação do EU4, não)
+	if war and map.occupation == null:
 		for pid in war.controller:
 			var c := _center(int(pid))
 			var fr := Rect2(c + Vector2(-9, -20) * s, Vector2(18, 12) * s)
@@ -155,9 +168,28 @@ func _draw() -> void:
 			draw_rect(fr.grow(1.0 * s), Color(0.9, 0.2, 0.15))
 			if fl:
 				draw_texture_rect(fl, fr, false)
+	var eu4 := _eu4_ready()
+	if eu4:
+		box = EU4_BOX * ui_scale * s
 	for key in stacks:
 		var list: Array = stacks[key]
 		var base := _pos(list[0]) + Vector2(-box.x * 0.5, 4.0 * s)
+		if eu4:
+			for i in list.size():
+				var a: Dictionary = list[i]
+				var o := base + Vector2(0, (box.y + GAP * s) * i)
+				var r := Rect2(o + Vector2(0, 0), box)
+				if cam and not _seen(views, r):
+					continue
+				_rects[int(a["id"])] = r
+				_mapicon(a, o - Vector2(0, 18.0) * ui_scale * s, s * ui_scale, int(a["id"]) == selected,
+						i == 0 and key >= 0 and siege != null and siege.sieges.has(key), key)
+			if key >= 0 and combat and combat.battles.has(key):
+				var cb := base + Vector2(box.x * 0.5, -10.0 * s)
+				for d in [Vector2(-1, -1), Vector2(1, -1)]:
+					draw_line(cb - d * 7 * s, cb + d * 7 * s, Color(0.05, 0.05, 0.05), 4.0 * s)
+					draw_line(cb - d * 7 * s, cb + d * 7 * s, Color(0.95, 0.85, 0.6), 2.0 * s)
+			continue
 		for i in list.size():
 			var a: Dictionary = list[i]
 			var r := Rect2(base + Vector2(0, (box.y + GAP * s) * i), box)
@@ -176,6 +208,120 @@ func _draw() -> void:
 				for d in [Vector2(-1, -1), Vector2(1, -1)]:
 					draw_line(c - d * 7 * s, c + d * 7 * s, Color(0.05, 0.05, 0.05), 4.0 * s)
 					draw_line(c - d * 7 * s, c + d * 7 * s, Color(0.95, 0.85, 0.6), 2.0 * s)
+
+
+func _eu4_ready() -> bool:
+	return gui != null and gui.sprites.has("GFX_unit_panel_bg") and gui.sprites.has("GFX_unit_panel_relation")
+
+
+## Escudo pequeno do país (bandeira × máscara de 24 px, centrada na moldura de 32), montado uma vez.
+func _shield(tag: String) -> Texture2D:
+	if _shields.has(tag):
+		return _shields[tag]
+	var tex: Texture2D = null
+	var s: Dictionary = gui.sprites.get("GFX_shield_small", {})
+	var over := gui.image(s.get("texture", "")) if not s.is_empty() else null
+	var mask := gui.image(s.get("texture2", "")) if not s.is_empty() else null
+	var fl := map.flag_texture(tag)
+	if over and mask and fl:
+		var fi := fl.get_image()
+		if fi:
+			fi = fi.duplicate()
+			fi.convert(Image.FORMAT_RGBA8)
+			var m := mask.duplicate()
+			m.convert(Image.FORMAT_RGBA8)
+			fi.resize(m.get_width(), m.get_height(), Image.INTERPOLATE_BILINEAR)
+			var out := Image.create(over.get_width(), over.get_height(), false, Image.FORMAT_RGBA8)
+			var off := Vector2i((over.get_width() - m.get_width()) / 2, (over.get_height() - m.get_height()) / 2)
+			for y in m.get_height():
+				for x in m.get_width():
+					var c := fi.get_pixel(x, y)
+					c.a = m.get_pixel(x, y).a
+					out.set_pixel(x + off.x, y + off.y, c)
+			var ov := over.duplicate()
+			ov.convert(Image.FORMAT_RGBA8)
+			out.blend_rect(ov, Rect2i(0, 0, ov.get_width(), ov.get_height()), Vector2i.ZERO)
+			tex = ImageTexture.create_from_image(out)
+	_shields[tag] = tex
+	return tex
+
+
+func _spr(name: String, pos: Vector2, k: float, frame := 0, mod := Color.WHITE) -> void:
+	var t := gui.sprite_frame(name, frame)
+	if t:
+		draw_texture_rect(t, Rect2(pos, Vector2(t.get_width(), t.get_height()) * k), false, mod)
+
+
+## O unit_mapicon do EU4 com origem `o` (px do mapa) e `k` = px do mapa por px do .gui.
+func _mapicon(a: Dictionary, o: Vector2, k: float, sel: bool, sieging: bool, pid: int) -> void:
+	var tag: String = a["tag"]
+	var me: String = army.power.player if army.power else ""
+	var rel := 2
+	if tag == me:
+		rel = 0
+	elif tag == War.REBELS:
+		rel = 4
+	elif war and me != "" and war.hostile(me, tag):
+		rel = 3
+	elif me != "" and army.allowed_owners(me).has(tag):
+		rel = 1
+	var fade := Color(1, 1, 1, 0.6) if a.get("retreat", false) else Color.WHITE
+	if sieging:                       # extensão do cerco por baixo do painel
+		_spr("GFX_seige_panel_extension", o + Vector2(76, 20) * k, k, 0, fade)
+		var st: Dictionary = siege.sieges.get(pid, {})
+		_spr("GFX_icon_breach_small" if int(st.get("breach", 0)) > 0 else "GFX_combat_siege_end_garrison",
+				o + Vector2(75, 24) * k, k, 0, fade)
+		_text(str(roundi(100.0 * siege.phase_progress(pid))) + "%", o + Vector2(108, 29) * k, Vector2(32, 18), k)
+	_spr("GFX_unit_panel_bg", o + Vector2(23, 21) * k, k, 0, fade)
+	_spr("GFX_unit_panel_relation", o + Vector2(19, 27) * k, k, rel, fade)
+	if sel:                           # selecionado: borda dourada (APROXIMAÇÃO do brilho do EU4)
+		draw_rect(Rect2(o + Vector2(19, 27) * k, Vector2(64, 16) * k), Color(1.0, 0.82, 0.3), false, 1.5 * k)
+	_text(Manpower.fmt(army.strength(a)), o + Vector2(24, 29) * k, Vector2(50, 18), k)
+	# moral: a barra de 14 × 8 do .gui girada 90° (em pé), cheia de baixo para cima
+	var bar := gui.sprites.get("GFX_unitpanel_moralebar_on_map", {}) as Dictionary
+	var full := gui.texture(bar.get("texture", "")) if not bar.is_empty() else null
+	var empty := gui.texture(bar.get("texture2", "")) if not bar.is_empty() else null
+	var mx := army.max_morale(tag) if army.power and army.power.state.has(tag) else 1.0
+	var v := clampf(army.morale(a) / maxf(mx, 0.01), 0.0, 1.0)
+	var bp := o + Vector2(75 - 8, 33) * k
+	if empty:
+		draw_set_transform(bp + Vector2(8, 0) * k, PI / 2.0, Vector2(k, k))
+		draw_texture_rect(empty, Rect2(Vector2.ZERO, Vector2(14, 8)), false, fade)
+		if full:
+			draw_texture_rect_region(full, Rect2(Vector2(14.0 * (1.0 - v), 0), Vector2(14.0 * v, 8)),
+					Rect2(Vector2(14.0 * (1.0 - v), 0), Vector2(14.0 * v, 8)), fade)
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	var sh := _shield(tag)
+	if sh:
+		draw_texture_rect(sh, Rect2(o + Vector2(0, 22) * k, Vector2(sh.get_width(), sh.get_height()) * k), false, fade)
+	if leaders:
+		var l := leaders.of_army(int(a["id"]))
+		if not l.is_empty():
+			var p := leaders.pips(l)
+			_spr("GFX_stars_small_3", o + Vector2(28, 18) * k, k, 0 if p <= 6 else (1 if p <= 12 else 2))
+	if a.get("exiled", false):
+		_spr("GFX_unitpanel_exile", o + Vector2(76, 25) * k, k)
+	elif a.get("retreat", false):
+		_spr("GFX_unitpanel_retreat", o + Vector2(76, 25) * k, k)
+	if a.get("force_march", false) and not a["path"].is_empty():
+		_spr("GFX_unitpanel_forced_march", o + Vector2(76, 34) * k, k)
+	if army.power and army.power.state.has(tag) and army.attrition_at(int(a["loc"]), tag) > 0.0:
+		_spr("GFX_unitpanel_attrition", o + Vector2(69, 37) * k, k)
+
+
+func _text(t: String, pos: Vector2, area: Vector2, k: float) -> void:
+	if _arial.is_empty():
+		_arial = gui.font("Arial12")
+		if _arial.is_empty():
+			_arial = [_font, 12, Color.WHITE]
+	var f: Font = _arial[0]
+	var fs := int(_arial[1])
+	var col: Color = _arial[2] if _arial.size() > 2 else Color.WHITE
+	var w := f.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+	var asc := f.get_ascent(fs)
+	draw_set_transform(pos, 0.0, Vector2(k, k))
+	draw_string(f, Vector2((area.x - w) * 0.5, (area.y + asc) * 0.5 - 1.0), t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
 func _counter(a: Dictionary, r: Rect2, s: float, sel: bool) -> void:
