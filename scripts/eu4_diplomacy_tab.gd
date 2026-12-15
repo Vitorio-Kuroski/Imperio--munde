@@ -92,7 +92,14 @@ const ACTIONS := {"improve": ["IMPROVERELATIONTITLE", "Melhorar relações", "GF
 		"break_vassal": ["BREAKVASSALTITLE", "Romper vassalagem", "GFX_diplomacy_action_influence"],
 		"toggle_march": ["DESIGNATEMARCHTITLE", "Designar marca", "GFX_diplomacy_action_influence"],
 		"threaten_war": ["THREATENWARTITLE", "Ameaçar com guerra", "GFX_diplomacy_action_influence"],
-		"enforce_peace": ["ENFORCEPEACETITLE", "Impor a paz", "GFX_diplomacy_action_influence"]}
+		"enforce_peace": ["ENFORCEPEACETITLE", "Impor a paz", "GFX_diplomacy_action_influence"],
+		"send_gift": ["SENDGIFTTITLE", "Enviar presente", "GFX_diplomacy_action_economy"],
+		"give_subsidies": ["WAR_SUBSIDIESTITLE", "Dar subsídios", "GFX_diplomacy_action_economy"],
+		"transfer_trade_power": ["TRANSFER_TRADE_POWERTITLE", "Transferir poder comercial", "GFX_diplomacy_action_economy"],
+		"embargo": ["EMBARGOTITLE", "Embargo", "GFX_diplomacy_action_economy"],
+		"knowledge_sharing": ["KNOWLEDGE_SHARING_TITLE", "Partilha de conhecimento", "GFX_diplomacy_action_economy"],
+		"sell_province": ["SELLPROVTITLE", "Vender província", "GFX_diplomacy_action_economy"],
+		"sell_ships": ["SELLSHIPSTITLE", "Vender navios", "GFX_diplomacy_action_economy"]}
 ## Categorias da lista de ações do EU4, na ordem (chave DIPLOMACYACTION_CATEGORY_<id>, ícone) e as
 ## ações de cada uma (as nossas de DiploActions e, apagadas, as do EU4 que ainda não existem aqui).
 const CATEGORIES := [["alliance", "GFX_diplomacy_action_alliance"], ["influence", "GFX_diplomacy_action_influence"],
@@ -117,7 +124,9 @@ const CATEGORY_OF := {"alliance": "alliance", "break_alliance": "alliance", "joi
 		"favors_for_men": "favors", "favors_for_sailors": "favors", "ask_military_access": "access",
 		"offer_military_access": "access", "revoke_military_access": "access", "ask_fleet_basing": "access",
 		"warn": "influence", "vassalize": "influence", "break_vassal": "influence", "toggle_march": "influence",
-		"threaten_war": "influence", "enforce_peace": "influence"}
+		"threaten_war": "influence", "enforce_peace": "influence", "send_gift": "economy", "give_subsidies": "economy",
+		"transfer_trade_power": "economy", "embargo": "economy", "knowledge_sharing": "economy", "sell_province": "economy",
+		"sell_ships": "economy"}
 ## Ações do EU4 que o jogo ainda não tem: categoria -> [[chave do título, nome em português]].
 const TODO_ACTIONS := {"alliance": [["OFFERCONDOTTIERITITLE", "Oferecer condottieri"]],
 		"influence": [
@@ -125,7 +134,7 @@ const TODO_ACTIONS := {"alliance": [["OFFERCONDOTTIERITITLE", "Oferecer condotti
 		"relation": [],
 		"dynasty": [],
 		"covert": [],
-		"economy": [["embargo", "Embargo"]],
+		"economy": [["STEER_TRADETITLE", "Direcionar comércio"], ["OFFERLOANTITLE", "Oferecer empréstimo"]],
 		"favors": [["TRADE_FAVORS_FOR_HEIR_DIPLO_ACTION", "Pedir parente como herdeiro"]]}
 const GOOD := Color(0.55, 0.9, 0.45)
 const BAD := Color(1.0, 0.42, 0.35)
@@ -1112,6 +1121,13 @@ func _action_row(row: Control, a: String, tag: String, player: String) -> void:
 			name = Loc.t("CANCELMILACCTITLE", "Cancelar acesso militar")
 		if a == "ask_fleet_basing" and dip.access and dip.access.has_fleet(player, tag):
 			name = Loc.t("CANCELNAVALACCTITLE", "Cancelar bases da frota")
+		var ed: EconDiplo = dip.econ_diplo
+		if ed and a == "embargo" and ed.embargoes.has(player + ">" + tag):
+			name = Loc.t("REVOKEEMBARGOTITLE", "Revogar embargo")
+		if ed and a == "transfer_trade_power" and ed.transfers.has(tag + ">" + player):
+			name = Loc.t("CANCEL_TRANSFER_TRADE_POWERTITLE", "Cancelar transferência de poder comercial")
+		if ed and a == "give_subsidies" and ed.subsidies.has(player + ">" + tag):
+			name = Loc.s("Cancelar subsídios", "Cancel Subsidies")
 		if a == "toggle_march" and str(view.diplomacy.overlord(tag)[1] if not view.diplomacy.overlord(tag).is_empty() else "") == "march":
 			name = Loc.t("CANCELMARCHTITLE", "Revogar marca")
 		var btn := row.find_child("button_diploaction", true, false) as BaseButton
@@ -1176,6 +1192,13 @@ func _action_row(row: Control, a: String, tag: String, player: String) -> void:
 						rs = ac2.threaten_reasons(player, tag, tp)
 			if not rs.is_empty() and not (a in ["ask_military_access", "ask_fleet_basing"] and (ac2.has_mil(player, tag) if a == "ask_military_access" else ac2.has_fleet(player, tag))):
 				tip += String.chr(10) + String.chr(10).join(rs.map(func(x): return str(x[0]) + " " + ("%+d" % int(x[1]))))
+		elif dip.econ_diplo and a in ["send_gift", "give_subsidies", "transfer_trade_power", "embargo", "knowledge_sharing", "sell_province", "sell_ships"]:
+			tip += String.chr(10) + Loc.t({"send_gift": "SENDGIFTDESC", "transfer_trade_power": "TRANSFER_TRADE_POWERDESC", "embargo": "",
+					"give_subsidies": "", "knowledge_sharing": "", "sell_province": "", "sell_ships": ""}[a], "")
+			if a == "knowledge_sharing":
+				var ki := dip.econ_diplo.knowledge_inst(player, tag)
+				if ki != "":
+					tip += String.chr(10) + Loc.t(ki, ki)
 		elif dip.access and a == "warn":
 			tip += String.chr(10) + Loc.t("WARNDESC", "")
 		elif dip.access and a == "enforce_peace":
@@ -1247,6 +1270,9 @@ func _action_row(row: Control, a: String, tag: String, player: String) -> void:
 				if a == "white_peace" and not view.peace_requested.get_connections().is_empty():
 					view.peace_requested.emit(tag)      # abre a tela de paz do EU4
 					return
+				if a in ["send_gift", "give_subsidies", "transfer_trade_power", "sell_province", "sell_ships"]:
+					_econ_dialog(a, tag)
+					return
 				if a in ["annex", "abandon_union", "claim_throne"] and _armed != a + tag:
 					_armed = a + tag                    # dois cliques: não dá para desfazer
 					view.message.emit(Loc.s("Clique de novo para confirmar: %s", "Click again to confirm: %s") % name)
@@ -1254,6 +1280,145 @@ func _action_row(row: Control, a: String, tag: String, player: String) -> void:
 				_armed = ""
 				last_message = dip.act(a, player, tag)
 				view.refresh())
+
+
+## Janela das ações econômicas com valor (presente, subsídios, transferir poder comercial, vender província/navios):
+## como os controles deslizantes do EU4, com as razões da IA embaixo. APROXIMAÇÃO: janela própria (o EU4 usa diálogos
+## de countrydiplomacyview.gui que o jogo ainda não monta).
+func _econ_dialog(a: String, tag: String) -> void:
+	var ed: EconDiplo = view.diplo.econ_diplo
+	var player := view.player
+	var name := view.map.country_name(tag)
+	# cancelar não precisa de janela
+	if a == "give_subsidies" and ed.subsidies.has(player + ">" + tag):
+		ed.cancel_subsidy(player, tag)
+		view.message.emit(Loc.s("Subsídios a %s cancelados", "Subsidies to %s cancelled") % name)
+		view.refresh()
+		return
+	if a == "transfer_trade_power" and ed.transfers.has(tag + ">" + player):
+		ed.ask_transfer(player, tag, 0.0)
+		view.message.emit(Loc.t("CANCEL_TRANSFER_TRADE_POWERTITLE", "Transferência cancelada") + ": " + name)
+		view.refresh()
+		return
+	var dlg := ConfirmationDialog.new()
+	dlg.title = Loc.t(ACTIONS[a][0], ACTIONS[a][1]) + " — " + name
+	var box := VBoxContainer.new()
+	box.custom_minimum_size = Vector2(360, 0)
+	dlg.add_child(box)
+	var info := Label.new()
+	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var opt := OptionButton.new()
+	var sp := SpinBox.new()
+	var sp2 := SpinBox.new()
+	var ids := []
+	match a:
+		"send_gift":
+			sp.min_value = 25
+			sp.step = 25
+			sp.max_value = maxf(25.0, floorf(view.economy.money(player) / 25.0) * 25.0)
+			sp.value = 25
+			sp.prefix = Loc.s("Ducados:", "Ducats:")
+			box.add_child(sp)
+		"give_subsidies":
+			var inc := maxf(0.1, float(view.economy.income(player).get("total", 0.0)))
+			sp.min_value = 0.1
+			sp.max_value = maxf(0.1, inc * 0.5)
+			sp.step = maxf(0.01, inc * 0.01)
+			sp.value = maxf(0.1, inc * 0.1)
+			sp.prefix = Loc.s("Por mês:", "Per month:")
+			sp2.min_value = 10
+			sp2.max_value = 400
+			sp2.step = 10
+			sp2.value = 10
+			sp2.prefix = Loc.s("Anos:", "Years:")
+			box.add_child(sp)
+			box.add_child(sp2)
+		"transfer_trade_power":
+			sp.min_value = 10
+			sp.max_value = 100
+			sp.step = 10
+			sp.value = 10
+			sp.suffix = "%"
+			box.add_child(sp)
+		"sell_province":
+			for p in view.map.provinces_of(player):
+				if int(p["id"]) != int(view.map.countries[player].get("capital", -1)):
+					ids.append(int(p["id"]))
+					opt.add_item("%s (%d)" % [p["name"], int(p["development"])])
+			sp.min_value = 0
+			sp.max_value = 2000
+			sp.step = 10
+			sp.prefix = Loc.s("Preço:", "Price:")
+			box.add_child(opt)
+			box.add_child(sp)
+		"sell_ships":
+			for f in view.diplo.econ_diplo.navy.fleets_of(player):
+				ids.append(int(f["id"]))
+				opt.add_item("%s (%d)" % [f["name"], f["ships"].size()])
+			sp.min_value = 0
+			sp.max_value = 1000
+			sp.step = 10
+			sp.prefix = Loc.s("Preço:", "Price:")
+			box.add_child(opt)
+			box.add_child(sp)
+	box.add_child(info)
+	var upd := func():
+		var rs: Array = []
+		var t := ""
+		match a:
+			"send_gift":
+				t = Loc.s("Opinião: +%d por 5 anos", "Opinion: +%d for 5 years") % ed.gift_value(player, tag, sp.value)
+			"give_subsidies":
+				t = Loc.s("Opinião: até +15 (cresce %.1f por ano)", "Opinion: up to +15 (grows %.1f per year)") % (12.0 * sp.value
+						/ maxf(0.1, float(view.economy.income(tag).get("total", 0.0))))
+			"transfer_trade_power":
+				rs = ed.transfer_reasons(player, tag, sp.value / 100.0)
+			"sell_province":
+				if opt.selected >= 0 and opt.selected < ids.size():
+					rs = ed.sell_reasons(player, tag, ids[opt.selected], sp.value)
+			"sell_ships":
+				if opt.selected >= 0 and opt.selected < ids.size():
+					rs = ed.ships_reasons(player, tag, ids[opt.selected], sp.value)
+		if not rs.is_empty():
+			t = "\n".join(rs.map(func(x): return str(x[0]) + " " + ("%+d" % int(x[1])))) + "\n= %+d" % roundi(Access.sum(rs))
+		info.text = t
+	sp.value_changed.connect(func(_v): upd.call())
+	sp2.value_changed.connect(func(_v): upd.call())
+	opt.item_selected.connect(func(_i): upd.call())
+	if a == "sell_province" and not ids.is_empty():
+		opt.selected = 0
+		sp.value = minf(2000.0, ed.province_value(ids[0]))
+	upd.call()
+	dlg.confirmed.connect(func():
+		var msg := ""
+		match a:
+			"send_gift":
+				var w := ed.why_not_gift(player, tag, sp.value)
+				msg = w if w != "" else Loc.s("Presente a %s: %+d de opinião", "Gift to %s: %+d opinion") % [name, ed.gift(player, tag, sp.value)]
+			"give_subsidies":
+				var w2 := ed.why_not_subsidize(player, tag, sp.value)
+				if w2 == "":
+					ed.subsidize(player, tag, sp.value, int(sp2.value))
+				msg = w2 if w2 != "" else Loc.s("Subsídios a %s: %.2f por mês", "Subsidies to %s: %.2f per month") % [name, sp.value]
+			"transfer_trade_power":
+				msg = (Loc.s("%s aceitou transferir %d%%", "%s agreed to transfer %d%%") if ed.ask_transfer(player, tag, sp.value / 100.0)
+						else Loc.s("%s recusou transferir %d%%", "%s refused to transfer %d%%")) % [name, roundi(sp.value)]
+			"sell_province", "sell_ships":
+				if opt.selected >= 0 and opt.selected < ids.size():
+					var id: int = ids[opt.selected]
+					var w3 := ed.why_not_sell(player, tag, id, sp.value) if a == "sell_province" else ed.why_not_sell_ships(player, tag, id, sp.value)
+					var ok := w3 == "" and (ed.sell_province(player, tag, id, sp.value) if a == "sell_province" else ed.sell_ships(player, tag, id, sp.value))
+					msg = w3 if w3 != "" else ((Loc.s("%s comprou por %d ducados", "%s bought it for %d ducats") % [name, roundi(sp.value)]) if ok
+							else Loc.s("%s recusou comprar", "%s refused to buy") % name)
+		view.message.emit(msg)
+		view.refresh()
+		dlg.queue_free())
+	dlg.canceled.connect(dlg.queue_free)
+	view.add_child(dlg)
+	var th := Eu4Theme.build(view.map.ui_dir) if view.map.ui_dir != "" else null
+	if th:
+		dlg.theme = th
+	dlg.popup_centered()
 
 
 ## Opinião dos outros países sobre `tag` (os de relação mais forte primeiro).

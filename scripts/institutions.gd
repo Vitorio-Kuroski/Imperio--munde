@@ -167,6 +167,24 @@ func _land_neighbors(pid: int) -> Array:
 	return out
 
 
+## Soma `v` ao progresso de `iid` nas províncias de `tag` na área da capital (partilha de conhecimento do EU4).
+func add_progress_in_capital_area(tag: String, iid: String, v: float) -> void:
+	if not progress.has(iid):
+		return
+	var cap := int(map.countries.get(tag, {}).get("capital", -1))
+	if cap < 0:
+		return
+	var area := str(map.provinces[cap].get("area", ""))
+	var arr: PackedFloat32Array = progress[iid]
+	for p in map.provinces_of(tag):
+		if str(p.get("area", "")) == area:
+			var pid := int(p["id"])
+			arr[pid] = minf(100.0, arr[pid] + v)
+	progress[iid] = arr
+	_stats.erase(iid)
+	_rebuild_front(iid)
+
+
 func _rebuild_front(iid: String) -> void:
 	var f := {}
 	var arr: PackedFloat32Array = progress[iid]

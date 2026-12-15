@@ -27,6 +27,7 @@ var army: Army                    # main.gd define (paz: exércitos voltam para 
 var trust: Trust                  # main.gd define (confiança: chamados atendidos e declarar guerra)
 var favors: Favors                # main.gd define (chamado às armas: aceitar, gastar favores, recusar)
 var access: Access                # main.gd define (avisos: quem avisou o atacante defende o vizinho)
+var econ_diplo: EconDiplo         # main.gd define (transferência de poder comercial impede a guerra)
 var last_refused: Array = []      # [[quem chamou, aliado, é garantia]] que recusaram a defesa no último `sides`
 var _next := 1
 var _start_unix := 0               # data de início do jogo (DAYS_TO_DECLARE_WAR conta a partir dela)
@@ -229,6 +230,8 @@ func why_not_declare(a: String, b: String) -> String:
 		return Loc.s("Não tem províncias", "Has no provinces")
 	if hostile(a, b):
 		return Loc.s("Já estão em guerra", "Already at war")
+	if econ_diplo and (econ_diplo.transfers.has(a + ">" + b) or econ_diplo.transfers.has(b + ">" + a)):
+		return Loc.s("Há transferência de poder comercial entre os dois", "There is a trade power transfer between them")
 	if has_truce(a, b):
 		var t := int(truces[_tkey(a, b)])
 		return Loc.s("Trégua até %s", "Truce until %s") % Loc.date(t / 10000, (t / 100) % 100, t % 100)

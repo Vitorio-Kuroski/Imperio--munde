@@ -54,6 +54,7 @@ var trust := Trust.new()               # confiança entre países
 var favors := Favors.new()             # favores e chamado às armas
 var interests := Interests.new()       # províncias de interesse e atitude escolhida
 var access := Access.new()             # acesso militar, bases da frota, avisos, vassalagem, ameaça, impor a paz
+var econ_diplo := EconDiplo.new()      # presente, subsídios, poder comercial, embargo, conhecimento, vendas
 var declare_ai := DeclareAI.new()       # IA que declara guerra
 var country_maker := CountryMaker.new()   # países criados em jogo (libertar na paz)
 var events := Events.new()            # eventos do EU4 (events/, on_actions)
@@ -649,6 +650,13 @@ func _setup_eu4_hud() -> void:
 	army.access = access
 	navy.access = access
 	war.access = access
+	econ_diplo.setup(map, clock, power, diplomacy)
+	for k in ["war", "army", "navy", "economy", "trade", "prestige", "trust", "institutions", "cbs", "cores", "hre"]:
+		econ_diplo.set(k, get(k))
+	econ_diplo.diplo = diplo
+	diplo.econ_diplo = econ_diplo
+	war.econ_diplo = econ_diplo
+	trade.econ_diplo = econ_diplo
 	liberty.setup(map, clock, power, diplomacy)
 	war_ai.liberty = liberty
 	liberty.diplo = diplo

@@ -155,6 +155,8 @@ func _country_power_mod(tag: String) -> float:
 func trade_efficiency(tag: String) -> float:
 	var lvl := TechWindow.level_of(map, tag, "dip", power)
 	var s := power.modifier(tag, "trade_efficiency")
+	if econ_diplo:
+		s += econ_diplo.efficiency_penalty(tag)
 	if not _tech_eff.is_empty():
 		s += _tech_eff[clampi(lvl, 0, _tech_eff.size() - 1)]
 	return s
@@ -595,7 +597,12 @@ var base_power := {}                   # pid -> poder comercial básico, antes d
 var transfers := {}
 
 
+var econ_diplo: EconDiplo              # main.gd define (embargos e transferências diplomáticas)
+
+
 func _transfer(raw: Array) -> void:
+	if econ_diplo:
+		econ_diplo.apply_trade(raw)
 	if transfers.is_empty() or clock == null:
 		return
 	var now := clock.year * 10000 + clock.month * 100 + clock.day

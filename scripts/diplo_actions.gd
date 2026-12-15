@@ -30,7 +30,8 @@ const ACTIONS := ["improve", "alliance", "royal_marriage", "guarantee", "break_a
 		"grant_free_city", "revoke_free_city", "grant_electorate", "remove_electorate", "imperial_grace",
 		"demand_unlawful", "invite_hre", "curry_favors", "prepare_for_war", "favors_for_trust", "favors_for_gold",
 		"favors_for_men", "favors_for_sailors", "ask_military_access", "offer_military_access", "revoke_military_access",
-		"ask_fleet_basing", "warn", "vassalize", "break_vassal", "toggle_march", "threaten_war", "enforce_peace"]
+		"ask_fleet_basing", "warn", "vassalize", "break_vassal", "toggle_march", "threaten_war", "enforce_peace",
+		"send_gift", "give_subsidies", "transfer_trade_power", "embargo", "knowledge_sharing", "sell_province", "sell_ships"]
 const IMPROVE_BASE := 3.0
 
 var liberty: Liberty                 # main.gd define (apoiar a independência)
@@ -53,6 +54,7 @@ var trust: Trust                   # main.gd define (confiança)
 var favors: Favors                 # main.gd define (favores)
 var interests: Interests           # main.gd define (províncias de interesse)
 var access: Access                 # main.gd define (acesso, avisos, vassalagem, marca, ameaça, impor a paz)
+var econ_diplo: EconDiplo          # main.gd define (presente, subsídios, comércio, embargo, vendas)
 var mind: AIMind                   # main.gd define (atitudes, na aceitação de aliança)
 var navy: Navy                     # main.gd define (força naval, na aceitação de aliança)
 var unions: Unions                  # main.gd define
@@ -119,6 +121,12 @@ func breakdown(a: String, b: String) -> Array:
 			out.append(["opinion_military_access", _mod("opinion_military_access", "opinion", 10)])
 		if access.has_fleet(a, b):
 			out.append(["opinion_fleet_access", _mod("opinion_fleet_access", "opinion", 10)])
+	if econ_diplo:
+		if econ_diplo.embargoes.has(b + ">" + a):
+			out.append(["embargo", _mod("embargo", "opinion", -15)])
+		var tp := maxf(econ_diplo.transfer_part(a, b), econ_diplo.transfer_part(b, a))
+		if tp > 0.0:
+			out.append(["transfers_trade_power", _mod("transfers_trade_power", "opinion", 20) * tp])
 	if espionage:                      # núcleo (−20) ou reivindicação (−10) nossos em terra deles
 		var g := espionage.grudge(a, b)
 		if g != "":
@@ -480,6 +488,17 @@ func _why_not(action: String, actor: String, target: String) -> String:
 			return access.why_not_threaten(actor, target) if access else "?"
 		"enforce_peace":
 			return access.why_not_enforce(actor, target) if access else "?"
+		"send_gift", "give_subsidies", "sell_province", "sell_ships":
+			if econ_diplo == null:
+				return "?"
+			if action == "sell_ships" and (econ_diplo.navy == null or econ_diplo.navy.fleets_of(actor).is_empty()):
+				return Loc.s("Sem frota", "No fleet")
+		"transfer_trade_power":
+			return econ_diplo.why_not_transfer(actor, target) if econ_diplo else "?"
+		"embargo":
+			return econ_diplo.why_not_embargo(actor, target) if econ_diplo else "?"
+		"knowledge_sharing":
+			return econ_diplo.why_not_knowledge(actor, target) if econ_diplo else "?"
 		"favors_for_trust", "favors_for_gold", "favors_for_men", "favors_for_sailors":
 			return favors.why_not_trade(action.trim_prefix("favors_for_"), actor, target) if favors else "?"
 		"claim_throne":
@@ -673,6 +692,12 @@ func act(action: String, actor: String, target: String) -> String:
 			var pn: String = str(map.provinces[pid]["name"]) if pid >= 0 else ""
 			msg = (Loc.s("%s cedeu %s", "%s ceded %s") if access.threaten(actor, target)
 					else Loc.s("%s recusou ceder %s: guerra", "%s refused to cede %s: war")) % [name, pn]
+		"embargo":
+			econ_diplo.toggle_embargo(actor, target)
+			msg = (Loc.t("EMBARGOTITLE", "Embargo") if econ_diplo.embargoes.has(actor + ">" + target) else Loc.t("REVOKEEMBARGOTITLE", "Revogar embargo")) + ": " + name
+		"knowledge_sharing":
+			econ_diplo.share_knowledge(actor, target)
+			msg = Loc.t("KNOWLEDGE_SHARING_TITLE", "Partilha de conhecimento") + ": " + name
 		"enforce_peace":
 			msg = (Loc.clean(Loc.f("ENFORCEPEACEACCEPT_LOG", {"RECIPIENT": name}, "%s aceitou a paz imposta." % name))
 					if access.enforce(actor, target) else Loc.clean(Loc.f("ENFORCEPEACEREJECT_LOG", {"RECIPIENT": name},
