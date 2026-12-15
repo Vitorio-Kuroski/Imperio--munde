@@ -101,6 +101,11 @@ func _process(delta: float) -> void:
 			text = _lazy
 		else:
 			text = c.get_tooltip(c.get_local_mouse_position())
+		if text != "" and c.has_meta("shortcut") and str(c.get_meta("shortcut")) != "ESCAPE":
+			# o EU4 põe "Shortcut: g" (HOTKEY + o shortcut do .gui) depois da primeira linha
+			var i := text.find("\n")
+			var line := Loc.t("HOTKEY", "Atalho:") + " " + str(c.get_meta("shortcut"))
+			text = (text + "\n" + line) if i < 0 else (text.substr(0, i) + "\n" + line + text.substr(i))
 	if c != _owner or text != _text:
 		_owner = c
 		_text = text

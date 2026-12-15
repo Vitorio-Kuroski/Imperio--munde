@@ -109,7 +109,7 @@ func setup(g: Eu4Gui, m: MapView, a: Army) -> bool:
 				_merge_selected()
 			else:
 				army.merge_here(id)
-				refresh(), Loc.t("MERGE_UNITS", "Juntar"))
+				refresh(), Loc.rich("MERGE_UNITS", {}, "Juntar") + "\n--------------\n" + Loc.t("MERGE_UNITS_DRO", ""))
 		for n in ["reorganizebutton"]:
 			var b := _find(_multi, n) as BaseButton
 			if b:
@@ -143,7 +143,7 @@ func setup(g: Eu4Gui, m: MapView, a: Army) -> bool:
 			b.pressed.connect(_recruit.bind(ty))
 			if ic and b.get_parent() == ic.get_parent():     # no .gui o "+" fica fora do lugar
 				b.position = ic.position + Vector2(66, -12)
-	_button(_card, "newunitbutton02", func(): _split(), Loc.t("UNIT_SPLIT", Loc.s("Dividir ao meio", "Split in half")))
+	_button(_card, "newunitbutton02", func(): _split(), Loc.rich("UNIT_SPLIT_HALF", {}, Loc.s("Dividir ao meio", "Split in half")))
 	_button(_card, "disbandbutton", func(): _disband(), Loc.s("Dispensar o exército", "Disband the army"))
 	_button(_main, "attach_unit_button", func():
 		if army.attach(id):
@@ -204,6 +204,32 @@ func setup(g: Eu4Gui, m: MapView, a: Army) -> bool:
 	army.moved.connect(_queue)
 	hide()
 	return true
+
+
+## Atalhos do teclado dos botões (shortcut do .gui: g juntar, s dividir, n general, m marcha forçada, v ir ao
+## cerco, h unir, PAGE_UP/PAGE_DOWN próximo/anterior): aperta o primeiro botão visível e ativo com a tecla.
+## Com vários exércitos, só os da faixa de cima (o EU4 não divide todos de uma vez). Esc fica com o main.
+func _unhandled_key_input(event: InputEvent) -> void:
+	var k := event as InputEventKey
+	if k == null or not k.pressed or k.echo or not visible or k.ctrl_pressed or k.alt_pressed or k.meta_pressed:
+		return
+	if get_viewport().gui_get_focus_owner() is LineEdit:
+		return
+	var name := OS.get_keycode_string(k.keycode).to_lower().replace("_", "").replace(" ", "")
+	var roots: Array = [_multi] if ids.size() > 1 else [_multi, _main, _card]
+	for r in roots:
+		if r == null or not r.visible:
+			continue
+		for b in r.find_children("*", "BaseButton", true, false):
+			var bb := b as BaseButton
+			if not bb.has_meta("shortcut") or not bb.is_visible_in_tree() or bb.disabled:
+				continue
+			var sc := str(bb.get_meta("shortcut")).to_lower().replace("_", "")
+			if sc == "escape" or sc != name:
+				continue
+			bb.pressed.emit()
+			get_viewport().set_input_as_handled()
+			return
 
 
 var _pending := false
@@ -574,7 +600,7 @@ func _setup_card(c: Control) -> void:
 			show_armies(left))
 	var sp := _find(c, "newunitbutton02")
 	if sp is BaseButton:
-		sp.tooltip_text = Loc.t("UNIT_SPLIT", Loc.s("Dividir ao meio", "Split in half"))
+		sp.tooltip_text = Loc.rich("UNIT_SPLIT_HALF", {}, Loc.s("Dividir ao meio", "Split in half"))
 		(sp as BaseButton).pressed.connect(func():
 			var aid := int(c.get_meta("army", -1))
 			if army.armies.has(aid):

@@ -501,6 +501,9 @@ func _element(kind: String, items: Array) -> Control:
 			var tip := str(_val(items, "tooltip", ""))
 			if tip != "":
 				b.tooltip_text = Loc.plain(tip, tip if not tip.contains("_") else "")
+			var sc_key := str(_val(items, "shortcut", ""))
+			if sc_key != "":                 # atalho do teclado (a dica mostra "Shortcut: g", como o EU4)
+				b.set_meta("shortcut", sc_key)
 			c = b
 			_place(c, items, b.custom_minimum_size)
 		"scrollbartype":
