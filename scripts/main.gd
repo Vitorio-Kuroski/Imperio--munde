@@ -1955,7 +1955,11 @@ func _unhandled_input(event: InputEvent) -> void:
 				elif hit >= 0:
 					_press_army = true
 					_select_fleet(-1)
-					_select_army(-1 if hit == selected_army and selected_armies.size() <= 1 else hit)
+					var grp: Array = army_layer.group_of(hit)
+					if grp.size() > 1:     # marcador de vários exércitos: seleciona todos
+						_select_armies(grp)
+					else:
+						_select_army(-1 if hit == selected_army and selected_armies.size() <= 1 else hit)
 				elif event.device != InputEvent.DEVICE_ID_EMULATION and not OS.has_feature("mobile"):
 					_boxing = true         # mouse: arrastar com o botão esquerdo seleciona por área (o mapa não anda com o mouse)
 		elif not _dragged and not _press_army:

@@ -15,6 +15,10 @@ extends Node2D
 ## em pé (girada 90° como no .gui), estrelas GFX_stars_small_3 com general (APROXIMAÇÃO: 1 estrela até 6 pontos, 2 até
 ## 12, 3 acima — a regra é do motor), retirada/exílio/marcha forçada/atrito e, cercando, a extensão do cerco com o
 ## ícone e o %. Escala = a da interface (`ui_scale`).
+## Exércitos parados do mesmo país na mesma província viram um marcador só (como nos prints do EU4): o número é
+## a soma dos selecionados do grupo (senão de todos), e embaixo uma fileira GFX_unit_panel_shields
+## (unitgroup_icon_1..6, um por exército: quadro 4 amarelo selecionado, senão o da relação; o 6º vira "+"
+## com mais de 6). Tocar no grupo seleciona todos (`group_of`).
 
 const BOX := Vector2(58, 18)       # na tela
 const FLAG := Vector2(24, 16)
@@ -31,6 +35,7 @@ var selected_set := {}              # id -> true: vários exércitos selecionado
 var _zoom := -1.0
 var _font: Font
 var _rects := {}                   # id -> Rect2 (mapa) do último desenho, para o clique
+var _groups := {}                  # id -> ids do mesmo marcador (mesmo país parado na mesma província)
 var arrow: MoveArrow               # seta de movimento com a textura do EU4 (se importada)
 var gui: Eu4Gui                    # main.gd define (marcador unit_mapicon do EU4)
 var leaders: Leaders               # main.gd define (estrelas do general)
@@ -67,6 +72,11 @@ func armies_in(r: Rect2) -> Array:
 		if (_rects[id] as Rect2).intersects(r):
 			out.append(id)
 	return out
+
+
+## Os exércitos do marcador de `id` (ele mesmo quando está sozinho).
+func group_of(id: int) -> Array:
+	return _groups.get(id, [id])
 
 
 func _is_sel(id: int) -> bool:
@@ -106,6 +116,7 @@ static func _seen(views: Array[Rect2], r: Rect2) -> bool:
 
 func _draw() -> void:
 	_rects.clear()
+	_groups.clear()
 	if army == null:
 		return
 	var z := maxf(_zoom, 0.01)
@@ -189,14 +200,27 @@ func _draw() -> void:
 		var list: Array = stacks[key]
 		var base := _pos(list[0]) + Vector2(-box.x * 0.5, 4.0 * s)
 		if eu4:
-			for i in list.size():
-				var a: Dictionary = list[i]
+			var groups := []               # um marcador por país (parados na província)
+			var gi := {}
+			for a in list:
+				var gk: String = a["tag"] if key >= 0 else str(a["id"])
+				if not gi.has(gk):
+					gi[gk] = groups.size()
+					groups.append([])
+				groups[gi[gk]].append(a)
+			for i in groups.size():
+				var g: Array = groups[i]
 				var o := base + Vector2(0, (box.y + GAP * s) * i)
 				var r := Rect2(o + Vector2(0, 0), box)
 				if cam and not _seen(views, r):
 					continue
-				_rects[int(a["id"])] = r
-				_mapicon(a, o - Vector2(0, 18.0) * ui_scale * s, s * ui_scale, _is_sel(int(a["id"])),
+				var gids := []
+				for a in g:
+					gids.append(int(a["id"]))
+				for x in gids:
+					_rects[x] = r
+					_groups[x] = gids
+				_mapicon(g, o - Vector2(0, 18.0) * ui_scale * s, s * ui_scale,
 						i == 0 and key >= 0 and siege != null and siege.sieges.has(key), key)
 			if key >= 0 and combat and combat.battles.has(key):
 				var cb := base + Vector2(box.x * 0.5, -10.0 * s)
@@ -267,7 +291,15 @@ func _spr(name: String, pos: Vector2, k: float, frame := 0, mod := Color.WHITE) 
 
 
 ## O unit_mapicon do EU4 com origem `o` (px do mapa) e `k` = px do mapa por px do .gui.
-func _mapicon(a: Dictionary, o: Vector2, k: float, sel: bool, sieging: bool, pid: int) -> void:
+func _mapicon(group: Array, o: Vector2, k: float, sieging: bool, pid: int) -> void:
+	var a: Dictionary = group[0]
+	var shown := []                    # selecionados do grupo, senão todos
+	for x in group:
+		if _is_sel(int(x["id"])):
+			shown.append(x)
+	var sel := not shown.is_empty()
+	if shown.is_empty():
+		shown = group
 	var tag: String = a["tag"]
 	var me: String = army.power.player if army.power else ""
 	var rel := 2
@@ -288,15 +320,22 @@ func _mapicon(a: Dictionary, o: Vector2, k: float, sel: bool, sieging: bool, pid
 		_text(str(roundi(100.0 * siege.phase_progress(pid))) + "%", o + Vector2(108, 29) * k, Vector2(32, 18), k)
 	_spr("GFX_unit_panel_bg", o + Vector2(23, 21) * k, k, 0, fade)
 	_spr("GFX_unit_panel_relation", o + Vector2(19, 27) * k, k, rel, fade)
-	if sel:                           # selecionado: borda dourada (APROXIMAÇÃO do brilho do EU4)
+	if sel and group.size() == 1:     # selecionado sozinho: borda dourada (APROXIMAÇÃO; no grupo, os escudos amarelos)
 		draw_rect(Rect2(o + Vector2(19, 27) * k, Vector2(64, 16) * k), Color(1.0, 0.82, 0.3), false, 1.5 * k)
-	_text(Manpower.fmt(army.strength(a)), o + Vector2(24, 29) * k, Vector2(50, 18), k, 27.0 + 8.0 - 29.0)
+	var men := 0.0
+	var mor := 0.0
+	var nregs := 0
+	for x in shown:
+		men += army.strength(x)
+		mor += army.morale(x) * x["regs"].size()
+		nregs += x["regs"].size()
+	_text(Manpower.fmt(men), o + Vector2(24, 29) * k, Vector2(50, 18), k, 27.0 + 8.0 - 29.0)
 	# moral: a barra de 14 × 8 do .gui girada 90° (em pé), cheia de baixo para cima
 	var bar := gui.sprites.get("GFX_unitpanel_moralebar_on_map", {}) as Dictionary
 	var full := gui.texture(bar.get("texture", "")) if not bar.is_empty() else null
 	var empty := gui.texture(bar.get("texture2", "")) if not bar.is_empty() else null
 	var mx := army.max_morale(tag) if army.power and army.power.state.has(tag) else 1.0
-	var v := clampf(army.morale(a) / maxf(mx, 0.01), 0.0, 1.0)
+	var v := clampf(mor / maxi(nregs, 1) / maxf(mx, 0.01), 0.0, 1.0)
 	var bp := o + Vector2(75 - 8, 33) * k
 	if empty:
 		draw_set_transform(bp + Vector2(8, 0) * k, PI / 2.0, Vector2(k, k))
@@ -308,8 +347,19 @@ func _mapicon(a: Dictionary, o: Vector2, k: float, sel: bool, sieging: bool, pid
 	var sh := _shield(tag)
 	if sh:
 		draw_texture_rect(sh, Rect2(o + Vector2(0, 22) * k, Vector2(sh.get_width(), sh.get_height()) * k), false, fade)
+	if group.size() > 1:               # unitgroup_icon_1..6 (x 26, 34, 42, 50, 58, 65; y 43)
+		var xs := [26, 34, 42, 50, 58, 65]
+		for i in mini(group.size(), 6):
+			var fr := 4 if _is_sel(int(group[i]["id"])) else rel
+			if i == 5 and group.size() > 6:
+				fr = 5
+			_spr("GFX_unit_panel_shields", o + Vector2(xs[i], 43) * k, k, fr, fade)
 	if leaders:
-		var l := leaders.of_army(int(a["id"]))
+		var l := {}
+		for x in shown:                 # o general de mais pontos entre os mostrados
+			var lx := leaders.of_army(int(x["id"]))
+			if not lx.is_empty() and (l.is_empty() or leaders.pips(lx) > leaders.pips(l)):
+				l = lx
 		if not l.is_empty():
 			var p := leaders.pips(l)
 			_spr("GFX_stars_small_3", o + Vector2(28, 18) * k, k, 0 if p <= 6 else (1 if p <= 12 else 2))

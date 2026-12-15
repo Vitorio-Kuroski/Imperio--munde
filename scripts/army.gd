@@ -442,17 +442,26 @@ func split(id: int) -> Dictionary:
 	var a: Dictionary = armies.get(id, {})
 	if a.is_empty() or a["regs"].size() < 2:
 		return {}
+	# Como os prints do EU4 (França em 1444): o novo leva metade arredondada para cima (14 → 7, 7 → 4, 3 → 2);
+	# de cavalaria e artilharia, piso(n × novos ÷ total), a infantaria completa; de cada tipo, os primeiros
+	# da lista (o original fica com os últimos e o nome). APROXIMAÇÃO: regra tirada dos prints, não dos arquivos.
 	var b := _new_army(a["tag"], int(a["loc"]))
+	var total: int = a["regs"].size()
+	var take := ceili(total / 2.0)
+	var want := {}
+	for ty in ["cavalry", "artillery"]:
+		want[ty] = int(floor(float(count(a, ty)) * take / total))
+	want["infantry"] = take - int(want["cavalry"]) - int(want["artillery"])
 	for ty in TYPES:
 		var mine := []
 		for r in a["regs"]:
 			if r["type"] == ty:
 				mine.append(r)
-		for i in mine.size() / 2:
+		for i in mini(int(want[ty]), mine.size()):
 			a["regs"].erase(mine[i])
 			b["regs"].append(mine[i])
-	if b["regs"].is_empty():          # um só tipo com número ímpar: leva pelo menos um
-		b["regs"].append(a["regs"].pop_back())
+	while b["regs"].size() < take and a["regs"].size() > 1:      # pouca infantaria: completa com o que sobrou
+		b["regs"].append(a["regs"].pop_front())
 	moved.emit()
 	_changed(a["tag"])
 	return b
