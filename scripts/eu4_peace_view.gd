@@ -227,10 +227,9 @@ func refresh() -> void:
 		var x := _find(n)
 		if x:
 			x.visible = (n == "terms_accepted") == ok
-			x.tooltip_text = (peace.mind.enthusiasm_text(w, enemy) + "\n" if peace.mind else "") + Loc.s("Aceitariam", "Would accept") if ok else ((peace.mind.enthusiasm_text(w, enemy) + "\n" if peace.mind else "")
-					+ Loc.s("Recusariam: só cedem até %d%%, e nada com menos de 10 de placar",
-					"Would refuse: they only yield up to %d%%, and nothing below 10 war score") % roundi(maxf(0.0, peace.demand_limit(w, player, enemy))) if peace.can_pay(deal) \
-					else Loc.s("Faltam pontos diplomáticos", "Not enough diplomatic power"))
+			# a dica do EU4: razões positivas e negativas da IA (`Peace.acceptance_tooltip`)
+			x.tooltip_text = peace.acceptance_tooltip(deal, player) if peace.can_pay(deal) \
+					else Loc.s("Faltam pontos diplomáticos", "Not enough diplomatic power")
 	var full := peace.is_full_peace(w, player, enemy)
 	var dip := peace.dip_cost(deal)
 	var extra := ""

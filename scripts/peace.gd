@@ -566,8 +566,179 @@ func prestige_gain(deal: Dictionary) -> float:
 	return minf(g, _d("MAX_PEACE_TREATY_PRESTIGE", 100))
 
 
-## O outro lado aceita? `asker` = quem propõe (o jogador), `deal.receiver` = quem ganha os termos.
+## O outro lado aceita? (wiki Warfare#Negotiating peace e a dica do EU4): a IA aceita com pelo menos GOOD_BAD_RATIO (1)
+## razão positiva a mais que negativas (`acceptance_parts`). Com 100% de placar, aceita qualquer termo até 100%.
 func accepts(deal: Dictionary, asker: String) -> bool:
+	var w: Dictionary = war.wars.get(int(deal["war"]), {})
+	if w.is_empty():
+		return false
+	if deal["receiver"] == asker and war.score_for(w, asker) >= 100.0 and cost(deal) <= 100.0:
+		return true
+	return acceptance(deal, asker) >= ACCEPT_THRESHOLD
+
+
+const ACCEPT_THRESHOLD := 1.0
+
+
+func acceptance(deal: Dictionary, asker: String) -> float:
+	var s := 0.0
+	for e in acceptance_parts(deal, asker):
+		s += float(e[1])
+	return s
+
+
+## Razões da IA (o outro lado) para aceitar, como a dica do EU4: [texto, valor].
+##  - Exigência (o jogador recebe): + o placar dele (DIPLO_WAR_SCORE), − o custo (DIPLO_PEACEOFFER_VALUE), −1000 com menos de
+##    10 de placar (DIPLO_WAR_INCONCLUSIVE), − até 100 pelo que passa do placar (DIPLO_HIGH_DEMANDS: excesso ×
+##    100 ÷ PEACE_EXCESSIVE_DEMANDS_THRESHOLD — APROXIMAÇÃO da escala), −1000 acima de 100%, −1000 por província pedida sem
+##    ocupar nenhum forte ligado a ela (DIPLO_WAR_UNOCCUPIED_FORTS; o forte dela ou os vizinhos — APROXIMAÇÃO de "via land").
+##  - Oferta (o jogador dá): + o valor da oferta (DIPLO_PEACE_SCORE), − o placar do outro (DIPLO_WAR_SCORE).
+##  - Paz branca: + o placar de quem propõe.
+##  - Entusiasmo de guerra do outro (negativo = quer continuar; NAI PEACE_*): duração (DIPLO_WAR_TIME_PASSED: nos primeiros
+##    PEACE_TIME_MONTHS (60) meses −(60 − meses) × PEACE_TIME_EARLY_FACTOR (0,75) — o print do EU4 dá −45 no 1º mês),
+##    força das alianças (DIPLO_WAR_FORCE_BALANCE: −(força dele ÷ a nossa − 1) × 100 × PEACE_FORCE_BALANCE_FACTOR —
+##    APROXIMAÇÃO), segurar a própria capital (DIPLO_HOLD_CAPITAL: −PEACE_CAPITAL_FACTOR), força militar
+##    (DIPLO_MILITARY_STRENGTH: −PEACE_MILITARY_STRENGTH_FACTOR × efetivo ÷ máximo × regimentos ÷ limite — APROXIMAÇÃO),
+##    batalhas em curso (DIPLO_WAR_BATTLE_RELUCTANCE: −PEACE_BATTLE_RELUCTANCE × fração dos regimentos em batalha),
+##    cansaço de guerra (DIPLO_WAR_EXHAUSTION: + cansaço × PEACE_WAR_EXHAUSTION_FACTOR + o que passa de 10 ×
+##    PEACE_HIGH_WAR_EXHAUSTION_FACTOR), coalizão atacante (−PEACE_COALITION_FACTOR).
+func acceptance_parts(deal: Dictionary, asker: String) -> Array:
+	var out := []
+	var w: Dictionary = war.wars.get(int(deal["war"]), {})
+	if w.is_empty():
+		return out
+	var c := cost(deal)
+	var other: String = deal["giver"] if deal["receiver"] == asker else deal["receiver"]
+	var sc := war.score_for(w, asker)
+	if c <= 0.0:
+		out.append([Loc.t("DIPLO_WAR_SCORE", "Placar: "), sc])
+	elif deal["receiver"] == asker:
+		out.append([Loc.t("DIPLO_WAR_SCORE", "Placar: "), sc])
+		out.append([Loc.t("DIPLO_PEACEOFFER_VALUE", "Oferta de paz atual: "), -c])
+		if sc < 10.0:
+			out.append([Loc.f("DIPLO_WAR_INCONCLUSIVE", {"VAL": "10"}, "Precisa de 10 de placar para exigir: "), -1000.0])
+		if c > 100.0:
+			out.append([Loc.t("DIPLO_PEACE_SCORE_TOO_HIGH", "Oferta grande demais: "), -1000.0])
+		elif c > sc:
+			# abaixo de PEACE_EXCESSIVE_DEMANDS_THRESHOLD (20) de placar pesa o máximo (o print do EU4: 0% de placar, −100)
+			var th := _ai("PEACE_EXCESSIVE_DEMANDS_THRESHOLD", 20.0)
+			out.append([Loc.t("DIPLO_HIGH_DEMANDS", "Exigências acima do placar: "),
+					-100.0 if sc < th else -minf(100.0, (c - sc) * 100.0 / th)])
+		for pid in deal.get("provinces", []):
+			if not _forts_ok(int(pid), w, asker):
+				out.append([Loc.f("DIPLO_WAR_UNOCCUPIED_FORTS", {"PROV": str(map.provinces[int(pid)]["name"])},
+						"Exigindo %s sem ocupar nenhum forte ligado a ela: " % map.provinces[int(pid)]["name"]), -1000.0])
+	else:
+		out.append([Loc.t("DIPLO_PEACE_SCORE", "Valor da oferta: "), c])
+		out.append([Loc.t("DIPLO_WAR_SCORE", "Placar: "), -war.score_for(w, other)])
+	if other != power.player:
+		out.append_array(_enthusiasm_reasons(w, other))
+	return out
+
+
+## A província pedida tem um forte ocupado por quem pede (o dela, ou um vizinho de quem entrega, se ela não tem forte)?
+func _forts_ok(pid: int, w: Dictionary, asker: String) -> bool:
+	if army == null or army.siege == null:
+		return true
+	var side: Array = w["attackers"] if asker in w["attackers"] else w["defenders"]
+	if army.siege.fort_level(pid) > 0:
+		return war.controller_of(pid) in side
+	# os fortes do lado que entrega a até 2 passos por terra (APROXIMAÇÃO de "ligados a ela via terra")
+	var forts := []
+	var seen := {pid: true}
+	var ring := [pid]
+	for _step in 2:
+		var nxt := []
+		for c0 in ring:
+			for n in map.provinces[c0].get("neighbors", []):
+				var q: Dictionary = map.provinces[int(n)]
+				if seen.has(int(n)) or q.get("sea", false):
+					continue
+				seen[int(n)] = true
+				nxt.append(int(n))
+				if not (str(q.get("owner", "")) in side) and army.siege.fort_level(int(n)) > 0:
+					forts.append(int(n))
+		ring = nxt
+	if forts.is_empty():
+		return true
+	for f in forts:
+		if war.controller_of(f) in side:
+			return true
+	return false
+
+
+func _enthusiasm_reasons(w: Dictionary, tag: String) -> Array:
+	var out := []
+	var mine: Array = w["attackers"] if tag in w["attackers"] else w["defenders"]
+	var them: Array = w["defenders"] if tag in w["attackers"] else w["attackers"]
+	var months := float(war.months_since_start(w))
+	var pt := _ai("PEACE_TIME_MONTHS", 60.0)
+	if months < pt:
+		out.append([Loc.t("DIPLO_WAR_TIME_PASSED", "Duração da guerra: "), -(pt - months) * _ai("PEACE_TIME_EARLY_FACTOR", 0.75)])
+	var us := 0.0
+	var op := 0.0
+	var in_battle := 0
+	var regs := 0
+	for a in army.armies.values():
+		if a["tag"] in mine:
+			us += army.strength(a)
+			if a["tag"] == tag:
+				regs += a["regs"].size()
+				if army.combat and army.combat.in_battle(int(a["id"])):
+					in_battle += a["regs"].size()
+		elif a["tag"] in them:
+			op += army.strength(a)
+	if op > 0.0 and us > 0.0:
+		var fb := -(us / op - 1.0) * 100.0 * _ai("PEACE_FORCE_BALANCE_FACTOR", 0.2)
+		out.append([Loc.t("DIPLO_WAR_FORCE_BALANCE", "Força relativa das alianças: "), clampf(fb, -100.0, 100.0)])
+	var cap := int(map.countries.get(tag, {}).get("capital", -1))
+	if cap >= 0 and war.controller_of(cap) == tag:
+		out.append([Loc.f("DIPLO_HOLD_CAPITAL", {"WHO": map.country_name(tag), "CAPITAL": str(map.provinces[cap]["name"])},
+				"%s segura a capital: " % map.country_name(tag)), -_ai("PEACE_CAPITAL_FACTOR", 5.0)])
+	if army.manpower:
+		var mx := army.manpower.max_of(tag)
+		var fl := army.force_limit(tag)
+		var ms := (army.manpower.of(tag) / mx if mx > 0.0 else 0.0) * (float(army.regiments(tag)) / fl if fl > 0.0 else 0.0)
+		out.append([Loc.f("DIPLO_MILITARY_STRENGTH", {"WHO": Loc.t(tag + "_ADJ", map.country_name(tag))}, "Força militar: "),
+				-_ai("PEACE_MILITARY_STRENGTH_FACTOR", 10.0) * clampf(ms, 0.0, 2.0)])
+	if regs > 0 and in_battle > 0:
+		out.append([Loc.t("DIPLO_WAR_BATTLE_RELUCTANCE", "Batalhas em curso: "),
+				-_ai("PEACE_BATTLE_RELUCTANCE", 60.0) * float(in_battle) / regs])
+	if war_exhaustion:
+		var we := war_exhaustion.of(tag)
+		var v := we * _ai("PEACE_WAR_EXHAUSTION_FACTOR", 1.0) + maxf(0.0, we - _ai("PEACE_HIGH_WAR_EXHAUSTION_THRESHOLD", 10.0)) \
+				* _ai("PEACE_HIGH_WAR_EXHAUSTION_FACTOR", 2.0)
+		if v > 0.0:
+			out.append([Loc.f("DIPLO_WAR_EXHAUSTION", {"WHO": map.country_name(tag)}, "Cansaço de guerra: "), v])
+	if w.get("coalition", false) and tag in w["attackers"]:
+		out.append([Loc.s("Coalizão: ", "Coalition: "), -_d("PEACE_COALITION_FACTOR", 30)])
+	return out
+
+
+## Dica da aceitação como a do EU4: Positive/Negative, GOOD_BAD_RATIO e as razões da mais negativa à mais positiva.
+func acceptance_tooltip(deal: Dictionary, asker: String) -> String:
+	var parts := acceptance_parts(deal, asker)
+	var pos := 0.0
+	var neg := 0.0
+	for e in parts:
+		if float(e[1]) > 0.0:
+			pos += float(e[1])
+		else:
+			neg += float(e[1])
+	var t := Loc.rich("DIPLO_POSITIVE", {"VAL": str(roundi(pos))}, "Positivas: %d" % roundi(pos)) + "\n" \
+			+ Loc.rich("DIPLO_NEGATIVE", {"VAL": str(roundi(neg))}, "Negativas: %d" % roundi(neg)) + "\n\n" \
+			+ Loc.rich("GOOD_BAD_RATIO", {"THRESHOLD": str(int(ACCEPT_THRESHOLD)), "RATIO": str(roundi(pos + neg))},
+			"Precisa de %d razão positiva a mais; tem %d." % [int(ACCEPT_THRESHOLD), roundi(pos + neg)]) + "\n"
+	parts.sort_custom(func(a, b): return float(a[1]) < float(b[1]))
+	for e in parts:
+		if roundi(float(e[1])) == 0:
+			continue
+		t += "\n" + Loc.clean(str(e[0])).strip_edges() + " " + ("§G%+d§!" if float(e[1]) > 0.0 else "§R%d§!") % roundi(float(e[1]))
+	return t
+
+
+## O outro lado aceita? (regra antiga, guardada para referência das IAs) `asker` = quem propõe, `deal.receiver` = quem ganha.
+func accepts_old(deal: Dictionary, asker: String) -> bool:
 	var w: Dictionary = war.wars.get(int(deal["war"]), {})
 	if w.is_empty():
 		return false
