@@ -26,7 +26,9 @@ const ACTIONS := ["improve", "alliance", "royal_marriage", "guarantee", "break_a
 		"declare_war", "white_peace", "join_coalition", "leave_coalition", "build_spy_network", "support_rebels", "fabricate_claim",
 		"slander_merchants", "sabotage_recruitment", "sow_discontent", "sabotage_reputation", "corrupt_officials",
 		"infiltrate_administration", "steal_maps", "justify_trade_conflict", "agitate_for_liberty",
-		"support_independence", "ask_support_independence", "share_maps", "claim_throne", "annex", "abandon_union"]
+		"support_independence", "ask_support_independence", "share_maps", "claim_throne", "annex", "abandon_union",
+		"grant_free_city", "revoke_free_city", "grant_electorate", "remove_electorate", "imperial_grace",
+		"demand_unlawful", "invite_hre"]
 const IMPROVE_BASE := 3.0
 
 var liberty: Liberty                 # main.gd define (apoiar a independência)
@@ -44,6 +46,7 @@ var coalition: Coalition           # main.gd define (entrar/sair de coalizões, 
 var rivals: Rivals                 # main.gd define (opinião rival/enemy, sem aliança entre rivais)
 var prestige: Prestige             # main.gd define (pedir mapas transfere prestígio)
 var espionage: Espionage           # main.gd define (rede de espiões e apoiar rebeldes; os diplomatas são os mesmos)
+var hre: HRE                       # main.gd define (ações do imperador)
 var unions: Unions                  # main.gd define
 var mods := {}                     # opinion_modifiers do EU4
 var timed := {}                    # "A>B" -> {modificador: [valor, meses restantes ou -1]} (opinião de A sobre B)
@@ -370,6 +373,20 @@ func _why_not(action: String, actor: String, target: String) -> String:
 			return unions.why_not_annex(actor, target) if unions else "?"
 		"abandon_union":
 			return unions.why_not_abandon(actor, target) if unions else "?"
+		"grant_free_city":
+			return hre.why_not_free_city(actor, target) if hre else "?"
+		"revoke_free_city":
+			return "" if hre and actor == hre.diplomacy.emperor and hre.is_free_city(target) else "?"
+		"grant_electorate":
+			return hre.why_not_grant_elector(actor, target) if hre else "?"
+		"remove_electorate":
+			return hre.why_not_remove_elector(actor, target) if hre else "?"
+		"imperial_grace":
+			return hre.why_not_grace(actor, target) if hre else "?"
+		"demand_unlawful":
+			return hre.why_not_demand(actor, target) if hre else "?"
+		"invite_hre":
+			return hre.why_not_invite(actor, target) if hre else "?"
 		"agitate_for_liberty":
 			return espionage.why_not_agitate(actor, target) if espionage else "?"
 		"justify_trade_conflict":
@@ -509,6 +526,27 @@ func act(action: String, actor: String, target: String) -> String:
 		"abandon_union":
 			unions.abandon(actor, target)
 			msg = Loc.s("A união com %s foi abandonada", "The union with %s was abandoned") % name
+		"grant_free_city":
+			var r := hre.grant_free_city(actor, target)
+			msg = r if r != "" else Loc.s("%s agora é cidade livre", "%s is now a free city") % name
+		"revoke_free_city":
+			hre.revoke_free_city(actor, target)
+			msg = Loc.s("%s deixou de ser cidade livre", "%s is no longer a free city") % name
+		"grant_electorate":
+			hre.grant_elector(actor, target)
+			msg = Loc.s("%s agora é eleitor", "%s is now an elector") % name
+		"remove_electorate":
+			hre.remove_elector(actor, target)
+			msg = Loc.s("%s perdeu o eleitorado", "%s lost the electorate") % name
+		"imperial_grace":
+			hre.grace(actor, target)
+			msg = Loc.s("Graça imperial concedida a %s", "Imperial grace bestowed on %s") % name
+		"demand_unlawful":
+			hre.demand(target)
+			msg = Loc.s("Exigimos o território ilegal de %s", "We demanded the unlawful territory of %s") % name
+		"invite_hre":
+			var r2 := hre.invite(actor, target)
+			msg = r2 if r2 != "" else Loc.s("%s entrou no Império", "%s joined the Empire") % name
 		"support_rebels":
 			espionage.support(actor, target)
 			msg = Loc.s("Apoiamos os rebeldes em %s", "We supported the rebels in %s") % name

@@ -584,6 +584,7 @@ func _setup_eu4_hud() -> void:
 	unions.ask.connect(_on_ask)
 	succession.unions = unions
 	diplo.unions = unions
+	diplo.hre = hre
 	power.diplo = diplo
 	peace.unions = unions
 	power.subject_mods = SubjectMods.new()

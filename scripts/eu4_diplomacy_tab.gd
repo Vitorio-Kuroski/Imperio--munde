@@ -60,6 +60,13 @@ const ACTIONS := {"improve": ["IMPROVERELATIONTITLE", "Melhorar relações", "GF
 		"share_maps": ["SHAREMAPTITLE", "Pedir mapas", "GFX_diplomacy_action_relation"],
 		"claim_throne": ["CLAIMTITLE", "Reivindicar o trono", "GFX_diplomacy_action_dynasty"],
 		"annex": ["INTEGRATETITLE", "Integrar", "GFX_diplomacy_action_influence"],
+		"grant_free_city": ["GRANTFREECITYTITLE", "Conceder cidade livre", "GFX_diplomacy_action_influence"],
+		"revoke_free_city": ["REMOVE_FREECITY_TITLE", "Revogar cidade livre", "GFX_diplomacy_action_influence"],
+		"grant_electorate": ["GRANTELECTORATETITLE", "Conceder eleitorado", "GFX_diplomacy_action_influence"],
+		"remove_electorate": ["REMOVE_ELECTORATE_TITLE", "Tirar eleitorado", "GFX_diplomacy_action_influence"],
+		"imperial_grace": ["IMPERIALRELATIONSTITLE", "Conceder graça imperial", "GFX_diplomacy_action_relation"],
+		"demand_unlawful": ["DEMANDUNLAWFULTERRITORYTITLE", "Exigir território ilegal", "GFX_diplomacy_action_influence"],
+		"invite_hre": ["INVITETOHRETITLE", "Convidar ao Império", "GFX_diplomacy_action_influence"],
 		"abandon_union": ["ABANDONUNIONTITLE", "Abandonar a união pessoal", "GFX_diplomacy_action_dynasty"]}
 ## Categorias da lista de ações do EU4, na ordem (chave DIPLOMACYACTION_CATEGORY_<id>, ícone) e as
 ## ações de cada uma (as nossas de DiploActions e, apagadas, as do EU4 que ainda não existem aqui).
@@ -76,7 +83,9 @@ const CATEGORY_OF := {"alliance": "alliance", "break_alliance": "alliance", "joi
 		"infiltrate_administration": "covert", "steal_maps": "covert",
 		"justify_trade_conflict": "covert", "agitate_for_liberty": "covert",
 		"support_independence": "alliance", "ask_support_independence": "alliance", "share_maps": "relation",
-		"claim_throne": "dynasty", "annex": "influence", "abandon_union": "dynasty"}
+		"claim_throne": "dynasty", "annex": "influence", "abandon_union": "dynasty",
+		"grant_free_city": "influence", "revoke_free_city": "influence", "grant_electorate": "influence",
+		"remove_electorate": "influence", "imperial_grace": "relation", "demand_unlawful": "influence", "invite_hre": "influence"}
 ## Ações do EU4 que o jogo ainda não tem: categoria -> [[chave do título, nome em português]].
 const TODO_ACTIONS := {"alliance": [["OFFERCONDOTTIERITITLE", "Oferecer condottieri"]],
 		"influence": [["ENFORCEPEACETITLE", "Impor a paz"], ["VASSALTITLE", "Oferecer vassalagem"],
@@ -741,6 +750,25 @@ func _fill_actions(tag: String) -> void:
 				continue
 		if a == "alliance" and tag in view.diplomacy.allies(player):
 			continue
+		if a in ["grant_free_city", "revoke_free_city", "grant_electorate", "remove_electorate", "imperial_grace",
+				"demand_unlawful", "invite_hre"]:     # ações do imperador: só aparecem para o imperador
+			var h: HRE = dip.hre
+			if h == null or player != view.diplomacy.emperor:
+				continue
+			if a == "revoke_free_city" and not h.is_free_city(tag):
+				continue
+			if a == "grant_free_city" and h.is_free_city(tag):
+				continue
+			if a == "remove_electorate" and not view.diplomacy.is_elector(tag):
+				continue
+			if a == "grant_electorate" and view.diplomacy.is_elector(tag):
+				continue
+			if a in ["grant_free_city", "grant_electorate", "imperial_grace", "revoke_free_city", "remove_electorate"] and not h.is_member(tag):
+				continue
+			if a == "invite_hre" and h.is_member(tag):
+				continue
+			if a == "demand_unlawful" and h.unlawful(tag).is_empty():
+				continue
 		if a == "royal_marriage" and tag in view.diplomacy.marriages(player):
 			continue
 		var at_war: bool = dip.war != null and dip.war.hostile(player, tag)

@@ -220,6 +220,8 @@ func _on_month() -> void:
 	_update_votes()
 	_ai_reform()
 	_ai_demand()
+	_check_free_cities()
+	_ai_princes()
 	changed.emit()
 
 
@@ -908,3 +910,481 @@ func _ai_demand() -> void:
 			best = t
 	if best != "":
 		demand(best)
+
+
+# ------------------------------------------------------------------ príncipes (passo 4)
+## Cidades livres (wiki #Free Imperial Cities; NCountry MIN_DEV_FOR_FREE_CITY, MAX_PROVINCES_FOR_FREE_CITY; NDiplomacy
+## MAX_FREE_CITIES + max_free_cities do imperador): conceder (GRANTFREECITYTITLE) a um príncipe independente com 1
+## província de 10+ de desenvolvimento, que não é eleitor, em paz; aceita pela tabela da wiki (`free_city_acceptance`:
+## opinião, reputação ×3, ameaçado +20, amigo/aliado +10, monarquia −50, teocracia −100, república mercante/hostil/
+## súdito/eleitor −1000) > 0 (APROXIMAÇÃO do limite); vira república com a reforma free_city (rompe casamentos), grant_freecity
+## (+25). Revogar (REMOVE_FREECITY_TITLE): −5 de autoridade, removed_our_freecity (−100), vira oligarchy_reform. Perde o
+## posto com 2 províncias ou fora do Império (`_check_free_cities`). IA imperadora completa até o máximo.
+func max_free_cities() -> int:
+	return int(_d("MAX_FREE_CITIES", 12.0) + power.modifier(diplomacy.emperor, "max_free_cities"))
+
+
+func _nc(k: String, def: float) -> float:
+	return float(Eu4Data.define("NCountry", k, def))
+
+
+func why_not_free_city(emp: String, t: String) -> String:
+	if emp != diplomacy.emperor:
+		return Loc.s("Só o imperador", "Emperor only")
+	if not is_member(t) or t == emp:
+		return Loc.s("Não é príncipe do Império", "Not a prince of the Empire")
+	if is_free_city(t):
+		return Loc.s("Já é cidade livre", "Already a free city")
+	if diplomacy.is_elector(t):
+		return Loc.s("Eleitores não podem ser cidades livres", "Electors cannot be free cities")
+	if not diplomacy.overlord(t).is_empty():
+		return Loc.s("É súdito de outro país", "Is a subject of another country")
+	var ps := map.provinces_of(t)
+	if ps.size() > int(_nc("MAX_PROVINCES_FOR_FREE_CITY", 1.0)):
+		return Loc.s("Tem mais de uma província", "Has more than one province")
+	if ps.is_empty() or float(ps[0]["development"]) < _nc("MIN_DEV_FOR_FREE_CITY", 10.0):
+		return Loc.s("Precisa de %d de desenvolvimento", "Needs %d development") % int(_nc("MIN_DEV_FOR_FREE_CITY", 10.0))
+	if war.at_war(t):
+		return Loc.s("Está em guerra", "Is at war")
+	if free_cities().size() >= max_free_cities():
+		return Loc.s("Já há %d cidades livres", "There are already %d free cities") % max_free_cities()
+	return ""
+
+
+func free_city_acceptance(emp: String, t: String) -> float:
+	var s := 0.0
+	var c: Dictionary = map.countries[t]
+	if power.diplo:
+		s += float(power.diplo.opinion(t, emp))
+	s += 3.0 * floorf(power.modifier(t, "diplomatic_reputation"))
+	if power.mind:
+		var att := str(power.mind.attitude(t, emp))
+		if att == "threatened":
+			s += 20.0
+		elif att in ["friendly", "loyal"]:
+			s += 10.0
+		elif att in ["hostile", "outraged"]:
+			s -= 1000.0
+	if emp in diplomacy.allies(t):
+		s += 10.0
+	match str(c.get("government", "")):
+		"monarchy":
+			s -= 50.0
+		"theocracy":
+			s -= 100.0
+	if "merchants_reform" in c.get("reforms", []):
+		s -= 1000.0
+	return s
+
+
+func grant_free_city(emp: String, t: String) -> String:
+	var why := why_not_free_city(emp, t)
+	if why != "":
+		return why
+	if t != power.player and free_city_acceptance(emp, t) <= 0.0:
+		return Loc.s("%s recusou", "%s declined") % map.country_name(t)
+	var c: Dictionary = map.countries[t]
+	c["government"] = "republic"
+	c["reforms"] = ["free_city"]
+	for m in diplomacy.marriages(t).duplicate():
+		diplomacy.remove_relation("royal_marriage", t, m)
+	if power.diplo:
+		power.diplo._add_timed(t, emp, "grant_freecity")
+	power.invalidate_all()
+	changed.emit()
+	return ""
+
+
+func revoke_free_city(emp: String, t: String) -> String:
+	if emp != diplomacy.emperor or not is_free_city(t):
+		return "?"
+	add_authority(-5.0)
+	_lose_free_city(t)
+	if power.diplo:
+		power.diplo._add_timed(t, emp, "removed_our_freecity")
+	changed.emit()
+	return ""
+
+
+func _lose_free_city(t: String) -> void:
+	var c: Dictionary = map.countries[t]
+	c["reforms"] = ["oligarchy_reform"]
+	power.invalidate_all()
+
+
+func _check_free_cities() -> void:
+	for t in map.countries:
+		if is_free_city(t) and map.owns_any(t) and (not is_member(t) or map.provinces_of(t).size() > int(_nc("MAX_PROVINCES_FOR_FREE_CITY", 1.0))):
+			_lose_free_city(t)
+
+
+## Eleitorado (wiki #Grant Electorate / #Remove Electorate): conceder com menos eleitores que o máximo a um príncipe
+## independente da religião oficial, que não é cidade livre (grant_electorate +50, GRANT_ELECTORATE_INFLUENCE);
+## tirar de um eleitor herege, com ao menos MIN_NUM_ELECTORS_FOR_REMOVE_ELECTORATE: −REMOVE_ELECTORATE_INFLUENCE_COST
+## (10) de autoridade, removed_our_electorate (−200) e removed_electorate_same/other_religion dos outros eleitores.
+func max_electors() -> int:
+	return int(_d("DESIRED_NUM_OF_ELECTORS", 7.0) + power.modifier(diplomacy.emperor, "max_electors"))
+
+
+func why_not_grant_elector(emp: String, t: String) -> String:
+	if emp != diplomacy.emperor:
+		return Loc.s("Só o imperador", "Emperor only")
+	if not is_member(t) or t == emp:
+		return Loc.s("Não é príncipe do Império", "Not a prince of the Empire")
+	if diplomacy.is_elector(t):
+		return Loc.s("Já é eleitor", "Already an elector")
+	if electors().size() >= max_electors():
+		return Loc.s("Já há %d eleitores", "There are already %d electors") % max_electors()
+	if is_free_city(t):
+		return Loc.s("Cidades livres não podem ser eleitoras", "Free cities cannot be electors")
+	if not diplomacy.overlord(t).is_empty():
+		return Loc.s("É súdito", "Is a subject")
+	if str(map.countries[t].get("religion", "")) != OFFICIAL_RELIGION:
+		return Loc.s("Não é da religião do Império", "Not of the Empire's religion")
+	return ""
+
+
+func grant_elector(emp: String, t: String) -> String:
+	var why := why_not_grant_elector(emp, t)
+	if why != "":
+		return why
+	map.countries[t]["elector"] = true
+	add_authority(_d("GRANT_ELECTORATE_INFLUENCE", 0.0))
+	if power.diplo:
+		power.diplo._add_timed(t, emp, "grant_electorate")
+	power.invalidate_all()
+	changed.emit()
+	return ""
+
+
+func why_not_remove_elector(emp: String, t: String) -> String:
+	if emp != diplomacy.emperor or not diplomacy.is_elector(t):
+		return "?"
+	if str(map.countries[t].get("religion", "")) == OFFICIAL_RELIGION:
+		return Loc.s("Só de eleitor herege", "Only from a heretic elector")
+	if electors().size() < int(_d("MIN_NUM_ELECTORS_FOR_REMOVE_ELECTORATE", 2.0)):
+		return Loc.s("Eleitores de menos", "Too few electors")
+	if authority < _d("REMOVE_ELECTORATE_INFLUENCE_COST", 10.0):
+		return Loc.s("Precisa de %d de autoridade imperial", "Needs %d imperial authority") % int(_d("REMOVE_ELECTORATE_INFLUENCE_COST", 10.0))
+	return ""
+
+
+func remove_elector(emp: String, t: String) -> String:
+	var why := why_not_remove_elector(emp, t)
+	if why != "":
+		return why
+	map.countries[t]["elector"] = false
+	add_authority(-_d("REMOVE_ELECTORATE_INFLUENCE_COST", 10.0))
+	if power.diplo:
+		power.diplo._add_timed(t, emp, "removed_our_electorate")
+		var rel := str(map.countries[t].get("religion", ""))
+		for e in electors():
+			power.diplo._add_timed(e, emp, "removed_electorate_same_religion" if str(map.countries[e].get("religion", "")) == rel
+					else "removed_electorate_other_religion")
+	votes_of.erase(t)
+	power.invalidate_all()
+	changed.emit()
+	return ""
+
+
+## Graça imperial (IMPERIALRELATIONSTITLE): improved_imperial_relations (+40, 240 meses) a um príncipe, −1 de autoridade.
+func why_not_grace(emp: String, t: String) -> String:
+	if emp != diplomacy.emperor:
+		return Loc.s("Só o imperador", "Emperor only")
+	if not is_member(t) or t == emp:
+		return Loc.s("Não é príncipe do Império", "Not a prince of the Empire")
+	if authority < 1.0:
+		return Loc.s("Precisa de 1 de autoridade imperial", "Needs 1 imperial authority")
+	if power.diplo and power.diplo.timed.get(t + ">" + emp, {}).has("improved_imperial_relations"):
+		return Loc.s("Já recebeu a graça imperial", "Already received imperial grace")
+	return ""
+
+
+func grace(emp: String, t: String) -> String:
+	var why := why_not_grace(emp, t)
+	if why != "":
+		return why
+	add_authority(-1.0)
+	if power.diplo:
+		power.diplo._add_timed(t, emp, "improved_imperial_relations")
+	changed.emit()
+	return ""
+
+
+# ------------------------------------------------------------------ entrar, sair, províncias
+func _christian(tag: String) -> bool:
+	var r := str(map.countries.get(tag, {}).get("religion", ""))
+	return str(map.religions.get(r, {}).get("group", "")) == str(map.religions.get(OFFICIAL_RELIGION, {}).get("group", ""))
+
+
+func _europe(p: Dictionary) -> bool:
+	return str(p.get("continent", "")) == "europe"
+
+
+## A província pode entrar no Império: na Europa, vizinha (por terra, estreito ou mar) de uma província do Império.
+func _touches_hre(pid: int) -> bool:
+	for n in map.provinces[pid].get("neighbors", []):
+		var q: Dictionary = map.provinces[int(n)]
+		if q.get("hre", false):
+			return true
+		if q.get("sea", false):               # mesmo mar
+			for m in q.get("neighbors", []):
+				if int(m) != pid and map.provinces[int(m)].get("hre", false):
+					return true
+	return false
+
+
+## Opinião que o imperador precisa ter para deixar entrar (wiki #Joining the HRE): 100 + desenvolvimento ÷ 2 + o dos
+## súditos (÷ 2, ou inteiro no grupo de cultura germânico), até JOIN_HRE_DEVELOPMENT_CAP_VASSAL nos súditos.
+func join_opinion_needed(tag: String) -> float:
+	var need := 100.0 + _dev(tag) / 2.0
+	var subs := 0.0
+	for sv in diplomacy.subjects(tag):
+		var st := str(sv[0])
+		var g := str(map.cultures.get(str(map.countries.get(st, {}).get("primary_culture", "")), {}).get("group", ""))
+		subs += _dev(st) if g == "germanic" else _dev(st) / 2.0
+	return need + minf(subs, _d("JOIN_HRE_DEVELOPMENT_CAP_VASSAL", 200.0))
+
+
+func why_not_join(tag: String) -> String:
+	if not enabled() or is_member(tag):
+		return Loc.s("Já é membro", "Already a member")
+	if not _christian(tag):
+		return Loc.s("Precisa ser cristão", "Must be Christian")
+	if not diplomacy.overlord(tag).is_empty():
+		return Loc.s("É súdito", "Is a subject")
+	var cap := int(map.countries[tag].get("capital", -1))
+	if cap < 0 or not _europe(map.provinces[cap]):
+		return Loc.s("A capital precisa estar na Europa", "The capital must be in Europe")
+	if not _join_path(tag).has(cap):
+		return Loc.s("A capital não se liga ao Império", "The capital cannot be connected to the Empire")
+	if tag != diplomacy.emperor and power.diplo:
+		var need := join_opinion_needed(tag)
+		var op := float(power.diplo.opinion(diplomacy.emperor, tag))
+		if op < need:
+			return Loc.s("O imperador precisa ter %d de opinião sobre nós (tem %d)", "The Emperor needs %d opinion of us (has %d)") % [
+					int(need), int(op)]
+	return ""
+
+
+## Províncias próprias (na Europa) ligadas por terra às que tocam o Império (a capital precisa estar entre elas).
+func _join_path(tag: String) -> Dictionary:
+	var out := {}
+	var todo := []
+	for p in map.provinces_of(tag):
+		if _europe(p) and _touches_hre(int(p["id"])):
+			out[int(p["id"])] = true
+			todo.append(int(p["id"]))
+	while not todo.is_empty():
+		var c: int = todo.pop_back()
+		for n in map.provinces[c].get("neighbors", []):
+			var q: Dictionary = map.provinces[int(n)]
+			if not out.has(int(n)) and str(q.get("owner", "")) == tag and _europe(q):
+				out[int(n)] = true
+				todo.append(int(n))
+	return out
+
+
+## Entrar: as províncias europeias ligadas à capital (e as dos súditos, se é o imperador) entram;
+## + VOLUNTARY_JOIN_HRE_AUTHORITY_PER_DEVELOPMENT × desenvolvimento de autoridade.
+func join(tag: String) -> String:
+	var why := why_not_join(tag)
+	if why != "":
+		return why
+	var dev := 0.0
+	var path := _join_path(tag)
+	for pid in path:
+		map.provinces[pid]["hre"] = true
+		dev += float(map.provinces[pid]["development"])
+	if tag == diplomacy.emperor:
+		for sv in diplomacy.subjects(tag):
+			for p in map.provinces_of(str(sv[0])):
+				if _europe(p):
+					p["hre"] = true
+	add_authority(dev * _d("VOLUNTARY_JOIN_HRE_AUTHORITY_PER_DEVELOPMENT", 0.1))
+	map.border_version += 1
+	map.owner_version += 1
+	changed.emit()
+	return ""
+
+
+func why_not_leave(tag: String) -> String:
+	if not is_member(tag):
+		return Loc.s("Não é membro", "Not a member")
+	if tag == diplomacy.emperor:
+		return Loc.s("O imperador não pode sair", "The Emperor cannot leave")
+	if war.at_war(tag):
+		return Loc.s("Em guerra", "At war")
+	return ""
+
+
+## Sair: as províncias sem núcleo no Império vão para o imperador, as com núcleo saem do Império;
+## LEAVE_HRE_AUTHORITY_PER_DEVELOPMENT × desenvolvimento; hre_country_left (−100) do imperador; perde o eleitorado.
+func leave(tag: String) -> String:
+	var why := why_not_leave(tag)
+	if why != "":
+		return why
+	var emp := diplomacy.emperor
+	var dev := 0.0
+	for p in map.provinces_of(tag).duplicate():
+		if not p.get("hre", false):
+			continue
+		dev += float(p["development"])
+		if p.has("cores") and not (tag in p["cores"]):
+			map.set_owner_of(int(p["id"]), emp)
+		else:
+			p["hre"] = false
+	add_authority(dev * _d("LEAVE_HRE_AUTHORITY_PER_DEVELOPMENT", -0.2))
+	map.countries[tag]["elector"] = false
+	votes_of.erase(tag)
+	if power.diplo:
+		power.diplo._add_timed(emp, tag, "hre_country_left")
+	map.border_version += 1
+	map.owner_version += 1
+	changed.emit()
+	return ""
+
+
+## Acrescentar uma província ao Império (membro, província própria com núcleo, na Europa, vizinha do Império).
+func why_not_add_province(tag: String, pid: int) -> String:
+	var p: Dictionary = map.provinces[pid]
+	if p.get("hre", false):
+		return Loc.s("Já é do Império", "Already in the Empire")
+	if not is_member(tag) or str(p.get("owner", "")) != tag:
+		return Loc.s("Só um príncipe, na própria província", "Only a prince, in their own province")
+	if p.has("cores") and not (tag in p["cores"]):
+		return Loc.s("Precisa de núcleo", "Needs a core")
+	if not _europe(p):
+		return Loc.s("Só na Europa", "Only in Europe")
+	if not _touches_hre(pid):
+		return Loc.s("Precisa ser vizinha do Império", "Must border the Empire")
+	return ""
+
+
+func add_province(tag: String, pid: int) -> String:
+	var why := why_not_add_province(tag, pid)
+	if why != "":
+		return why
+	map.provinces[pid]["hre"] = true
+	map.border_version += 1
+	map.owner_version += 1
+	changed.emit()
+	return ""
+
+
+## Tirar uma província do Império: só quem não é membro, província própria com núcleo, em paz; −1 de autoridade e
+## hre_province_left (−50) do imperador.
+func why_not_remove_province(tag: String, pid: int) -> String:
+	var p: Dictionary = map.provinces[pid]
+	if not p.get("hre", false) or str(p.get("owner", "")) != tag:
+		return "?"
+	if is_member(tag):
+		return Loc.s("Membros só saem do Império inteiros", "Members can only leave the Empire as a whole")
+	if p.has("cores") and not (tag in p["cores"]):
+		return Loc.s("Precisa de núcleo", "Needs a core")
+	if war.at_war(tag):
+		return Loc.s("Em guerra", "At war")
+	return ""
+
+
+func remove_province(tag: String, pid: int) -> String:
+	var why := why_not_remove_province(tag, pid)
+	if why != "":
+		return why
+	map.provinces[pid]["hre"] = false
+	add_authority(-1.0)
+	if power.diplo:
+		power.diplo._add_timed(diplomacy.emperor, tag, "hre_province_left")
+	map.border_version += 1
+	map.owner_version += 1
+	changed.emit()
+	return ""
+
+
+## IA imperadora, uma vez por ano (em março): completa as cidades livres e os eleitores (príncipes pequenos, da religião
+## oficial, de opinião alta — wiki #Grant Electorate; APROXIMAÇÃO da escolha), acrescenta províncias próprias.
+func _ai_princes() -> void:
+	var emp := diplomacy.emperor
+	if emp == "" or emp == power.player or clock.month != 3:
+		return
+	for t in members():
+		if free_cities().size() >= max_free_cities():
+			break
+		if why_not_free_city(emp, t) == "" and free_city_acceptance(emp, t) > 0.0:
+			grant_free_city(emp, t)
+	while electors().size() < max_electors():
+		var best := ""
+		var bs := -INF
+		for t in members():
+			if why_not_grant_elector(emp, t) != "":
+				continue
+			var s := (float(power.diplo.opinion(emp, t)) if power.diplo else 0.0) - 10.0 * maxi(0, map.provinces_of(t).size() - 3)
+			if s > bs:
+				bs = s
+				best = t
+		if best == "" or bs < 0.0:
+			break
+		grant_elector(emp, best)
+	for p in map.provinces_of(emp):
+		if why_not_add_province(emp, int(p["id"])) == "" and _christian(emp):
+			add_province(emp, int(p["id"]))
+
+
+## Convidar ao Império (INVITETOHRETITLE; wiki #Invite to Empire): o país precisa poder entrar (menos a opinião do
+## imperador); aceita com a soma da tabela da wiki > 0: −100, reino −50, império −100, Estado Papal −150, herege −80,
+## atitudes (protetor −30, rival −80, hostil −130, dominador −180, ultrajado −1000; aliado/defensivo/amigo/leal +50,
+## ameaçado +30), opinião ÷ 10, suserano é o imperador +100.
+func why_not_invite(emp: String, t: String) -> String:
+	if emp != diplomacy.emperor:
+		return Loc.s("Só o imperador", "Emperor only")
+	if is_member(t):
+		return Loc.s("Já é membro", "Already a member")
+	var w := _why_not_join_base(t)
+	return w
+
+
+func _why_not_join_base(tag: String) -> String:
+	if not _christian(tag):
+		return Loc.s("Precisa ser cristão", "Must be Christian")
+	var cap := int(map.countries[tag].get("capital", -1))
+	if cap < 0 or not _europe(map.provinces[cap]):
+		return Loc.s("A capital precisa estar na Europa", "The capital must be in Europe")
+	if not _join_path(tag).has(cap):
+		return Loc.s("A capital não se liga ao Império", "The capital cannot be connected to the Empire")
+	return ""
+
+
+func invite_acceptance(emp: String, t: String) -> float:
+	var s := -100.0
+	var rk := power.states.rank(t) if power.states else 2
+	if rk == 2:
+		s -= 50.0
+	elif rk >= 3:
+		s -= 100.0
+	if t == "PAP":
+		s -= 150.0
+	if str(map.countries[t].get("religion", "")) != OFFICIAL_RELIGION:
+		s -= 80.0
+	if power.mind:
+		s += float({"protective": -30, "rivalry": -80, "hostile": -130, "domineering": -180, "outraged": -1000,
+				"allied": 50, "defensive": 50, "friendly": 50, "loyal": 50, "threatened": 30}.get(str(power.mind.attitude(t, emp)), 0))
+	if power.diplo:
+		s += float(power.diplo.opinion(t, emp)) / 10.0
+	var ov: Array = diplomacy.overlord(t)
+	if not ov.is_empty() and str(ov[0]) == emp:
+		s += 100.0
+	return s
+
+
+func invite(emp: String, t: String) -> String:
+	var why := why_not_invite(emp, t)
+	if why != "":
+		return why
+	if t != power.player and invite_acceptance(emp, t) <= 0.0:
+		return Loc.s("%s recusou", "%s declined") % map.country_name(t)
+	for pid in _join_path(t):
+		map.provinces[pid]["hre"] = true
+	map.border_version += 1
+	map.owner_version += 1
+	changed.emit()
+	return ""
