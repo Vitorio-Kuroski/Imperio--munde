@@ -12,11 +12,11 @@ extends Node2D
 ##  - Anda (estado walk) em marcha, para (idle) parado; vira para o próximo passo do caminho a UNIT_TURN_SPEED
 ##    (NGraphics, rad/s) e mantém a direção quando para.
 ##  - Só abaixo de DRAW_DETAILED_CUTOFF (400) de altura da câmera.
-## APROXIMAÇÕES: PITCH 40° e MODEL_SCALE 2 medidos nos prints (o EU4 inclina a câmera pelo motor); a bandeira
+## APROXIMAÇÕES: PITCH 40° medido nos prints (o EU4 inclina a câmera pelo motor); a bandeira
 ## no attach_back (o motor a põe; o arquivo não diz onde); perto da emenda do mundo os bonecos não se repetem.
 
 const PITCH := 40.0
-const MODEL_SCALE := 2.0
+const MODEL_SCALE := 1.0            # 1 unidade do modelo = 1 px do mapa (conferido no print de Paris: ~28 px de tela por px do mapa)
 const FLAG_NODE := "attach_back"
 
 var map: MapView

@@ -37,6 +37,7 @@ var _zoom := -1.0
 var _font: Font
 var _rects := {}                   # id -> Rect2 (mapa) do último desenho, para o clique
 var _groups := {}                  # id -> ids do mesmo marcador (mesmo país parado na mesma província)
+var _unit_pos := {}                # id da província do EU4 -> posição da unidade (map/positions.txt)
 var arrow: MoveArrow               # seta de movimento com a textura do EU4 (se importada)
 var gui: Eu4Gui                    # main.gd define (marcador unit_mapicon do EU4)
 var leaders: Leaders               # main.gd define (estrelas do general)
@@ -44,7 +45,7 @@ var ui_scale := 1.0                # escala da interface (main.gui_scale)
 var _shields := {}                 # tag -> ImageTexture do escudo pequeno
 var _arial: Array = []
 const EU4_BOX := Vector2(84, 30)   # área do unit_mapicon usada para empilhar e clicar (px da tela)
-const SPREAD := 17.0               # px do mapa entre marcadores lado a lado com os bonecos (`_spread`)
+const SPREAD := 3.5                # px do mapa do círculo dos marcadores no mesmo lugar (`_spread`)
 var models: UnitModels             # main.gd define (bonecos 3D das unidades)
 var units3d: UnitLayer3D           # main.gd define (camada 3D dos bonecos)
 
@@ -97,7 +98,21 @@ func army_at(p: Vector2) -> int:
 	return best
 
 
+## Lugar dos exércitos na província: a posição da unidade do map/positions.txt (2º par de `position`, como o
+## EU4 põe o boneco), senão o centro.
 func _center(pid: int) -> Vector2:
+	if _unit_pos.is_empty():
+		_unit_pos[-1] = Vector2.ZERO
+		for kv in Eu4Data.folder("map").get("positions", []):
+			if not (kv[1] is Array) or not str(kv[0]).is_valid_int():
+				continue
+			for x in kv[1]:
+				if x[0] == "position" and x[1] is Array and (x[1] as Array).size() >= 4:
+					_unit_pos[int(kv[0])] = Vector2(float(str(x[1][2][1])), map.map_h - float(str(x[1][3][1])))
+					break
+	var eid := int(map.provinces[pid].get("id", pid))
+	if _unit_pos.has(eid):
+		return _unit_pos[eid]
 	var c: Array = map.provinces[pid]["center"]
 	return Vector2(c[0], c[1])
 
@@ -218,7 +233,7 @@ func _draw() -> void:
 				var g: Array = groups[i]
 				var o := base + (Vector2.ZERO if spread else Vector2(0, (box.y + GAP * s) * i))
 				var r := Rect2(o + Vector2(0, 0), box)
-				if cam and not _seen(views, r.grow(SPREAD * 4.0)):
+				if cam and not _seen(views, r.grow(SPREAD * 2.0)):
 					continue
 				var gids := []
 				for a in g:
@@ -298,8 +313,9 @@ func _draw_models(icons: Array, _s: float) -> void:
 
 
 ## Com os bonecos visíveis, os marcadores no mesmo ponto (países diferentes, ou exércitos saindo juntos da
-## província) ficam lado a lado, SPREAD px do mapa entre eles, cada um com o seu boneco, como nos prints do EU4
-## (três exércitos saindo de Paris). APROXIMAÇÃO: o espaço foi medido no print (~1,3 × a altura do boneco).
+## província) ficam num círculo de SPREAD px do mapa em volta da posição da unidade, o 1º a oeste e os outros
+## em ângulos iguais (3: oeste, nordeste, sudeste), cada um com o seu boneco. APROXIMAÇÃO medida no print do
+## EU4 de três exércitos saindo de Paris (~28 px de tela por px do mapa: −4,3/0, +2,5/−1,9, +2,1/+1,9).
 func _spread(icons: Array) -> void:
 	var done := {}
 	for i in icons.size():
@@ -308,13 +324,15 @@ func _spread(icons: Array) -> void:
 		var cl := [i]
 		var p0: Vector2 = icons[i][1]
 		for j in range(i + 1, icons.size()):
-			if not done.has(j) and (icons[j][1] as Vector2).distance_to(p0) < SPREAD * 0.5:
+			if not done.has(j) and (icons[j][1] as Vector2).distance_to(p0) < 0.5:
 				cl.append(j)
 		for k in cl:
 			done[k] = true
 		for n in cl.size():
 			var it: Array = icons[cl[n]]
-			var off := Vector2((n - (cl.size() - 1) * 0.5) * SPREAD, 0.0)
+			var off := Vector2.ZERO
+			if cl.size() > 1:
+				off = Vector2.LEFT.rotated(TAU * n / cl.size()) * SPREAD
 			it[1] = (it[1] as Vector2) + off
 			var r := Rect2((it[1] as Vector2) + Vector2(0, 18.0) * float(it[2]), it[7])
 			for x in it[6]:
