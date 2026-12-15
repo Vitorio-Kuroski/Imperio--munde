@@ -1537,11 +1537,58 @@ def make_extra_gfx(root, out="assets/eu4/gfx"):
                 os.makedirs(os.path.dirname(dst), exist_ok=True)
                 im.convert("RGB").save(dst)
                 screens.append(stem)
-    if cursors or items or screens:
+    models = make_models(root, os.path.join(out, "models"))
+    if cursors or items or screens or models:
         os.makedirs(out, exist_ok=True)
         with open(os.path.join(out, "gfx.json"), "w", encoding="utf-8") as f:
-            json.dump({"cursors": cursors, "mapitems": items, "loadingscreens": screens}, f, ensure_ascii=False)
+            json.dump({"cursors": cursors, "mapitems": items, "loadingscreens": screens, "models": models}, f, ensure_ascii=False)
     return len(cursors), len(items), len(screens)
+
+
+def make_models(root, out):
+    """Modelos 3D das unidades: gfx/models/Units (.mesh e .anim sem mudar, texturas .dds em PNG — menos os
+    mapas de normais), as entidades (gfx/entities/*.asset) e as definicoes dos pdxmesh (interface/assets/*.gfx),
+    tudo em minusculas em models/. Devolve quantos arquivos gravou."""
+    n = 0
+    bases = []                       # os pacotes de unidades de builtin_dlc/ e depois o jogo (que vale sobre eles)
+    bd = os.path.join(root, "builtin_dlc")
+    if os.path.isdir(bd):
+        bases = [os.path.join(bd, d) for d in sorted(os.listdir(bd)) if os.path.isdir(os.path.join(bd, d))]
+    bases.append(root)
+    found = {}
+    for base in bases:
+        udir = None
+        mdir = os.path.join(base, "gfx", "models")
+        if os.path.isdir(mdir):
+            for d in os.listdir(mdir):
+                if d.lower() == "units":
+                    udir = os.path.join(mdir, d)
+        if udir:
+            for dp, _dn, fs in os.walk(udir):
+                for f in fs:
+                    rel = os.path.relpath(os.path.join(dp, f), udir).replace("\\", "/").lower()
+                    found["units/" + rel] = os.path.join(dp, f)
+        for sub, ext in ((("gfx", "entities"), ".asset"), (("interface", "assets"), ".gfx")):
+            d = os.path.join(base, *sub)
+            if os.path.isdir(d):
+                for f in os.listdir(d):
+                    if f.lower().endswith(ext):
+                        found[sub[1] + "/" + f.lower()] = os.path.join(d, f)
+    jobs = [(found[r], r) for r in found]
+    for src, rel in sorted(jobs, key=lambda j: j[1]):
+        ext = os.path.splitext(rel)[1]
+        dst = os.path.join(out, rel)
+        if ext in (".mesh", ".anim", ".asset", ".gfx"):
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            shutil.copyfile(src, dst)
+            n += 1
+        elif ext == ".dds" and "normal" not in rel:
+            im = load_rgba(src, False)
+            if im is not None:
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                im.save(dst[:-4] + ".png")
+                n += 1
+    return n
 
 
 def make_ui(root):

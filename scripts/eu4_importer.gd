@@ -94,12 +94,17 @@ func _walk(dir: String, depth: int) -> void:
 	for sub in d.get_directories():
 		var low: String = sub.to_lower()
 		# não desce em pastas grandes que não interessam
-		if low in ["sound", "music", "dlc", "launcher", "gui", "fonts", "shaders", "assets"]:
+		if low in ["sound", "music", "dlc", "launcher", "gui", "fonts", "shaders", "patchnotes"] or (low == "assets"
+				and not dir.to_lower().ends_with("interface")):    # interface/assets: definições dos modelos
 			continue
 		if low == "gfx":             # do gfx/ só interessam as bandeiras e os ícones da interface
 			for s2 in DirAccess.get_directories_at(dir + "/" + sub):
-				if s2.to_lower() in ["flags", "interface", "fonts", "cursors", "mapitems", "loadingscreens"]:
+				if s2.to_lower() in ["flags", "interface", "fonts", "cursors", "mapitems", "loadingscreens", "entities"]:
 					_walk(dir + "/" + sub + "/" + s2, depth + 1)
+				elif s2.to_lower() == "models":     # só os modelos das unidades
+					for s3 in DirAccess.get_directories_at(dir + "/" + sub + "/" + s2):
+						if s3.to_lower() == "units":
+							_walk(dir + "/" + sub + "/" + s2 + "/" + s3, depth + 2)
 			continue
 		_walk(dir + "/" + sub, depth + 1)
 
@@ -121,6 +126,13 @@ func _rel(p: String) -> String:
 	if low.get_extension() == "gfx" and (low.begins_with("interface/") or low.contains("/interface/")):
 		var j := 0 if low.begins_with("interface/") else low.rfind("/interface/") + 1
 		return p.substr(j)
+	# modelos das unidades (gfx/models/units: .mesh/.anim/.dds/.asset) e entidades (gfx/entities/*.asset)
+	if low.get_extension() in ["mesh", "anim", "dds", "asset"]:
+		for sub in ["gfx/models/units/", "gfx/entities/"]:
+			if low.begins_with(sub):
+				return low
+			if low.contains("/" + sub):
+				return low.substr(low.rfind("/" + sub) + 1)
 	# cursores (gfx/cursors: .png + .cur/.ani) e elementos do mapa (gfx/mapitems)
 	for sub in ["cursors", "mapitems", "loadingscreens"]:
 		var ok_ext: Array = {"cursors": ["png", "cur", "ani"], "mapitems": ["dds"],
@@ -1502,11 +1514,44 @@ func _extra_gfx() -> void:
 			DirAccess.make_dir_recursive_absolute(out + "/loadingscreens")
 			img.save_png(out + "/loadingscreens/" + stem + ".png")
 			screens.append(stem)
-	if not cursors.is_empty() or not items.is_empty() or not screens.is_empty():
+	var models := _models(out + "/models")
+	if not cursors.is_empty() or not items.is_empty() or not screens.is_empty() or models > 0:
 		DirAccess.make_dir_recursive_absolute(out)
 		var f := FileAccess.open(out + "/gfx.json", FileAccess.WRITE)
 		if f:
-			f.store_string(JSON.stringify({"cursors": cursors, "mapitems": items, "loadingscreens": screens}))
+			f.store_string(JSON.stringify({"cursors": cursors, "mapitems": items, "loadingscreens": screens, "models": models}))
+
+
+## Modelos 3D das unidades (igual ao make_models do import_eu4.py): gfx/models/units (.mesh/.anim sem mudar,
+## .dds em PNG menos os mapas de normais), gfx/entities/*.asset e interface/assets/*.gfx, em minúsculas.
+func _models(out: String) -> int:
+	var n := 0
+	var jobs := []
+	for r in _list("gfx/models/units/"):
+		jobs.append([r, "units/" + (r as String).substr("gfx/models/units/".length())])
+	for r in _list("gfx/entities/"):
+		if (r as String).ends_with(".asset"):
+			jobs.append([r, "entities/" + (r as String).get_file()])
+	for r in _list("interface/assets/"):
+		if (r as String).ends_with(".gfx"):
+			jobs.append([r, "assets/" + (r as String).get_file().to_lower()])
+	for j in jobs:
+		var rel: String = j[1]
+		var ext := rel.get_extension()
+		var dst := out + "/" + rel
+		if ext in ["mesh", "anim", "asset", "gfx"]:
+			DirAccess.make_dir_recursive_absolute(dst.get_base_dir())
+			var f := FileAccess.open(dst, FileAccess.WRITE)
+			if f:
+				f.store_buffer(_bytes(j[0]))
+				n += 1
+		elif ext == "dds" and not rel.contains("normal"):
+			var img := _load_icon(j[0], false)
+			if img:
+				DirAccess.make_dir_recursive_absolute(dst.get_base_dir())
+				img.save_png(dst.get_basename() + ".png")
+				n += 1
+	return n
 
 
 ## Ponto de clique de um cursor do Windows: .cur (ICONDIR + 1ª entrada: x no byte 10, y no 12) ou o
