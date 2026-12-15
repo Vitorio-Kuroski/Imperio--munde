@@ -1957,7 +1957,7 @@ func _unhandled_input(event: InputEvent) -> void:
 					_select_fleet(-1)
 					_select_army(-1 if hit == selected_army and selected_armies.size() <= 1 else hit)
 				elif event.device != InputEvent.DEVICE_ID_EMULATION and not OS.has_feature("mobile"):
-					_boxing = true         # mouse: arrastar com o botão esquerdo seleciona por área (o mapa anda com o direito/meio)
+					_boxing = true         # mouse: arrastar com o botão esquerdo seleciona por área (o mapa não anda com o mouse)
 		elif not _dragged and not _press_army:
 			if player_tag != "" and _my_fleet_selected():
 				_order_fleet_move()
@@ -1984,10 +1984,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		camera.position += event.delta * PAN_GESTURE_SPEED / camera.zoom
 		_clamp_camera()
 	elif event is InputEventMouseMotion:
-		if event.button_mask & MOUSE_BUTTON_MASK_MIDDLE:
-			camera.position -= event.relative / camera.zoom
-			_clamp_camera()
-		elif _boxing and event.button_mask & MOUSE_BUTTON_MASK_LEFT:
+		if _boxing and event.button_mask & MOUSE_BUTTON_MASK_LEFT:
 			if not _dragged and event.position.distance_to(_press_pos) >= DRAG_THRESHOLD:
 				_dragged = true
 			if _dragged:
@@ -1999,8 +1996,9 @@ func _unhandled_input(event: InputEvent) -> void:
 					return
 				_dragged = true
 				rel = event.position - _press_pos       # o ponto agarrado fica sob o ponteiro
-			# o toque já move o mapa pelo InputEventScreenDrag; o mouse emulado dele só conta o arrasto
-			if event.device != InputEvent.DEVICE_ID_EMULATION:
+			# o toque já move o mapa pelo InputEventScreenDrag; o mouse emulado dele só conta o arrasto.
+			# No PC o mouse não arrasta o mapa (como no EU4): só a borda da tela, WASD/setas e o minimapa.
+			if event.device != InputEvent.DEVICE_ID_EMULATION and OS.has_feature("mobile"):
 				camera.position -= rel / camera.zoom
 				_clamp_camera()
 	elif event is InputEventKey and event.pressed and not event.echo:
