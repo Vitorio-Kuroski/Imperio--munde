@@ -11,6 +11,8 @@ signal reforms_pressed               # botão das reformas de governo (coroa) ao
 signal zoom_requested(factor: float)
 signal save_requested                 # botão do menu (menu_button): salva a partida
 signal minimap_pressed(frac: Vector2)   # ponto do minimapa (0–1 em x e y): o main centraliza a câmera ali
+signal hre_pressed                    # botão redondo do Sacro Império (águia) ao lado do minimapa
+signal papacy_pressed                 # botão redondo do papado (chaves), para os católicos
 
 ## Botões custom_mapmode_N do minimappanel.gui -> modo de mapa e sprite do EU4.
 const MAPMODES := [[MapView.MapMode.POLITICO, "GFX_mapmode_political"], [MapView.MapMode.TERRENO, "GFX_mapmode_terrain"],
@@ -48,6 +50,9 @@ var fmt_mods: Callable              # formata efeitos (dica da corrupção)
 var player := ""
 var view_rect: Callable              # () -> Rect2 da câmera em frações do mapa (retângulo no minimapa)
 var _minimap: Control
+var _floating: Control             # janela floating_buttons do menubar.gui
+var hre: HRE                       # opcional (botão do Sacro Império, número = autoridade imperial)
+var _float_conn := {}
 var _flag_tag := ""
 var _dev_version := -1
 var _dev := {}                     # tag -> desenvolvimento total (refeito quando um dono muda)
@@ -69,6 +74,15 @@ func setup(g: Eu4Gui, m: MapView, c: GameClock, pw: MonarchPower, eco: Economy) 
 		if w == "minimap_panel":
 			_build_minimap()             # moldura e mapa por baixo dos botões
 		add_child(c2)
+	_floating = g.build("floating_buttons")      # botões redondos do menubar.gui (papado, Sacro Império...)
+	if _floating:
+		_floating.mouse_filter = Control.MOUSE_FILTER_IGNORE      # a janela é de tela cheia: não pode pegar os cliques do mapa
+		add_child(_floating)
+		for fc in _floating.find_children("*", "Control", true, false):
+			var nm := String(fc.name)
+			if nm.begins_with("menubar_floating_bg_") or nm.begins_with("f_button_") or nm.begins_with("floating_number_") \
+					or nm == "hre_strip_glow":
+				fc.hide()
 	for n in HIDDEN:
 		if g.nodes.has(n):
 			g.nodes[n].hide()
@@ -168,9 +182,48 @@ func _button(n: String, f: Callable, tip: String) -> void:
 
 
 ## Atualiza números, data, velocidade, bandeira e o modo de mapa escolhido.
+## Botões redondos do menubar.gui (floating_buttons): na ordem do EU4 da direita para a esquerda, o papado (chaves,
+## GFX_menubar_floating_strip quadro 0) para os católicos e o Sacro Império (águia, quadro 2) enquanto ele existe, com o
+## número embaixo (autoridade imperial; o papado mostra a influência papal, que ainda não existe: "0" — APROXIMAÇÃO).
+func _refresh_floating() -> void:
+	if _floating == null:
+		return
+	var items := []
+	if player != "" and str(map.countries.get(player, {}).get("religion", "")) == "catholic":
+		items.append(["papacy", 0, "0", Loc.t("PAPACY", "Papado") + Loc.s(" (abre a aba Religião)", " (opens the Religion tab)")])
+	if hre and hre.enabled() and player != "":
+		items.append(["hre", 2, str(int(hre.authority)), Loc.t("HRE_HRE", "Sacro Império Romano") + "\n" \
+				+ Loc.t("HRE_IMPERIALAUTHORITY", "Autoridade imperial") + ": " + ("%.2f" % hre.authority).replace(".", Loc.dec)])
+	for i in 8:
+		var b := _floating.find_child("f_button_%d" % (i + 1), true, false) as Eu4Gui.Button2
+		var bg := _floating.find_child("menubar_floating_bg_%d" % (i + 1), true, false)
+		var num := _floating.find_child("floating_number_%d" % (i + 1), true, false) as Label
+		var on := i < items.size()
+		for c in [b, bg, num]:
+			if c:
+				c.visible = on
+		if not on or b == null:
+			continue
+		var it: Array = items[i]
+		b.set_frame(int(it[1]))
+		b.tooltip_text = it[3]
+		if num:
+			num.text = it[2]
+		var key := "f%d" % i
+		if _float_conn.get(key, "") != it[0]:
+			for cn in b.pressed.get_connections():
+				b.pressed.disconnect(cn["callable"])
+			if it[0] == "hre":
+				b.pressed.connect(func(): hre_pressed.emit())
+			else:
+				b.pressed.connect(func(): papacy_pressed.emit())
+			_float_conn[key] = it[0]
+
+
 func refresh() -> void:
 	if gui == null:
 		return
+	_refresh_floating()
 	_text("DateText", clock.date_text())
 	var si := _node("speed_indicator") as Eu4Gui.Button2
 	if si:

@@ -2171,7 +2171,7 @@ const GUI_FILES := ["topbar", "speed_controls", "minimappanel", "provinceview", 
 		"countrygovernmentview", "countrytechnologyview", "countryideasview",
 		"countryeconomyview", "countryreligionview",
 		"macrobuildinterface_override", "macrobuildinterface", "countrydiplomacyview", "countrystabilityview",
-		"unitpanel_card", "unitpanel_main", "unitpanel_sub", "peaceview", "frontend", "countrydecisionsview", "countrytradeview", "countryestatesview", "estate_privileges", "countrymilitaryview", "countrysubjectsview", "core", "siege", "load_screen", "eventwindow", "mapicons", "hre", "hre_vote"]   # o _override vem antes: as janelas dele valem
+		"unitpanel_card", "unitpanel_main", "unitpanel_sub", "peaceview", "frontend", "countrydecisionsview", "countrytradeview", "countryestatesview", "estate_privileges", "countrymilitaryview", "countrysubjectsview", "core", "siege", "load_screen", "eventwindow", "mapicons", "hre", "hre_vote", "menubar"]   # o _override vem antes: as janelas dele valem
 ## Ícones de terreno da tela da província (GFX_combat_terrain_<terreno do EU4>).
 const COMBAT_TERRAINS := [
 		"GFX_combat_terrain_coastal_desert", "GFX_combat_terrain_coastline", "GFX_combat_terrain_desert",

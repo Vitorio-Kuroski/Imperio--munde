@@ -804,6 +804,20 @@ func _setup_eu4_hud() -> void:
 			if country_view:
 				country_view.player = player_tag
 				country_view.show_country(t))
+		if eu4_hud:
+			eu4_hud.hre = hre
+			eu4_hud.hre_pressed.connect(func():
+				hre_view.player = player_tag
+				for c in [country_view, province_view, macro_builder, peace_view, siege_view]:
+					if c:
+						c.hide()
+				hre_view.open())
+			eu4_hud.papacy_pressed.connect(func():
+				if country_view:
+					hre_view.close()
+					country_view.player = player_tag
+					country_view.tab = "religion"
+					country_view.show_country(player_tag))
 		if province_view:
 			province_view.hre_requested.connect(func():
 				hre_view.player = player_tag
