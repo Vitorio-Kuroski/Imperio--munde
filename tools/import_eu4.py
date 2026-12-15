@@ -1545,6 +1545,9 @@ def make_extra_gfx(root, out="assets/eu4/gfx"):
     return len(cursors), len(items), len(screens)
 
 
+MODEL_MAPITEMS = ("selection", "flag", "mapitemes_animation")   # de gfx/models/Mapitems: anel, bandeira, animacoes
+
+
 def make_models(root, out):
     """Modelos 3D das unidades: gfx/models/Units (.mesh e .anim sem mudar, texturas .dds em PNG — menos os
     mapas de normais), as entidades (gfx/entities/*.asset) e as definicoes dos pdxmesh (interface/assets/*.gfx),
@@ -1567,7 +1570,7 @@ def make_models(root, out):
             for d in os.listdir(mdir):
                 if d.lower() == "mapitems":
                     for f in os.listdir(os.path.join(mdir, d)):
-                        if f.lower().startswith("selection"):
+                        if f.lower().startswith(MODEL_MAPITEMS):
                             found["units/" + f.lower()] = os.path.join(mdir, d, f)
         if udir:
             for dp, _dn, fs in os.walk(udir):

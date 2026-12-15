@@ -517,6 +517,10 @@ func _setup_eu4_hud() -> void:
 		army_layer.leaders = leaders
 		if map.gfx_dir != "":
 			army_layer.models = UnitModels.open(map.gfx_dir)
+			if army_layer.models:
+				army_layer.units3d = UnitLayer3D.new()
+				map.add_child(army_layer.units3d)
+				army_layer.units3d.setup(map, army_layer.models)
 		army_layer.ui_scale = gui_scale
 	eu4_tooltip = Eu4Tooltip.new()
 	add_child(eu4_tooltip)

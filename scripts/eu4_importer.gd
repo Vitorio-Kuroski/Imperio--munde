@@ -1529,8 +1529,10 @@ func _models(out: String) -> int:
 	var jobs := []
 	for r in _list("gfx/models/units/"):
 		jobs.append([r, "units/" + (r as String).substr("gfx/models/units/".length())])
-	for r in _list("gfx/models/mapitems/selection"):     # o anel de seleção, junto das unidades
-		jobs.append([r, "units/" + (r as String).get_file()])
+	for r in _list("gfx/models/mapitems/"):     # o anel de seleção, a bandeira e as animações deles, junto das unidades
+		for pre in ["selection", "flag", "mapitemes_animation"]:
+			if (r as String).get_file().begins_with(pre):
+				jobs.append([r, "units/" + (r as String).get_file()])
 	for r in _list("gfx/entities/"):
 		if (r as String).ends_with(".asset"):
 			jobs.append([r, "entities/" + (r as String).get_file()])

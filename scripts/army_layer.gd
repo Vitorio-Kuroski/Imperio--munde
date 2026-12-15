@@ -19,13 +19,7 @@ extends Node2D
 ## a soma dos selecionados do grupo (senão de todos), e embaixo uma fileira GFX_unit_panel_shields
 ## (unitgroup_icon_1..6, um por exército: quadro 4 amarelo selecionado, senão o da relação; o 6º vira "+"
 ## com mais de 6). Tocar no grupo seleciona todos (`group_of`).
-## Modelos 3D (`models`, UnitModels): cada marcador ganha o boneco de infantaria do país em pé sobre ele
-## (os pés no meio da caixa), assado numa imagem uma vez por entidade e país (`_sprite`: SubViewport
-## ortográfica olhando do sul com MODEL_PITCH de inclinação, `BAKE_PX` px para `BAKE_UNITS` unidades do EU4;
-## 1 unidade = 1 px do mapa, então cresce com o zoom), e o selecionado o anel `selection` (gfx/models/Mapitems)
-## no chão. Só abaixo de DRAW_DETAILED_CUTOFF (NGraphics, 400) de altura da câmera (APROXIMAÇÃO: o EU4 tira os
-## modelos de longe pelo motor). APROXIMAÇÃO: inclinação de 40° medida nos prints (o anel e os nomes; a câmera
-## do EU4 inclina pelo motor), boneco parado de frente para a câmera, um boneco por marcador.
+## Modelos 3D (`models`, UnitModels): cada marcador manda o boneco do país para a `UnitLayer3D` (`_draw_models`).
 
 const BOX := Vector2(58, 18)       # na tela
 const FLAG := Vector2(24, 16)
@@ -50,17 +44,8 @@ var ui_scale := 1.0                # escala da interface (main.gui_scale)
 var _shields := {}                 # tag -> ImageTexture do escudo pequeno
 var _arial: Array = []
 const EU4_BOX := Vector2(84, 30)   # área do unit_mapicon usada para empilhar e clicar (px da tela)
-const MODEL_PITCH := 40.0          # graus acima do horizonte (APROXIMAÇÃO medida nos prints)
-const BAKE_PX := 512
-const BAKE_UNITS := 18.0
-const MODEL_SCALE := 2.0           # px do mapa por unidade do modelo (APROXIMAÇÃO: medido no print de Paris, o dobro do 1:1)
 var models: UnitModels             # main.gd define (bonecos 3D das unidades)
-var _sprites := {}                 # chave -> {tex, foot, ppu} (vazio enquanto assa; {none} sem modelo)
-var _bake_q: Array = []
-var _baking := false
-var _bvp: SubViewport
-var _bmi: MeshInstance3D
-var _bcam: Camera3D
+var units3d: UnitLayer3D           # main.gd define (camada 3D dos bonecos)
 
 
 func setup(m: MapView, a: Army) -> void:
@@ -270,103 +255,42 @@ func _draw() -> void:
 		_mapicon(it[0], it[1], it[2], it[3], it[4])
 
 
-## Bonecos 3D dos marcadores (por trás deles), de cima para baixo, e o anel do selecionado no chão.
-func _draw_models(icons: Array, s: float) -> void:
-	if models == null or icons.is_empty():
+## Bonecos 3D dos marcadores (`UnitLayer3D`): um por marcador, do tipo que domina o grupo, andando em marcha
+## e virado para o próximo passo; os pés no meio da caixa do marcador.
+func _draw_models(icons: Array, _s: float) -> void:
+	if units3d == null:
 		return
-	var cam := get_viewport().get_camera_2d()
-	if cam is MapCamera and (cam as MapCamera).height > float(Eu4Data.define("NGraphics", "DRAW_DETAILED_CUTOFF", 400)):
-		return
-	var list := icons.duplicate()
-	list.sort_custom(func(x, y): return (x[1] as Vector2).y < (y[1] as Vector2).y)
-	var me: String = army.power.player if army.power else ""
-	for it in list:
+	var list := []
+	for it in icons:
 		if int(it[5]) != 0:
 			continue                       # na pilha de vários países, só o de cima tem boneco
 		var g: Array = it[0]
 		var tag: String = g[0]["tag"]
-		var k: float = it[2]
-		var foot: Vector2 = (it[1] as Vector2) + Vector2(51, 35) * k      # meio da caixa do unit_mapicon
+		var n := {"infantry": 0, "cavalry": 0, "artillery": 0}
 		var sel := false
 		for a in g:
 			sel = sel or _is_sel(int(a["id"]))
-		if sel:
-			_draw_sprite(_sprite("selection", "selection", []), foot, Color.WHITE)
-		var ent := models.infantry_entity(tag)
+			for r in a["regs"]:
+				n[r["type"]] = int(n.get(r["type"], 0)) + 1
+		var ty := "INFANTRY"
+		if int(n["cavalry"]) > int(n["infantry"]) and int(n["cavalry"]) >= int(n["artillery"]):
+			ty = "CAVALRY"
+		elif int(n["artillery"]) > int(n["infantry"]) and int(n["artillery"]) > int(n["cavalry"]):
+			ty = "ARTILLERY"
+		var lvl := 1
+		if army.power and army.power.state.has(tag):
+			lvl = models.sprite_level(army.power.tech(tag, "mil"))
+		var ent := models.unit_entity(tag, ty, lvl)
 		if ent == "":
 			continue
-		var c: Variant = map.countries.get(tag, {}).get("color", null)
-		var fb := Color(c[0] / 255.0, c[1] / 255.0, c[2] / 255.0) if c is Array else Color.GRAY
-		var fade := Color(1, 1, 1, 0.6) if g[0].get("retreat", false) else Color.WHITE
-		_draw_sprite(_sprite(ent + "|" + tag, ent, UnitModels.colors_of(tag, fb)), foot, fade)
-
-
-func _draw_sprite(sp: Dictionary, foot: Vector2, mod: Color) -> void:
-	if not sp.has("tex"):
-		return
-	var t: Texture2D = sp["tex"]
-	var ppu: float = sp["ppu"]
-	var f: Vector2 = sp["foot"]
-	var k := MODEL_SCALE / ppu
-	draw_texture_rect(t, Rect2(foot - f * k, Vector2(t.get_width(), t.get_height()) * k), false, mod)
-
-
-## Imagem do boneco (assada uma vez; enquanto assa, vazio).
-func _sprite(key: String, ent: String, cols: Array) -> Dictionary:
-	if _sprites.has(key):
-		return _sprites[key]
-	_sprites[key] = {}
-	_bake_q.append([key, ent, cols])
-	if not _baking:
-		_bake_next()
-	return {}
-
-
-func _bake_next() -> void:
-	if _bake_q.is_empty():
-		_baking = false
-		return
-	_baking = true
-	var job: Array = _bake_q.pop_front()
-	if _bvp == null:
-		_bvp = SubViewport.new()
-		_bvp.size = Vector2i(BAKE_PX, BAKE_PX)
-		_bvp.own_world_3d = true
-		_bvp.transparent_bg = true
-		_bvp.msaa_3d = Viewport.MSAA_4X
-		_bvp.render_target_update_mode = SubViewport.UPDATE_DISABLED
-		add_child(_bvp)
-		_bmi = MeshInstance3D.new()
-		_bvp.add_child(_bmi)
-		_bcam = Camera3D.new()
-		_bcam.projection = Camera3D.PROJECTION_ORTHOGONAL
-		_bcam.size = BAKE_UNITS
-		_bvp.add_child(_bcam)
-		var pitch := deg_to_rad(MODEL_PITCH)
-		var look := Vector3(0, BAKE_UNITS * 0.3, 0)
-		_bcam.look_at_from_position(look + Vector3(0, sin(pitch), cos(pitch)) * 50.0, look)
-		_bcam.current = true
-	var mesh := models.posed_mesh(job[1])
-	if mesh == null:
-		_sprites[job[0]] = {"none": true}
-		_bake_next.call_deferred()
-		return
-	var cols: Array = job[2]
-	for i in mesh.get_surface_count():
-		var m := mesh.surface_get_material(i) as ShaderMaterial
-		if m and cols.size() >= 3:
-			m.set_shader_parameter("color1", cols[0])
-			m.set_shader_parameter("color2", cols[1])
-			m.set_shader_parameter("color3", cols[2])
-	_bmi.mesh = mesh
-	_bvp.render_target_update_mode = SubViewport.UPDATE_ONCE
-	await RenderingServer.frame_post_draw
-	var img := _bvp.get_texture().get_image()
-	img.generate_mipmaps()
-	_sprites[job[0]] = {"tex": ImageTexture.create_from_image(img), "foot": _bcam.unproject_position(Vector3.ZERO),
-			"ppu": float(BAKE_PX) / BAKE_UNITS}
-	queue_redraw()
-	_bake_next()
+		var a0: Dictionary = g[0]
+		var dir := Vector2.ZERO
+		var moving: bool = g.size() == 1 and not a0["path"].is_empty() and not (combat and combat.in_battle(int(a0["id"])))
+		if moving:
+			dir = map.near_copy(_center(int(a0["path"][0])), _pos(a0)) - _pos(a0)
+		list.append({"key": "g%d" % int(a0["id"]), "tag": tag, "ent": ent,
+				"foot": (it[1] as Vector2) + Vector2(51, 35) * float(it[2]), "dir": dir, "moving": moving, "sel": sel})
+	units3d.sync(list)
 
 
 func _eu4_ready() -> bool:
