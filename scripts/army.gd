@@ -1322,8 +1322,8 @@ func _ai_budget() -> void:
 		var full := maintenance(tag, true)
 		if full <= 0.0:
 			continue
-		if war and war.at_war(tag):
-			budget[tag] = 1.0             # em guerra, manutenção cheia
+		if (war and war.at_war(tag)) or (war and war.favors and war.favors.is_preparing(tag)):
+			budget[tag] = 1.0             # em guerra (ou preparando para ela), manutenção cheia
 			continue
 		var exp: Dictionary = economy.expenses(tag)
 		var other := float(exp["total"]) - float(exp.get("army", 0.0))

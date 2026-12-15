@@ -589,6 +589,7 @@ func _capture(pid: int, tag: String) -> void:
 		war.controller.erase(pid)           # volta ao dono (próprio ou aliado)
 	else:
 		war.controller[pid] = tag
+		war.add_part(war.war_between(tag, owner), tag, float(map.provinces[pid].get("development", 0)))
 	army.moved.emit()
 	war.changed.emit()
 	captured.emit(pid, tag, from)

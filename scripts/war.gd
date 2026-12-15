@@ -25,6 +25,8 @@ var rebel_wars := {}              # dono -> true: há rebeldes (tag REBELS) leva
 const REBELS := "REB"             # tag dos exércitos rebeldes (no EU4 "REB")
 var army: Army                    # main.gd define (paz: exércitos voltam para casa)
 var trust: Trust                  # main.gd define (confiança: chamados atendidos e declarar guerra)
+var favors: Favors                # main.gd define (chamado às armas: aceitar, gastar favores, recusar)
+var last_refused: Array = []      # [[quem chamou, aliado, é garantia]] que recusaram a defesa no último `sides`
 var _next := 1
 var _start_unix := 0               # data de início do jogo (DAYS_TO_DECLARE_WAR conta a partir dela)
 var _rules := {}
@@ -283,6 +285,7 @@ func declare(a: String, b: String, cb := "", goal := "", coalition: Array = [], 
 	cb_for_sides = cb
 	var s := sides(a, b, coalition, called)
 	cb_for_sides = ""
+	var refused := last_refused.duplicate()
 	var attackers: Array = s[0]
 	var defenders: Array = s[1]
 	var w := {"id": _next, "name": Loc.s("Guerra %s–%s", "%s–%s War") % [map.countries[a]["name"], map.countries[b]["name"]],
@@ -294,6 +297,15 @@ func declare(a: String, b: String, cb := "", goal := "", coalition: Array = [], 
 	wars[_next] = w
 	_foes_ok = false
 	_next += 1
+	if favors:
+		for r in refused:                        # recusaram a defesa: prestígio, aliança, opinião e confiança
+			if r[2]:
+				favors.prestige.add(r[1], float(Eu4Data.define("NCountry", "CALL_ALLY_DECLINE_PRESTIGE_PENALTY", -25.0))) if favors.prestige else null
+			else:
+				favors.decline(r[0], r[1])
+		for al in diplomacy.allies(a):           # aliado que entrou na guerra ofensiva: gasta os favores
+			if al in attackers and coalition.is_empty():
+				favors.joined_offensive(a, al)
 	if trust:
 		# confiança (wiki Diplomatic feedback#Trust): atender um chamado às armas +10 com quem chamou; ir à guerra −5 com o inimigo
 		for al in diplomacy.allies(a):
@@ -336,12 +348,18 @@ func sides(a: String, b: String, coalition: Array = [], called: Variant = null) 
 		for sub in diplomacy.subjects(a):
 			own.append(sub[0])
 	var defenders := _bloc(b)
+	last_refused = []
 	if indep:
 		for t in own:
 			defenders.erase(t)
 	for t in defenders.duplicate():
-		for al in diplomacy.allies(t) + diplomacy.guarantors(t):
+		var gs := diplomacy.guarantors(t)
+		for al in diplomacy.allies(t) + gs:
 			if not (al in defenders) and al != a and not (al in _bloc(a)):
+				# chamado defensivo (wiki Alliance#Calling the AI into wars): a IA pode recusar
+				if favors and not favors.accepts_call(t, al, a, false):
+					last_refused.append([t, al, al in gs and not (al in diplomacy.allies(t))])
+					continue
 				for x in _bloc(al):
 					if not (x in defenders):
 						defenders.append(x)
@@ -368,7 +386,10 @@ func sides(a: String, b: String, coalition: Array = [], called: Variant = null) 
 			continue
 		if called is Array and not (al in called):
 			continue
-		if called == null and mind and not mind.joins_offensive(al, a):
+		if favors:
+			if not favors.accepts_call(a, al, b, true):
+				continue                  # razões negativas ou sem os favores (wiki Alliance#Calling the AI into wars)
+		elif called == null and mind and not mind.joins_offensive(al, a):
 			continue                      # aliado só para a defesa
 		var ok := true
 		for d in defenders:              # aliado dos dois lados fica de fora
@@ -411,8 +432,18 @@ func add_battle(winner: String, loser: String, enemy_losses_k: float) -> void:
 	var w := war_between(winner, loser)
 	if w.is_empty():
 		return
+	add_part(w, winner, enemy_losses_k)
 	var pts := maxf(1.0, enemy_losses_k / 2.0)
 	w["battle_score"] = float(w["battle_score"]) + (pts if winner in w["attackers"] else -pts)
+
+
+## Contribuição de `tag` na guerra (favores do fim da guerra): baixas inflingidas (milhares) e desenvolvimento ocupado.
+func add_part(w: Dictionary, tag: String, v: float) -> void:
+	if w.is_empty():
+		return
+	if not w.has("part"):
+		w["part"] = {}
+	w["part"][tag] = float(w["part"].get(tag, 0.0)) + v
 
 
 ## A IA do outro lado aceitaria a paz branca? (se ela não está ganhando)
@@ -437,6 +468,8 @@ func end_war(id: int) -> void:
 		return
 	var final_score := score(w)
 	wars.erase(id)
+	if favors:
+		favors.on_war_ended(w)
 	if hre:
 		hre.on_war_ended(id, final_score)
 	_foes_ok = false

@@ -95,6 +95,8 @@ func _can_start(tag: String) -> bool:
 		return false
 	if economy and economy.is_bankrupt(tag):
 		return false
+	if war.favors and war.favors.is_preparing(tag):      # preparando para a guerra a pedido de um aliado
+		return false
 	if war_exhaustion and war_exhaustion.of(tag) >= MAX_EXHAUSTION:
 		return false
 	return true

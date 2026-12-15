@@ -67,14 +67,22 @@ const ACTIONS := {"improve": ["IMPROVERELATIONTITLE", "Melhorar relações", "GF
 		"imperial_grace": ["IMPERIALRELATIONSTITLE", "Conceder graça imperial", "GFX_diplomacy_action_relation"],
 		"demand_unlawful": ["DEMANDUNLAWFULTERRITORYTITLE", "Exigir território ilegal", "GFX_diplomacy_action_influence"],
 		"invite_hre": ["INVITETOHRETITLE", "Convidar ao Império", "GFX_diplomacy_action_influence"],
-		"abandon_union": ["ABANDONUNIONTITLE", "Abandonar a união pessoal", "GFX_diplomacy_action_dynasty"]}
+		"abandon_union": ["ABANDONUNIONTITLE", "Abandonar a união pessoal", "GFX_diplomacy_action_dynasty"],
+		"curry_favors": ["CURRYFAVORSTITLE", "Pedir favores", "GFX_diplomacy_action_influence"],
+		"prepare_for_war": ["TRADE_FAVORS_FOR_WAR_PREP_DIPLO_ACTION", "Pedir que se prepare para a guerra", "GFX_diplomacy_action_favors"],
+		"favors_for_trust": ["TRADE_FAVORS_FOR_TRUST_DIPLO_ACTION", "Trocar favores por confiança", "GFX_diplomacy_action_favors"],
+		"favors_for_gold": ["TRADE_FAVORS_FOR_GOLD_DIPLO_ACTION", "Trocar favores por ducados", "GFX_diplomacy_action_favors"],
+		"favors_for_men": ["TRADE_FAVORS_FOR_MEN_DIPLO_ACTION", "Trocar favores por soldados", "GFX_diplomacy_action_favors"],
+		"favors_for_sailors": ["TRADE_FAVORS_FOR_SAILORS_DIPLO_ACTION", "Trocar favores por marinheiros", "GFX_diplomacy_action_favors"]}
 ## Categorias da lista de ações do EU4, na ordem (chave DIPLOMACYACTION_CATEGORY_<id>, ícone) e as
 ## ações de cada uma (as nossas de DiploActions e, apagadas, as do EU4 que ainda não existem aqui).
 const CATEGORIES := [["alliance", "GFX_diplomacy_action_alliance"], ["influence", "GFX_diplomacy_action_influence"],
 		["relation", "GFX_diplomacy_action_relation"], ["dynasty", "GFX_diplomacy_action_dynasty"],
-		["covert", "GFX_diplomacy_action_covert"], ["economy", "GFX_diplomacy_action_economy"]]
+		["covert", "GFX_diplomacy_action_covert"], ["economy", "GFX_diplomacy_action_economy"],
+		["favors", "GFX_diplomacy_action_favors"]]
 const CATEGORY_NAMES := {"alliance": "Ações de aliança", "influence": "Ações de influência", "relation": "Ações de relações",
-		"dynasty": "Ações dinásticas", "covert": "Ações secretas", "economy": "Ações econômicas"}
+		"dynasty": "Ações dinásticas", "covert": "Ações secretas", "economy": "Ações econômicas",
+		"favors": "Favores"}
 const CATEGORY_OF := {"alliance": "alliance", "break_alliance": "alliance", "join_coalition": "alliance",
 		"leave_coalition": "alliance", "guarantee": "influence", "improve": "relation", "insult": "relation",
 		"royal_marriage": "dynasty", "break_marriage": "dynasty", "build_spy_network": "covert", "support_rebels": "covert",
@@ -85,16 +93,19 @@ const CATEGORY_OF := {"alliance": "alliance", "break_alliance": "alliance", "joi
 		"support_independence": "alliance", "ask_support_independence": "alliance", "share_maps": "relation",
 		"claim_throne": "dynasty", "annex": "influence", "abandon_union": "dynasty",
 		"grant_free_city": "influence", "revoke_free_city": "influence", "grant_electorate": "influence",
-		"remove_electorate": "influence", "imperial_grace": "relation", "demand_unlawful": "influence", "invite_hre": "influence"}
+		"remove_electorate": "influence", "imperial_grace": "relation", "demand_unlawful": "influence", "invite_hre": "influence",
+		"curry_favors": "influence", "prepare_for_war": "favors", "favors_for_trust": "favors", "favors_for_gold": "favors",
+		"favors_for_men": "favors", "favors_for_sailors": "favors"}
 ## Ações do EU4 que o jogo ainda não tem: categoria -> [[chave do título, nome em português]].
 const TODO_ACTIONS := {"alliance": [["OFFERCONDOTTIERITITLE", "Oferecer condottieri"]],
 		"influence": [["ENFORCEPEACETITLE", "Impor a paz"], ["VASSALTITLE", "Oferecer vassalagem"],
-			["CURRYFAVORSTITLE", "Pedir favores"], ["THREATENWARTITLE", "Ameaçar com guerra"],
+			["THREATENWARTITLE", "Ameaçar com guerra"],
 			["INFLUENCENATIONTITLE", "Influenciar nação"]],
 		"relation": [],
 		"dynasty": [],
 		"covert": [],
-		"economy": [["embargo", "Embargo"]]}
+		"economy": [["embargo", "Embargo"]],
+		"favors": [["TRADE_FAVORS_FOR_HEIR_DIPLO_ACTION", "Pedir parente como herdeiro"]]}
 const GOOD := Color(0.55, 0.9, 0.45)
 const BAD := Color(1.0, 0.42, 0.35)
 
@@ -251,7 +262,8 @@ func fill(tag: String) -> void:
 				+ ("\n\n" + view.power.mind.text(tag, player) if view.power.mind else "") \
 				+ ("\n\n" + Loc.clean(Loc.f("DIPLO_WHO_TRUST", {"WHO1": c["name"], "WHO2": map.countries[player]["name"]},
 						"%s confia em %s: " % [c["name"], map.countries[player]["name"]])) + str(roundi(dip.trust.of(tag, player))) \
-						+ " (" + Trust.level_text(dip.trust.of(tag, player)) + ")" if dip.trust else ""))
+						+ " (" + Trust.level_text(dip.trust.of(tag, player)) + ")" if dip.trust else "") \
+				+ ("\n" + dip.favors.tooltip(player, tag) if dip.favors else ""))
 		_value(root, "relation_value_2", _num(o2), o2, Loc.f("OPINIONOF", {"WHO_ADJ": map.countries[player]["name"],
 				"NAME": c["name"]}, "Opinião de %s sobre %s:" % [map.countries[player]["name"], c["name"]]) + "\n" \
 				+ DiploActions.breakdown_text(dip.breakdown(player, tag)))
@@ -539,12 +551,33 @@ func _belligerents(list: Control, tags: Array, item: String, ours: bool) -> void
 			var c := row.find_child(n, true, false) as Control
 			if c:
 				c.hide()
+		# chamado ofensivo (wiki Alliance): o aliado da IA só vem com razões positivas e os favores (CALL_TO_ARMS_COST)
+		var fv: Favors = view.diplo.favors
+		var willing := true
+		if ours and fv and t != view.player:
+			var reasons := fv.call_reasons(view.player, t, _war_target, true)
+			willing = fv.accepts_call(view.player, t, _war_target, true)
+			var acc := row.find_child("ai_accept", true, false) as Eu4Gui.Icon
+			if acc:
+				acc.show()
+				acc.set_frame(1 if willing else 0)
+				acc.tooltip_text = "\n".join(reasons.map(func(x): return str(x[0]) + " " + ("%+d" % int(x[1]))))
+			var fc := row.find_child("favors_cost", true, false) as Control
+			if fc:
+				fc.show()
+				view._txt(row, "favors_cost", str(roundi(fv._d("CALL_TO_ARMS_COST", 10))))
+				fc.tooltip_text = Loc.clean(Loc.f("CALL_FAVORS_COST", {"COUNTRY": view.map.country_name(t),
+						"AMOUNT": str(roundi(fv._d("CALL_TO_ARMS_COST", 10)))}, "")) + "\n" + fv.tooltip(view.player, t)
+			if not willing:
+				_called.erase(t)
 		var cb := row.find_child("call_checkbox", true, false) as Eu4Gui.Button2
 		if cb:
 			var on: bool = (t in _called) if ours else true
 			cb.set_frame(1 if on else 0)
 			cb.tooltip_text = (Loc.s("Chamar para a guerra", "Call to arms") if ours else Loc.s("Entra na guerra", "Joins the war"))
-			if ours:
+			if ours and not willing:
+				Eu4Gui.set_enabled(cb, false)
+			elif ours:
 				cb.pressed.connect(func():
 					if t in _called:
 						_called.erase(t)
@@ -875,6 +908,8 @@ func _action_row(row: Control, a: String, tag: String, player: String) -> void:
 			name = Loc.t("CANCELOFFERSUPPORTINDEPENDENCETITLE", "Fim do apoio à independência")
 		if a == "build_spy_network" and dip.espionage and dip.espionage.is_building(player, tag):
 			name = Loc.t("RECALL", "Chamar de volta") + " — " + name
+		if a == "curry_favors" and dip.favors and dip.favors.is_currying(player, tag):
+			name = Loc.t("CANCEL_CURRYFAVORSTITLE", "Parar de pedir favores")
 		var btn := row.find_child("button_diploaction", true, false) as BaseButton
 		var top := a in ["declare_war", "white_peace"]      # linha de categoria: o texto já está
 		if btn and not top:
@@ -895,7 +930,7 @@ func _action_row(row: Control, a: String, tag: String, player: String) -> void:
 ".join(cb_list.map(func(c): return CasusBelli.name_of(c)))
 		var dico := row.find_child("diplomat", true, false) as Control
 		if dico:
-			dico.visible = a == "improve" or a == "build_spy_network"
+			dico.visible = a == "improve" or a == "build_spy_network" or a == "curry_favors"
 		var why := dip.why_not(a, player, tag)
 		var tip := name
 		if dip.espionage and a == "build_spy_network":
@@ -918,6 +953,15 @@ func _action_row(row: Control, a: String, tag: String, player: String) -> void:
 					"−20 prestige, −100 opinion with them and −50 with their other marriage partners; gives a personal union casus belli")
 		elif a == "abandon_union":
 			tip += String.chr(10) + Loc.s("−25 de prestígio e 5 anos de trégua", "−25 prestige and a 5-year truce")
+		elif dip.favors and a == "curry_favors":
+			tip += String.chr(10) + Loc.clean(Loc.f("CANCEL_CURRY_FAVORS_DESC" if dip.favors.is_currying(player, tag) else "CURRY_FAVORS_DESC",
+					{"COUNTRY": view.map.country_name(tag)}, "")) + String.chr(10) + dip.favors.tooltip(player, tag)
+		elif dip.favors and a == "prepare_for_war":
+			tip += String.chr(10) + Loc.clean(Loc.f("PREPARE_WAR_DESC", {"COST": str(roundi(dip.favors._d("PREPARE_FOR_WAR_COST", 10))),
+					"COUNTRY": view.map.country_name(tag), "MONTHS": str(roundi(dip.favors._d("PREPARE_FOR_WAR_MONTHS", 12)))}, "")) \
+					+ String.chr(10) + dip.favors.tooltip(player, tag)
+		elif dip.favors and a.begins_with("favors_for_"):
+			tip += String.chr(10) + dip.favors.trade_desc(a.trim_prefix("favors_for_"), player, tag) + String.chr(10) + dip.favors.tooltip(player, tag)
 		elif a == "share_maps":
 			var stt := dip.share_tooltip(player, tag)
 			if stt != "":

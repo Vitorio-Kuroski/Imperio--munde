@@ -28,7 +28,8 @@ const ACTIONS := ["improve", "alliance", "royal_marriage", "guarantee", "break_a
 		"infiltrate_administration", "steal_maps", "justify_trade_conflict", "agitate_for_liberty",
 		"support_independence", "ask_support_independence", "share_maps", "claim_throne", "annex", "abandon_union",
 		"grant_free_city", "revoke_free_city", "grant_electorate", "remove_electorate", "imperial_grace",
-		"demand_unlawful", "invite_hre"]
+		"demand_unlawful", "invite_hre", "curry_favors", "prepare_for_war", "favors_for_trust", "favors_for_gold",
+		"favors_for_men", "favors_for_sailors"]
 const IMPROVE_BASE := 3.0
 
 var liberty: Liberty                 # main.gd define (apoiar a independência)
@@ -48,6 +49,7 @@ var prestige: Prestige             # main.gd define (pedir mapas transfere prest
 var espionage: Espionage           # main.gd define (rede de espiões e apoiar rebeldes; os diplomatas são os mesmos)
 var hre: HRE                       # main.gd define (ações do imperador)
 var trust: Trust                   # main.gd define (confiança)
+var favors: Favors                 # main.gd define (favores)
 var mind: AIMind                   # main.gd define (atitudes, na aceitação de aliança)
 var navy: Navy                     # main.gd define (força naval, na aceitação de aliança)
 var unions: Unions                  # main.gd define
@@ -150,7 +152,7 @@ func diplomats(tag: String) -> int:
 
 func free_diplomats(tag: String) -> int:
 	return maxi(0, diplomats(tag) - improving.get(tag, []).size() - (espionage.used_diplomats(tag) if espionage else 0)
-			- (unions.used_diplomats(tag) if unions else 0))
+			- (unions.used_diplomats(tag) if unions else 0) - (favors.used_diplomats(tag) if favors else 0))
 
 
 ## Países com quem há acordos que ocupam relação diplomática (wiki, Diplomacy#Diplomatic relations cap): cada país conta uma vez.
@@ -434,6 +436,19 @@ func _why_not(action: String, actor: String, target: String) -> String:
 			return espionage.why_not_steal(actor, target) if espionage else "?"
 		"share_maps":
 			return why_not_share(actor, target)
+		"curry_favors":
+			if favors == null:
+				return "?"
+			if favors.is_currying(actor, target):
+				return ""                       # chamar o diplomata de volta
+			if free_diplomats(actor) <= 0:
+				return Loc.s("Sem diplomata livre", "No free diplomat")
+			if war and war.hostile(actor, target):
+				return Loc.s("Em guerra", "At war")
+		"prepare_for_war":
+			return favors.why_not_prepare(actor, target) if favors else "?"
+		"favors_for_trust", "favors_for_gold", "favors_for_men", "favors_for_sailors":
+			return favors.why_not_trade(action.trim_prefix("favors_for_"), actor, target) if favors else "?"
 		"claim_throne":
 			return unions.why_not_claim(actor, target) if unions else "?"
 		"annex":
@@ -587,6 +602,17 @@ func act(action: String, actor: String, target: String) -> String:
 			msg = Loc.t("STEALMAPTITLE", "Roubar mapas") + ": " + name
 		"share_maps":
 			msg = share_maps(actor, target)
+		"curry_favors":
+			favors.toggle_curry(actor, target)
+			msg = Loc.t("CURRYFAVORSTITLE", "Pedir favores") + ": " + name if favors.is_currying(actor, target) \
+					else Loc.t("CANCEL_CURRYFAVORSTITLE", "Parar de pedir favores") + ": " + name
+		"prepare_for_war":
+			favors.prepare(actor, target)
+			msg = Loc.t("PREPARE_FOR_WAR", "Preparar para a guerra") + ": " + name
+		"favors_for_trust", "favors_for_gold", "favors_for_men", "favors_for_sailors":
+			var kind := action.trim_prefix("favors_for_")
+			msg = favors.trade_desc(kind, actor, target)
+			favors.trade(kind, actor, target)
 		"claim_throne":
 			unions.claim(actor, target)
 			msg = Loc.s("Reivindicamos o trono de %s", "We claimed the throne of %s") % name
