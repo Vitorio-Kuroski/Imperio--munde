@@ -187,3 +187,5 @@ nas texturas do mapa (grava em `user://eu4`): `Eu4Importer.new()`, `add_source("
    estado e progresso das reformas de governo, eventos para a IA por MTTH/pulso, IA que toma decisões e adota
    políticas, agendas e terras dos estamentos, desastres, pretendentes, personalidades do governante,
    salvamento automático, marcadores de outras datas.
+
+- **Objetivo futuro: compatibilidade com mods do EU4.** Compatibilidade com mods do EU4 (objetivo futuro do usuário, registrado em 15/12/2026): o importador junta "jogo base + lista de mods" como o EU4 — arquivo do mod com o mesmo nome substitui o do jogo, arquivo novo soma, `replace_path` do .mod apaga a pasta do jogo base, a ordem de carregamento decide —; mapas novos entram pelo mesmo caminho (provinces.bmp, definition.csv, area.txt...). Primeiro caso de teste: o mod 1356 unificado do usuário. Limites: comandos de script que o jogo ainda não entende são ignorados (quanto mais do EU4 o jogo cobrir, mais mods funcionam), aproximações do motor valem também para os mods, mods de interface que renomeiam elementos dos .gui quebram as telas que dependem desses nomes, e mods grandes pesam nos eventos.
