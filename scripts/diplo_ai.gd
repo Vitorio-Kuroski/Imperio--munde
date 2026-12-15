@@ -206,3 +206,138 @@ func _think(tag: String) -> void:
 	for t in diplo.improving.get(tag, []).duplicate():
 		if t in diplomacy.allies(tag) or not map.owns_any(str(t)) or diplo.why_not("improve", tag, str(t)) != "":
 			diplo.improving[tag].erase(t)
+	_think_more(tag, cands)
+
+
+# ------------------------------------------------------------------ ações novas (passos 1–6 da diplomacia)
+## A IA usa as ações de acesso, influência, favores, economia e grande potência, uma de cada tipo por ano, pelas
+## constantes NAI quando existem (DIPLOMATIC_ACTION_*). APROXIMAÇÃO das prioridades do motor (a IA do EU4 decide por
+## "desejos" das atitudes: tabela da wiki Relations — warn para hostil/indignado/dominador, vassalize para amigável).
+func _think_more(tag: String, cands: Array) -> void:
+	var propose := _ai("DIPLOMATIC_ACTION_PROPOSE_SCORE", 50.0)
+	var ac: Access = diplo.access
+	var fv: Favors = diplo.favors
+	var ed: EconDiplo = diplo.econ_diplo
+	var gp: GreatPowers = diplo.great_powers
+	var at_war: bool = war != null and war.at_war(tag)
+	# acesso militar: em guerra, pede a quem faz fronteira com um inimigo (DIPLOMATIC_ACTION_MILITARY_ACCESS_*)
+	if ac and at_war:
+		var foes: Array = war.enemies_of(tag)
+		for t in cands:
+			if t in foes or ac.has_mil(tag, t) or ac.why_not_ask_mil(tag, t) != "":
+				continue
+			var borders := false
+			for e in foes:
+				if cbs._neighbors(t).has(e):
+					borders = true
+					break
+			if borders and Access.sum(ac.mil_reasons(tag, t)) > 0.0:
+				ac.ask_mil(tag, t)
+				break
+	# aviso: atitude com desejo "warn" (hostil, indignado, dominador), vizinhos em comum × WARNING_WARN_FACTOR
+	if ac and mind:
+		var nb: Dictionary = cbs._neighbors(tag)
+		for t in cands:
+			if not (str(mind.attitude(tag, t)) in ["hostile", "outraged", "domineering"]) or ac.why_not_warn(tag, t) != "":
+				continue
+			var common := 0
+			for n in cbs._neighbors(t):
+				if nb.has(n):
+					common += 1
+			if nb.has(t) and _rand(_ai("DIPLOMATIC_ACTION_WARNING_WARN_FACTOR", 50.0) * common) >= propose:
+				ac.warn(tag, t)
+				break
+	# oferecer vassalagem: aliado com atitude amigável que aceitaria (VASSALIZE_DEVELOPMENT_FACTOR × desenvolvimento)
+	if ac and mind and not at_war:
+		for t in diplomacy.allies(tag):
+			if str(mind.attitude(tag, t)) == "friendly" and ac.why_not_vassalize(tag, t) == "" \
+					and Access.sum(ac.vassal_reasons(tag, t)) > 0.0 and t != power.player:
+				ac.vassalize(tag, t)
+				break
+	# pedir favores: diplomata livre no aliado de maior desenvolvimento (CURRY_FAVORS_DEVELOPMENT_FACTOR ×
+	# CURRY_FAVORS_ALLIANCE_FACTOR); chama de volta quem deixou de ser aliado
+	if fv:
+		for t in fv.currying.get(tag, []).duplicate():
+			if not (t in diplomacy.allies(tag)):
+				fv.toggle_curry(tag, t)
+		if diplo.free_diplomats(tag) > 0 and fv.currying.get(tag, []).is_empty():
+			var best := ""
+			var bs := 0.0
+			for t in diplomacy.allies(tag):
+				var s: float = diplo.economy.development(t) * _ai("DIPLOMATIC_ACTION_CURRY_FAVORS_DEVELOPMENT_FACTOR", 0.2) \
+						* _ai("DIPLOMATIC_ACTION_CURRY_FAVORS_ALLIANCE_FACTOR", 4.0)
+				if s > bs:
+					bs = s
+					best = t
+			if best != "" and _rand(bs) >= propose:
+				fv.toggle_curry(tag, best)
+		# favores sobrando viram confiança (MIN_FAVOURS_FOR_ADDING_TRUST)
+		for t in diplomacy.allies(tag):
+			if fv.of(tag, t) >= float(Eu4Data.define("NDiplomacy", "MIN_FAVOURS_FOR_ADDING_TRUST", 100)) and fv.why_not_trade("trust", tag, t) == "":
+				fv.trade("trust", tag, t)
+	# embargo: rival com valor em nós em comum (EMBARGO_TRADE_POWER_FACTOR × valor + WAR_FACTOR em guerra)
+	if ed and rivals and ed.trade:
+		for r in rivals.of(tag):
+			if ed.embargoes.has(tag + ">" + r) or ed.why_not_embargo(tag, r) != "":
+				continue
+			var shared := 0.0
+			var tr: Trade = ed.trade
+			# valor (por mês) que o rival leva dos nós em comum: total do nó ÷ 12 × a parte dele (APROXIMAÇÃO de
+			# "value of shared nodes" do NAI)
+			for i in tr.node_power.size():
+				if tr.node_power[i].has(tag) and tr.node_power[i].has(r) and i < tr.total_value.size():
+					shared += float(tr.total_value[i]) / 12.0 * tr.share(r, i)
+			if shared < _ai("DIPLOMATIC_ACTION_EMBARGO_TRADE_POWER_THRESHOLD", 1.0):
+				continue
+			var s := _ai("DIPLOMATIC_ACTION_EMBARGO_TRADE_POWER_FACTOR", 25.0) * shared \
+					+ (_ai("DIPLOMATIC_ACTION_EMBARGO_WAR_FACTOR", 50.0) if at_war else 0.0)
+			if _rand(s) >= propose:
+				ed.toggle_embargo(tag, r)
+				break
+	# subsídios: aliado pobre (renda < SUBSIDIES_MAX_RELATIVE_INCOME da nossa) ou em guerra com rival, com renda ≥
+	# MIN_INCOME_FOR_SUBSIDIES; 10% da renda por SUBSIDY_YEARS (APROXIMAÇÃO do valor)
+	if ed and diplo.economy:
+		var inc: float = float(diplo.economy.income(tag).get("total", 0.0))
+		if inc >= _ai("MIN_INCOME_FOR_SUBSIDIES", 20.0):
+			for t in diplomacy.allies(tag):
+				if ed.subsidies.has(tag + ">" + t) or t == power.player:
+					continue
+				var ti: float = float(diplo.economy.income(t).get("total", 0.0))
+				var s := 0.0
+				if ti < inc * _ai("DIPLOMATIC_ACTION_SUBSIDIES_MAX_RELATIVE_INCOME", 0.33):
+					s += _ai("DIPLOMATIC_ACTION_SUBSIDIES_RELATIVE_INCOME_FACTOR", 30.0)
+				if rivals and war:
+					for e in war.enemies_of(t):
+						if rivals.is_rival(tag, e):
+							s += _ai("DIPLOMATIC_ACTION_SUBSIDIES_WAR_WITH_RIVAL_FACTOR", 30.0)
+							break
+				s += minf(diplo.opinion(tag, t), _ai("DIPLOMATIC_ACTION_SUBSIDIES_RELATIONS_MAX", 100.0)) \
+						* _ai("DIPLOMATIC_ACTION_SUBSIDIES_RELATIONS_FACTOR", 0.3)
+				var amt := maxf(_ai("DIPLOMATIC_ACTION_SUBSIDIES_MIN_VALUE", 0.5), inc * 0.1)
+				if _rand(s) >= propose and ed.why_not_subsidize(tag, t, amt) == "":
+					ed.subsidize(tag, t, amt, int(_ai("SUBSIDY_YEARS", 20.0)))
+					break
+	# influenciar nação (grande potência): aliado ou quem faz fronteira com um rival nosso (INFLUENCE_NATION_*)
+	if gp and gp.is_great(tag) and diplo.economy:
+		var inc2: float = float(diplo.economy.income(tag).get("total", 0.0))
+		for t in cands:
+			if gp.why_not_action("influence_nation", tag, t) != "":
+				continue
+			if gp.influence_cost(t) > inc2 * _ai("DIPLOMATIC_ACTION_INFLUENCE_NATION_MONTHLY_INCOME", 6.0):
+				continue
+			var s := 0.0
+			var ally: bool = t in diplomacy.allies(tag)
+			var anti := false
+			if rivals:
+				for r in rivals.of(tag):
+					if cbs._neighbors(t).has(r):
+						anti = true
+						break
+			if not ally and not anti:
+				continue
+			s = _ai("DIPLOMATIC_ACTION_INFLUENCE_NATION_BASE_FACTOR", 20.0) \
+					+ (_ai("DIPLOMATIC_ACTION_INFLUENCE_NATION_ALLY_FACTOR", 30.0) if ally else 0.0) \
+					+ (_ai("DIPLOMATIC_ACTION_INFLUENCE_NATION_ANTI_RIVAL_FACTOR", 30.0) if anti else 0.0)
+			if _rand(s) >= propose:
+				gp.influence(tag, t)
+				break

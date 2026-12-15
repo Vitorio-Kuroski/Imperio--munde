@@ -101,7 +101,20 @@ func has_mil(a: String, b: String) -> bool:
 
 
 ## Países em cujas terras `tag` entra pelo acesso (o próprio e o dos companheiros de guerra).
+var _mt_cache := {}                 # tag -> [carimbo, lista] (refeito quando muda o dia, o acesso ou as guerras)
+
+
 func mil_targets(tag: String) -> Array:
+	var stamp := "%d|%d|%d" % [_today(), version, war.wars.size() if war else 0]
+	var c: Array = _mt_cache.get(tag, [])
+	if not c.is_empty() and c[0] == stamp:
+		return c[1]
+	var out := _mil_targets(tag)
+	_mt_cache[tag] = [stamp, out]
+	return out
+
+
+func _mil_targets(tag: String) -> Array:
 	var out := []
 	var who := [tag]
 	if war:

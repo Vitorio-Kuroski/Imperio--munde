@@ -114,12 +114,25 @@ func _run_month(limit: int, one := false) -> void:
 	_month_us += Time.get_ticks_usec() - t
 
 
+## Medição por trabalho (testes): com `profile_on`, `profile` soma os ms de cada "script.método".
+var profile_on := false
+var profile := {}
+
+
+func _job_name(c: Callable) -> String:
+	var o: Object = c.get_object()
+	var sc: Variant = o.get_script() if o else null
+	return (str(sc.resource_path.get_file()) if sc else str(o)) + "." + str(c.get_method())
+
+
 ## Roda a fila até `limit` (µs; −1 = até o fim); `one` = só um trabalho.
 func _run(q: Array, limit: int, one := false) -> void:
 	while not q.is_empty() and (limit < 0 or Time.get_ticks_usec() < limit):
 		_running = q
 		_insert = 0
 		var j: Variant = q[0]
+		var t0 := Time.get_ticks_usec() if profile_on else 0
+		var key := ""
 		if j is Array:
 			var pos: int = j[1]
 			if pos >= j[0].size():
@@ -127,10 +140,16 @@ func _run(q: Array, limit: int, one := false) -> void:
 				continue
 			j[1] = pos + 1
 			j[2].call(j[0][pos])
+			if profile_on:
+				key = _job_name(j[2])
 		else:
 			q.pop_front()
 			if (j as Callable).is_valid():
 				j.call()
+				if profile_on:
+					key = _job_name(j)
+		if profile_on and key != "":
+			profile[key] = float(profile.get(key, 0.0)) + float(Time.get_ticks_usec() - t0) / 1000.0
 		if one:
 			break
 
