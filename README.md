@@ -44,9 +44,10 @@ compila a versão Android sozinho.
 | Ação | Tecla / mouse |
 |---|---|
 | Selecionar província | Botão esquerdo |
-| Mover câmera | WASD, setas, arrastar com botão direito/do meio ou ponteiro na borda da tela |
+| Mover câmera | WASD, setas, ponteiro na borda da tela ou o minimapa (no celular, arrastar) |
 | Zoom | Roda do mouse (pinça no celular) ou botões do minimapa |
-| Selecionar exército / frota | Clicar no marcador no mapa |
+| Selecionar exército / frota | Clicar no marcador no mapa; arrastar com o botão esquerdo seleciona os exércitos na área |
+| Províncias de interesse | Com o feedback diplomático aberto no seu país, clicar nas províncias do mapa |
 | Mandar marchar / navegar | Com o exército ou a frota selecionado, clicar (ou botão direito) na província |
 | Tirar a seleção | Esc |
 | Tela cheia | F11 ou Alt+Enter |
@@ -176,21 +177,26 @@ Terra a mais de 200 km de qualquer âncora fica sem dono (Saara, Arábia, estepe
 ## O que o jogo já tem
 Com o EU4 importado: economia (impostos, produção, comércio pelos nós, empréstimos, inflação,
 corrupção), pontos de monarca, tecnologias, ideias, políticas, decisões e eventos do EU4, conselheiros,
-estamentos, instituições, religião e missionários, culturas aceitas, núcleos e sobre-extensão,
-autonomia, agitação e rebeldes, sucessão (herdeiros, consortes, regências, eleições), diplomacia
-(alianças, casamentos, rivais, espiões, súditos e desejo de liberdade), exércitos, generais e
-conquistadores, frota (combate naval, transporte, bloqueio, almirantes e exploradores), guerra
-(casus belli, combate, cercos, tratados de paz, expansão agressiva e coalizões), IA (guerra, paz,
-diplomacia, construção, espionagem, frota), Terra Incógnita e névoa de guerra, salvar e carregar,
-eventos do EU4 (pulsos, tempo médio e gatilhos como novo governante, início da partida e cercos) e um
-mundo que dá a volta (passando da borda leste do mapa aparece a oeste; exércitos e frotas atravessam o
-Pacífico).
+estamentos, instituições, religião e missionários, culturas aceitas e união cultural, núcleos, estados e
+territórios, sobre-extensão, autonomia, agitação e rebeldes, devastação e saque, sucessão (herdeiros,
+consortes, regências, eleições), Sacro Império (autoridade imperial, reformas, eleição do imperador,
+defesa dos príncipes, cidades livres, eleitores, ligas religiosas e incidentes, com a tela do EU4),
+diplomacia (alianças, casamentos, rivais, espiões, súditos e desejo de liberdade, confiança, favores e
+chamado às armas, províncias de interesse e atitude, acesso militar e bases da frota, avisos, vassalagem
+e marcas, ameaçar com guerra, impor a paz, presentes, subsídios, transferência de poder comercial,
+embargos, partilha de conhecimento, vender províncias e navios), exércitos com os bonecos 3D do EU4,
+generais e conquistadores, frota (combate naval, transporte, bloqueio, almirantes e exploradores),
+guerra (casus belli, combate, cercos, surtidas, tratados de paz com a aceitação da IA do EU4, expansão
+agressiva e coalizões), IA (guerra, paz, diplomacia, construção, espionagem, frota), Terra Incógnita e
+névoa de guerra, salvar e carregar, eventos do EU4 (pulsos, tempo médio e gatilhos como novo governante,
+início da partida e cercos) e um mundo que dá a volta (passando da borda leste do mapa aparece a oeste;
+exércitos e frotas atravessam o Pacífico).
 Os detalhes, as regras do EU4 usadas e as aproximações estão no [`CLAUDE.md`](CLAUDE.md).
 
 ## Próximos passos
-Missões do EU4: antes, as condições e efeitos que elas mais usam (`python tools/missoes_faltam.py
-"<pasta do EU4 importado>" .` conta o que falta nas 4809 missões). Também: desempenho do fim do mês,
-painel do EU4 da frota, alcance de visão exato e a IA respeitando a névoa, escolha de mercadores e da
-capital comercial, estados e colônias, eventos para a IA por MTTH/pulso, e o resto do visual do mapa
-do EU4 (água animada, colormaps por estação, texturas de detalhe do terreno, bordas). Ver
+Diplomacia: reputação diplomática, número de relações na tela, grandes potências e hegemonia, e a IA
+usando as ações diplomáticas novas. Depois: missões do EU4 (antes as condições e efeitos que elas mais
+usam — `python tools/missoes_faltam.py "<pasta do EU4 importado>" .`), desempenho do fim do mês, painel
+do EU4 da frota, alcance de visão exato e a IA respeitando a névoa, escolha de mercadores e da capital
+comercial, colônias, eventos para a IA por MTTH/pulso e o resto do visual do mapa do EU4. Ver
 [`docs/CONTINUAR.md`](docs/CONTINUAR.md).

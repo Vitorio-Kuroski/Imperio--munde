@@ -1,6 +1,6 @@
 # Nota de passagem: continuar o trabalho numa sessão nova
 
-Atualizada em 08/12/2026. Leia antes o `CLAUDE.md`, que descreve todos os sistemas do jogo; aqui fica
+Atualizada em 15/12/2026. Leia antes o `CLAUDE.md`, que descreve todos os sistemas do jogo; aqui fica
 só o que não está nele (quem é o usuário, regras de trabalho, como testar e o que está em aberto).
 
 ## Quem é o usuário e o que ele quer
@@ -69,18 +69,16 @@ só o que não está nele (quem é o usuário, regras de trabalho, como testar e
 - Avançar o tempo nos testes com `main.clock._advance_day()` (emitir `month_passed` à mão não muda
   a data).
 
-## Estado do repositório (08/12/2026, fim do dia)
-- **Commits locais ainda NÃO enviados**: todos desde `2bcb9ba` (`git status -sb` mostra quantos:
-  "ahead N"; eram 15 no fim de 08/12). O usuário ainda não respondeu se pode fazer o push — pergunte antes. Depois do push,
-  confira o workflow "APK Android" (ele compila o C++ para Android: agora há `native/src/borders.cpp`
-  além do pathfinder).
+## Estado do repositório (15/12/2026)
+- **Commits locais ainda NÃO enviados**: 32 desde `afa4797` (`git status -sb` mostra "ahead N"). O
+  usuário respondeu "ainda não" ao push — pergunte de novo antes de enviar. Depois do push, confira o
+  workflow "APK Android" (compila o C++ para Android).
 - Ao clonar em outro lugar, rode `git submodule update --init` (o godot-cpp). Os binários do C++
   (`bin/*.dll`, `*.so`, `*.a`) não vão para o git: compile de novo (ver "Parte em C++" no `CLAUDE.md`);
   sem eles o jogo usa o GDScript (e as fronteiras voltam a ser desenhadas pelo `map.gdshader`).
-- **Os importadores mudaram** (texturas novas do mapa: atlas, colormaps das estações, água, bordas,
-  rios; `terrain_idx.png` agora em resolução inteira). O usuário precisa **importar o EU4 de novo**
-  pela tela inicial do jogo — lembre-o. No PC dele as texturas já estão em `user://eu4` (gravadas
-  pelos testes), mas o celular precisa reimportar.
+- **Os importadores mudaram de novo** (modelos 3D das unidades em gfx/models, mapicons.gui, hre.gui,
+  hre_vote.gui, menubar.gui, ícones GFX_emperor_*/GFX_imperial_diet_incident_*, GFX_diplomacy_action_favors e
+  _access). O usuário precisa **importar o EU4 de novo** pela tela de opções — lembre-o.
 - Os arquivos soltos do usuário na raiz (`icone_*.png/.dds`, `previa_*.png`, `relatorio_*.png`) nunca
   entram nos commits.
 
@@ -100,6 +98,13 @@ só o que não está nele (quem é o usuário, regras de trabalho, como testar e
   `get_page_text`/`javascript_tool` com `document.body.innerText`).
 - Reclama de demora: responda curto, avise o que está fazendo e não espere testes longos sem dizer.
 - Mandou **parar** ("para") uma vez — quando ele pede, pare mesmo que o hook "[continua]" insista.
+- Manda **links da wiki** (ex.: "https://eu4.paradoxwikis.com/Diplomacy") pedindo para comparar com o jogo e
+  fazer o que falta. Trabalho grande vai **em passos** ("é uma grande mecânica, você pode dividir em passos"):
+  proponha a lista de passos, faça um por vez, faça commit de cada um e termine perguntando se segue para o
+  próximo — ele responde "sim" / "sim, passo N". Ler a wiki: `mcp__Claude_Browser__navigate` e
+  `javascript_tool` com `document.querySelector('#mw-content-text').innerText`; fórmulas que a página mostra como
+  imagem saem do texto-fonte (`fetch('/index.php?title=<Página>&action=raw')`).
+- Pediu o comando para rodar o jogo: `& "C:\Users\vitor\godot\Godot_v4.7.2-stable_win64.exe" --path "C:\Users\vitor\Imperio--munde"`.
 
 ## Capturas de tela (o que mais usamos nesta sessão)
 `scripts/_t.gd` (apague antes de commitar), rodado com
@@ -138,53 +143,47 @@ nas texturas do mapa (grava em `user://eu4`): `Eu4Importer.new()`, `add_source("
 `C:\Users\vitor\Downloads\JOGOS\Europa Universalis IV\gfx\FX` (`pdxmap.shader`, `pdxwater.shader`,
 `border.shader`, `river.shader`, `restorescene.shader`, `standardfuncsgfx.fxh`, `constants.fxh`).
 
-## O que foi feito na 2ª sessão de 08/12/2026 (detalhes no `CLAUDE.md`, seção das texturas do mapa)
-1. Missões: `add_province_modifier`, `total_development`, `trade_share`/`is_strongest_trade_power`/escopo
-   `home_trade_node`, `num_of_times_improved` (avaliáveis 38%). Vagas de construção do terreno
-   (farmlands/grasslands/drylands +1, `Construction.terrain_slots`).
-2. **Visual do mapa do EU4** (o usuário pediu "água, cores por estação, detalhe do terreno e bordas"):
-   - terreno do atlas (`map.gdshader` = PixelShaderTerrain do `pdxmap.shader`), luz CalculateMapLighting,
-     terras sem dono só com o terreno;
-   - estações: `SeasonColormap` (colormap da data) e `SeasonPost` (pós-efeito `restorescene.shader`:
-     hsv/colorbalance do `seasons.txt` — é o que deixa o EU4 pálido/azulado no inverno), neve
-     (ApplySnow pelo `climate.txt`);
-   - água: `WaterLayer` + `water.gdshader` (`pdxwater.shader`), costa = borda da água;
-   - nomes e divisas dos mares (lagos sem nome);
-   - rios com as texturas do `river.shader` e a largura medida nas capturas;
-   - **fronteiras em curvas lisas em C++** (`ImBorders`, `native/src/borders.cpp` + `BorderLayer`):
-     divisas tiradas dos pixels, suavizadas; faixas da cor de cada país de perto, contínuas em volta de
-     cada país (`ImBorders.bands`, refeitas quando muda dono), também na costa;
-   - câmera chega ao CAMERA_MIN_HEIGHT do EU4 (o limite antigo de 8× por pixel saiu).
-3. Leituras da wiki que ainda não viraram código: devastação, clima/inverno/monção como modificadores,
-   porto comercial principal, expandir infraestrutura, teto do custo de mudar a capital (Province e
-   Capital: o custo do EU4 soma a diferença de desenvolvimento × desenvolvimento total ÷ 1000, até +500).
+## O que foi feito de 09 a 15/12/2026 (detalhes no `CLAUDE.md`)
+1. **Mapa e exércitos**: listras de ocupação e contorno da província selecionada; marcador `unit_mapicon` do
+   EU4, exércitos juntos num marcador, seleção por área, dividir; bonecos 3D animados das unidades do EU4
+   (`UnitModels`, `UnitLayer3D`), na posição da unidade do `positions.txt`, em círculo quando juntos.
+2. **Regras pela wiki**: devastação/saque/terra arrasada, surtida/exílio/unir exércitos, núcleos (alcance,
+   eficiência administrativa, abandonar), culturas (união cultural, castigos por grupo, conversão), estados
+   (manutenção pela distância, prosperidade com devastação).
+3. **Sacro Império em 6 passos** (`HRE`, `Eu4HreView`): autoridade e reformas, eleição, defesa/banimento/território
+   ilegal, cidades livres/eleitorado/entrar/sair, a tela hre.gui (normal e com as ligas, pelos prints do usuário),
+   ligas religiosas e incidentes; botões redondos do Império e do papado ao lado do minimapa.
+4. **Diplomacia (páginas Diplomacy, Diplomatic feedback, Alliance, Relations, Vassal)**, em passos:
+   aceitação da paz pela IA com as razões DIPLO_* (como o print do usuário); 1 confiança (`Trust`); 2 favores e
+   chamado às armas (`Favors`); 3 províncias de interesse, atitude manual e painel de feedback (`Interests`);
+   4 acesso militar, bases da frota, aviso, vassalagem, marca, ameaçar com guerra, impor a paz (`Access`);
+   5 ações econômicas: presente, subsídios, transferir poder comercial, embargo, partilha de conhecimento,
+   vender província e navios (`EconDiplo`).
 
 ## Em aberto (na ordem sugerida)
-1. **Visual do mapa — o que as capturas do EU4 do usuário ainda mostram diferente:**
-   - **listras de ocupação** (o usuário mandou capturas: listras diagonais na cor do país que ocupa sobre a
-     cor do dono, em Caux/Alençon/Maine; também núcleos no modo diplomacia e religião diferente no modo
-     religião). Arquivos: `occupation.dds`/`occupation_terrain.dds` e `calculate_secondary(_compressed)`
-     do `pdxmap.shader` (OccupationMask a cada 8 px). O controlador está em `War.controller`;
-     precisa de uma linha da paleta com a cor do ocupante (o `map.gdshader` está no limite de 8 texturas:
-     a máscara de listras pode ser procedural ou ir numa camada à parte);
-   - **contorno da província selecionada**: amarelo-alaranjado com brilho (NGraphics
-     BORDER_COLOR_SELECTION 1,0/0,8/0,0; GLOW_COLOR do `border.shader`) — dá para fazer na `BorderLayer`
-     (linhas cujo left/right é a selecionada);
-   - de longe as fronteiras entre países do EU4 são um pouco mais escuras que as divisas de províncias;
-   - gelo no mar, reforço da neve nas cristas (pede a altitude no `map.gdshader`, sem vaga de textura),
-     monção, árvores, brilho/ondas dos rios.
-2. **Continuar a lista das missões** (`python tools/missoes_faltam.py "C:\Users\vitor\AppData\Roaming\Godot\app_userdata\Imperium Mundi\eu4" .`):
+1. **Diplomacia, passos que faltam** (o usuário aprova cada um com "sim"):
+   - passo 6: reputação diplomática com os efeitos (wiki Diplomacy#Diplomatic reputation), número de relações
+     na tela (num_relations_*), grandes potências e hegemonia;
+   - passo 7: o resto da aba Diplomatic feedback e a IA usando as ações novas (acesso, vassalagem, presentes,
+     subsídios, embargos, ameaçar com guerra, pedir favores, trocar favores);
+   - ainda fora: direcionar comércio (precisa de mercadores escolhidos), oferecer empréstimo (personalidades
+     do governante), pedir parente como herdeiro, promessa de terras no chamado às armas, o jogador ser
+     perguntado nos chamados da IA.
+2. **Sacro Império**: a autoridade imperial no print do EU4 dá +0,26/mês (príncipes +0,21) e a nossa conta dá
+   +0,16 — falta outro print para achar a regra; o protestantismo ainda não se espalha (as ligas só começam pelos eventos).
+3. **Visual do mapa**: de longe as fronteiras entre países do EU4 são um pouco mais escuras que as divisas de
+   províncias; gelo no mar, reforço da neve nas cristas, monção, árvores, brilho/ondas dos rios; listras de
+   núcleos (modo diplomacia) e religião (modo religião) na `OccupationLayer`.
+4. **Missões** (`python tools/missoes_faltam.py "C:\Users\vitor\AppData\Roaming\Godot\app_userdata\Imperium Mundi\eu4" .`):
    add_casus_belli, add_trade_modifier, add_power_projection (sistema novo), define_advisor,
    all_owned_province/all_province, add_estate_loyalty, religious_unity, reform_level, hre_size... O
    usuário pediu para NÃO fazer as missões em si ainda.
-3. **Desempenho** (em C++ quando for laço pesado): barra superior refeita todo dia (~400 ms/mês),
-   `hostile_zoc`/máscaras por busca (~105 ms), eventos (~700 ms), economia (~300 ms). Medidor:
-   `C:\Users\vitor\godot\_t_medir.gd`.
-4. **Aba Decisões: quebra de linha da dica** (`Eu4Tooltip._render`): o RichTextLabel quebra antes de cada
-   trecho colorido que segue um texto terminado em espaço. Script de teste:
+5. **Desempenho** (em C++ quando for laço pesado): barra superior refeita todo dia, `hostile_zoc`/máscaras por
+   busca, eventos, economia. Medidor: `C:\Users\vitor\godot\_t_medir.gd`.
+6. **Aba Decisões: quebra de linha da dica** (`Eu4Tooltip._render`). Script de teste:
    `C:\Users\vitor\godot\_t_decisoes.gd`.
-5. Regras da wiki ainda não feitas (item 3 da seção acima).
-6. **Ainda não existem** (ver também "Ainda NÃO existem" no `CLAUDE.md`): painel do EU4 da frota,
-   alcance de visão exato e a IA respeitando a névoa, escolha de mercadores e da capital comercial,
-   estados e colônias, eventos para a IA por MTTH/pulso, IA que toma decisões e adota políticas, agendas
-   e terras dos estamentos, desastres, pretendentes, salvamento automático, marcadores de outras datas.
+7. **Ainda não existem** (ver também "Ainda NÃO existem" no `CLAUDE.md`): painel do EU4 da frota, alcance de
+   visão exato e a IA respeitando a névoa, escolha de mercadores e da capital comercial, colônias, centralizar
+   estado e progresso das reformas de governo, eventos para a IA por MTTH/pulso, IA que toma decisões e adota
+   políticas, agendas e terras dos estamentos, desastres, pretendentes, personalidades do governante,
+   salvamento automático, marcadores de outras datas.
