@@ -37,6 +37,7 @@ var economy: Economy             # falência encarece tecnologias, ideias e cons
 var prestige: Prestige           # efeitos do prestígio (fora do cache: mudam todo mês) e do imperador
 var stability: Stability         # efeitos da estabilidade (fora do cache)
 var states: States                # posto do governo e capacidade de governo
+var great_powers: GreatPowers     # main.gd define (efeitos de grande potência e hegemonia)
 var mind: AIMind                  # vantagens da IA e nações com sorte
 var religion: Religion           # efeitos da unidade religiosa (fora do cache)
 var legitimacy: Legitimacy       # efeitos da legitimidade (fora do cache)
@@ -238,6 +239,8 @@ func modifier(tag: String, key: String) -> float:
 		v += religion.effect(tag, key)
 	if states:
 		v += states.effect(tag, key)
+	if great_powers:
+		v += great_powers.effect(tag, key)
 	return v
 
 
@@ -250,10 +253,10 @@ func all_modifiers(tag: String) -> Dictionary:
 	if not _mods_cache.has(tag):
 		_mods_cache[tag] = {}
 		_mods_cache[tag] = _sum_mods(tag)
-	if prestige == null and stability == null and legitimacy == null and estates == null and war_exhaustion == null and tradition == null and economy == null and cores == null and navy == null and religion == null and states == null:
+	if prestige == null and stability == null and legitimacy == null and estates == null and war_exhaustion == null and tradition == null and economy == null and cores == null and navy == null and religion == null and states == null and great_powers == null:
 		return _mods_cache[tag]
 	var out: Dictionary = _mods_cache[tag].duplicate()
-	for sys in [prestige, stability, legitimacy, estates, war_exhaustion, tradition, economy, cores, navy, religion, states]:
+	for sys in [prestige, stability, legitimacy, estates, war_exhaustion, tradition, economy, cores, navy, religion, states, great_powers]:
 		if sys:
 			var pe: Dictionary = sys.effects(tag)
 			for k in pe:

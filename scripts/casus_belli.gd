@@ -255,7 +255,7 @@ func _yes(v: Variant) -> bool:
 
 ## Coisas que o jogo ainda não tem (flags, missões, eventos...): sempre falsas.
 const ALWAYS_FALSE := ["mission_completed", "has_ruler_flag", "is_excommunicated", "is_defender_of_faith",
-		"is_hegemon", "trade_embargo_by", "trade_league_embargoed_by", "is_trade_league_leader", "is_colonial_nation_of", "has_privateers",
+		"trade_embargo_by", "trade_league_embargoed_by", "is_trade_league_leader", "is_colonial_nation_of", "has_privateers",
 		"has_spawned_supported_rebels", "is_revolution_target",
 		"crusade_target", "is_religion_reformed",
 		"invasion_nation", "colony_claim", "cb_on_government_enemies"]
@@ -277,7 +277,21 @@ func _cond(k: String, v: Variant, scope: Dictionary, root: String, from: String)
 			return power != null and power.clock != null and str(v).is_valid_int() and power.clock.year >= int(str(v))
 	var tag: String = scope.get("tag", "")
 	var pid: int = int(scope.get("pid", -1))
+	# "army_size = root" etc. (hegemonias): compara com o valor do outro país
+	if k in ["monthly_income", "army_size", "num_of_heavy_ship"] and str(v).to_lower() in ["root", "from"]:
+		var other := root if str(v).to_lower() == "root" else from
+		match k:
+			"monthly_income":
+				v = str(float(economy.income(other).get("total", 0.0))) if economy else "0"
+			"army_size":
+				v = str(army.regiments(other) - army.queued(other)) if army else "0"
+			"num_of_heavy_ship":
+				v = str(navy.count_type(other, "heavy_ship")) if navy else "0"
 	match k:
+		"is_great_power":
+			return (great_powers != null and great_powers.is_great(tag)) == _yes(v)
+		"is_hegemon":
+			return (great_powers != null and great_powers.is_hegemon(tag)) == _yes(v)
 		"AND":
 			return _test(v, scope, root, from) if v is Array else null
 		"OR", "or":
@@ -644,7 +658,7 @@ func _country_cond(k: String, v: Variant, tag: String, root: String, from: Strin
 				return _cul_group(str(c.get("primary_culture", ""))) == _cul_group(str(rp.get("culture", "")))
 	match k:
 		# mecânicas que ainda não existem: personalidades, facções, cultos, deuses, piedade, Estados Gerais
-		"ruler_has_personality", "ruler_has_personality_ancestor", "heir_has_personality", "consort_has_personality", "heir_has_personality_ancestor", "consort_has_personality_ancestor", "faction_in_power", "has_faction", "has_adopted_cult", "has_personal_deity", "has_states_general_mechanic", "has_government_mechanic", "has_consort_flag", "has_heir_flag", "has_ruler_flag", "government_power_frozen", "has_government_power", "primitives", "uses_piety", "uses_doom", "uses_authority", "uses_isolationism", "uses_karma", "uses_church_aspects", "uses_fervor", "uses_patriarch_authority", "uses_harmony", "uses_syncretic_faiths", "has_unlocked_cult", "is_great_power", "has_active_debate", "has_seat_in_parliament":
+		"ruler_has_personality", "ruler_has_personality_ancestor", "heir_has_personality", "consort_has_personality", "heir_has_personality_ancestor", "consort_has_personality_ancestor", "faction_in_power", "has_faction", "has_adopted_cult", "has_personal_deity", "has_states_general_mechanic", "has_government_mechanic", "has_consort_flag", "has_heir_flag", "has_ruler_flag", "government_power_frozen", "has_government_power", "primitives", "uses_piety", "uses_doom", "uses_authority", "uses_isolationism", "uses_karma", "uses_church_aspects", "uses_fervor", "uses_patriarch_authority", "uses_harmony", "uses_syncretic_faiths", "has_unlocked_cult", "has_active_debate", "has_seat_in_parliament":
 			return false
 		"has_monsoon", "holy_order", "is_federation_leader", "is_federation_nation", "is_papal_controller", "has_church_aspect", "current_icon", "has_estate_led_regency", "estate_led_regency_influence", "has_great_project", "has_trade_company_investment_in_area", "is_owned_by_trade_company", "any_hired_mercenary_company":
 			return false
@@ -1374,7 +1388,9 @@ var _rel_groups := {}
 const COUNTRY_SCOPES := {"any_neighbor_country": "neighbors", "every_neighbor_country": "neighbors",
 		"any_known_country": "all", "every_known_country": "all", "any_country": "all", "every_country": "all",
 		"any_rival_country": "rivals", "every_rival_country": "rivals", "any_ally": "allies", "every_ally": "allies",
-		"any_subject_country": "subjects", "every_subject_country": "subjects"}
+		"any_subject_country": "subjects", "every_subject_country": "subjects",
+		"any_other_great_power": "great_powers", "every_other_great_power": "great_powers"}
+var great_powers: GreatPowers     # main.gd define (is_great_power, is_hegemon, any_other_great_power)
 var rivals: Rivals                # main.gd define (any_rival_country)
 
 
@@ -1396,6 +1412,8 @@ func _scope_list(kind: String, tag: String) -> Array:
 			return diplomacy.allies(tag) if diplomacy else []
 		"subjects":
 			return diplomacy.subjects(tag).map(func(x): return x[0]) if diplomacy else []
+		"great_powers":
+			return great_powers.great.keys().filter(func(x): return x != tag) if great_powers else []
 	var out := []
 	for t in map.countries:
 		if t != tag and map.owns_any(t):

@@ -55,6 +55,8 @@ var favors := Favors.new()             # favores e chamado às armas
 var interests := Interests.new()       # províncias de interesse e atitude escolhida
 var access := Access.new()             # acesso militar, bases da frota, avisos, vassalagem, ameaça, impor a paz
 var econ_diplo := EconDiplo.new()      # presente, subsídios, poder comercial, embargo, conhecimento, vendas
+var great_powers := GreatPowers.new()  # grandes potências e hegemonia
+var great_powers_view: Eu4GreatPowersView   # tela das grandes potências do EU4
 var declare_ai := DeclareAI.new()       # IA que declara guerra
 var country_maker := CountryMaker.new()   # países criados em jogo (libertar na paz)
 var events := Events.new()            # eventos do EU4 (events/, on_actions)
@@ -515,7 +517,7 @@ var gui_design_height := EU4_GUI_HEIGHT
 func _apply_gui_scale() -> void:
 	var vp := get_viewport().get_visible_rect().size
 	gui_scale = clampf(vp.y / gui_design_height, 0.5, 3.0)
-	for c in [eu4_hud, province_view, country_view, macro_builder, unit_panel, peace_view, siege_view, hre_view, frontend, main_menu,
+	for c in [eu4_hud, province_view, country_view, macro_builder, unit_panel, peace_view, siege_view, hre_view, great_powers_view, frontend, main_menu,
 			event_window, watch_panel]:
 		if c:
 			c.set_anchors_preset(Control.PRESET_TOP_LEFT)
@@ -657,6 +659,13 @@ func _setup_eu4_hud() -> void:
 	diplo.econ_diplo = econ_diplo
 	war.econ_diplo = econ_diplo
 	trade.econ_diplo = econ_diplo
+	great_powers.setup(map, clock, power, diplomacy)
+	for k in ["economy", "institutions", "war", "army", "navy", "cbs", "trust", "favors"]:
+		great_powers.set(k, get(k))
+	great_powers.diplo = diplo
+	diplo.great_powers = great_powers
+	cbs.great_powers = great_powers
+	power.great_powers = great_powers
 	liberty.setup(map, clock, power, diplomacy)
 	war_ai.liberty = liberty
 	liberty.diplo = diplo
@@ -847,6 +856,26 @@ func _setup_eu4_hud() -> void:
 	else:
 		siege_view.queue_free()
 		siege_view = null
+	great_powers_view = Eu4GreatPowersView.new()
+	ui.add_child(great_powers_view)
+	if great_powers_view.setup(g, map, great_powers):
+		great_powers_view.message.connect(_toast)
+		great_powers_view.country_requested.connect(func(t: String):
+			great_powers_view.close()
+			if country_view:
+				country_view.player = player_tag
+				country_view.show_country(t))
+		if eu4_hud:
+			eu4_hud.great_powers = great_powers
+			eu4_hud.great_powers_pressed.connect(func():
+				great_powers_view.player = player_tag
+				for c in [country_view, province_view, macro_builder, peace_view, siege_view, hre_view]:
+					if c:
+						c.hide()
+				great_powers_view.open())
+	else:
+		great_powers_view.queue_free()
+		great_powers_view = null
 	hre_view = Eu4HreView.new()
 	ui.add_child(hre_view)
 	if hre_view.setup(g, map, hre, diplomacy):
@@ -1299,6 +1328,7 @@ func _start_game(tag: String, fresh := true) -> void:
 	if discovery.available():
 		discovery.start()
 	rivals.start()                      # a IA escolhe os rivais (o jogador na aba Diplomacia)
+	great_powers.refresh()              # grandes potências de 1444
 	events.player = tag
 	events.load_events()
 	navy.start()                        # frotas de 1444

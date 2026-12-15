@@ -15,8 +15,7 @@ extends RefCounted
 ## O que o jogo ainda não tem (rivais, espiões, confiança, favores,
 ## exércitos) fica escondido.
 
-const HIDE := ["secondary_religion_icon", "religious_school_icon", "countryshield_glow", "num_relations_bg",
-		"num_relations_value", "num_relations_icon", "reputation_bg", "reputation_icon", "reputation_value",
+const HIDE := ["secondary_religion_icon", "religious_school_icon", "countryshield_glow",
 		"personality_icons_strip", "policies_icon", "policies_value", "revanchism_icon", "revanchism_value",
 		"spy_icon", "spy_value", "land_forcelimit_value", "land_forcelimit_icon", "naval_forcelimit_value",
 		"naval_forcelimit_icon",
@@ -99,16 +98,20 @@ const ACTIONS := {"improve": ["IMPROVERELATIONTITLE", "Melhorar relações", "GF
 		"embargo": ["EMBARGOTITLE", "Embargo", "GFX_diplomacy_action_economy"],
 		"knowledge_sharing": ["KNOWLEDGE_SHARING_TITLE", "Partilha de conhecimento", "GFX_diplomacy_action_economy"],
 		"sell_province": ["SELLPROVTITLE", "Vender província", "GFX_diplomacy_action_economy"],
-		"sell_ships": ["SELLSHIPSTITLE", "Vender navios", "GFX_diplomacy_action_economy"]}
+		"sell_ships": ["SELLSHIPSTITLE", "Vender navios", "GFX_diplomacy_action_economy"],
+		"take_on_debt": ["TAKEONDEBTTITLE", "Assumir dívida externa", "GFX_diplomacy_action_great_powers"],
+		"influence_nation": ["INFLUENCENATIONTITLE", "Influenciar nação", "GFX_diplomacy_action_great_powers"],
+		"force_break_alliance": ["BREAKALLIANCETITLE", "Forçar a romper aliança", "GFX_diplomacy_action_great_powers"]}
 ## Categorias da lista de ações do EU4, na ordem (chave DIPLOMACYACTION_CATEGORY_<id>, ícone) e as
 ## ações de cada uma (as nossas de DiploActions e, apagadas, as do EU4 que ainda não existem aqui).
 const CATEGORIES := [["alliance", "GFX_diplomacy_action_alliance"], ["influence", "GFX_diplomacy_action_influence"],
 		["relation", "GFX_diplomacy_action_relation"], ["dynasty", "GFX_diplomacy_action_dynasty"],
 		["covert", "GFX_diplomacy_action_covert"], ["economy", "GFX_diplomacy_action_economy"],
-		["access", "GFX_diplomacy_action_access"], ["favors", "GFX_diplomacy_action_favors"]]
+		["access", "GFX_diplomacy_action_access"], ["favors", "GFX_diplomacy_action_favors"],
+		["great_powers", "GFX_diplomacy_action_great_powers"]]
 const CATEGORY_NAMES := {"alliance": "Ações de aliança", "influence": "Ações de influência", "relation": "Ações de relações",
 		"dynasty": "Ações dinásticas", "covert": "Ações secretas", "economy": "Ações econômicas",
-		"access": "Ações de acesso", "favors": "Favores"}
+		"access": "Ações de acesso", "favors": "Favores", "great_powers": "Ações de grande potência"}
 const CATEGORY_OF := {"alliance": "alliance", "break_alliance": "alliance", "join_coalition": "alliance",
 		"leave_coalition": "alliance", "guarantee": "influence", "improve": "relation", "insult": "relation",
 		"royal_marriage": "dynasty", "break_marriage": "dynasty", "build_spy_network": "covert", "support_rebels": "covert",
@@ -126,16 +129,18 @@ const CATEGORY_OF := {"alliance": "alliance", "break_alliance": "alliance", "joi
 		"warn": "influence", "vassalize": "influence", "break_vassal": "influence", "toggle_march": "influence",
 		"threaten_war": "influence", "enforce_peace": "influence", "send_gift": "economy", "give_subsidies": "economy",
 		"transfer_trade_power": "economy", "embargo": "economy", "knowledge_sharing": "economy", "sell_province": "economy",
-		"sell_ships": "economy"}
+		"sell_ships": "economy", "take_on_debt": "great_powers", "influence_nation": "great_powers",
+		"force_break_alliance": "great_powers"}
 ## Ações do EU4 que o jogo ainda não tem: categoria -> [[chave do título, nome em português]].
 const TODO_ACTIONS := {"alliance": [["OFFERCONDOTTIERITITLE", "Oferecer condottieri"]],
 		"influence": [
-			["INFLUENCENATIONTITLE", "Influenciar nação"]],
+			],
 		"relation": [],
 		"dynasty": [],
 		"covert": [],
 		"economy": [["STEER_TRADETITLE", "Direcionar comércio"], ["OFFERLOANTITLE", "Oferecer empréstimo"]],
-		"favors": [["TRADE_FAVORS_FOR_HEIR_DIPLO_ACTION", "Pedir parente como herdeiro"]]}
+		"favors": [["TRADE_FAVORS_FOR_HEIR_DIPLO_ACTION", "Pedir parente como herdeiro"]],
+		"great_powers": [["INTERVENEINWARTITLE", "Intervir na guerra"]]}
 const GOOD := Color(0.55, 0.9, 0.45)
 const BAD := Color(1.0, 0.42, 0.35)
 
@@ -319,12 +324,24 @@ func fill(tag: String) -> void:
 		view._txt(root, "stability_value", Stability.fmt(view.stability.of(tag)), view.stability.tooltip(tag))
 	if view.prestige:
 		view._txt(root, "prestige_value", str(roundi(view.prestige.of(tag))), view.prestige.tooltip(tag))
+	# reputação diplomática e relações diplomáticas usadas/limite (wiki Diplomacy)
+	if view.power:
+		var rep: float = view.power.modifier(tag, "diplomatic_reputation")
+		view._txt(root, "reputation_value", ("%+.1f" % rep).replace(".", Loc.dec) if rep != 0.0 else "0",
+				Loc.clean(Loc.t("DIPLOMATIC_REPUTATION", "Reputação diplomática")))
+	if dip:
+		view._txt(root, "num_relations_value", "%d/%d" % [dip.relations_used(tag), dip.relation_slots(tag)],
+				Loc.s("Relações diplomáticas: %d de %d (cada uma acima custa 1 ponto diplomático por mês)",
+				"Diplomatic relations: %d of %d (each one above costs 1 diplomatic power per month)") % [dip.relations_used(tag), dip.relation_slots(tag)])
 	if view.economy:
 		view._txt(root, "score_value", str(int(view.economy.development(tag))), Loc.t("DEVELOPMENT_TEXT", "Desenvolvimento"))
 		view._txt(root, "corruption_value", (("%.1f" % view.economy.corruption_of(tag)).replace(".", Loc.dec)),
 				Loc.t("corruption", "Corrupção"))
 	# opiniões entre o país e o jogador
 	var rel_vis := dip != null and dip.enabled() and player != "" and player != tag
+	# reputação e relações usadas ficam no lugar das opiniões (no .gui, as mesmas caixas): só no próprio país
+	for n in ["num_relations_bg", "num_relations_value", "num_relations_icon", "reputation_bg", "reputation_icon", "reputation_value"]:
+		_show(root, n, not rel_vis)
 	for n in ["relation_bg", "relation_value", "relation_bg_2", "relation_value_2", "improve_relation_icon",
 			"improve_relation_bg", "improve_relation_value"]:
 		var x := root.find_child(n, true, false) as Control
@@ -980,6 +997,13 @@ func _fill_actions(tag: String) -> void:
 				continue
 		if a == "alliance" and tag in view.diplomacy.allies(player):
 			continue
+		var gpw: GreatPowers = dip.great_powers
+		if a in ["take_on_debt", "influence_nation", "force_break_alliance"] and (gpw == null or not gpw.is_great(player) or gpw.is_great(tag)):
+			continue
+		if a == "force_break_alliance" and view.diplomacy.allies(tag).is_empty():
+			continue
+		if a == "take_on_debt" and view.economy and view.economy.loan_count(tag) == 0:
+			continue
 		var ac: Access = dip.access
 		if a == "revoke_military_access" and (ac == null or not ac.has_mil(tag, player)):
 			continue
@@ -1199,6 +1223,17 @@ func _action_row(row: Control, a: String, tag: String, player: String) -> void:
 				var ki := dip.econ_diplo.knowledge_inst(player, tag)
 				if ki != "":
 					tip += String.chr(10) + Loc.t(ki, ki)
+		elif dip.great_powers and a in ["take_on_debt", "influence_nation", "force_break_alliance"]:
+			match a:
+				"take_on_debt":
+					tip += String.chr(10) + Loc.clean(Loc.f("TAKEONDEBTDESC", {"COUNTRY": view.map.country_name(tag),
+							"COST": str(roundi(view.economy.debt(tag)))}, ""))
+				"influence_nation":
+					tip += String.chr(10) + Loc.clean(Loc.f("INFLUENCENATIONDESC", {"COUNTRY": view.map.country_name(tag), "OPINION": "+25"}, "")) \
+							+ String.chr(10) + Loc.clean(Loc.f("INFLUENCENATIONDESCCOST", {"MONTHS": "12",
+							"COST": str(roundi(dip.great_powers.influence_cost(tag)))}, ""))
+				"force_break_alliance":
+					tip += String.chr(10) + Loc.clean(Loc.f("FORCEBREAKALLIANCEDESC", {"WITH": view.map.country_name(dip.great_powers.break_target(tag))}, ""))
 		elif dip.access and a == "warn":
 			tip += String.chr(10) + Loc.t("WARNDESC", "")
 		elif dip.access and a == "enforce_peace":

@@ -13,6 +13,7 @@ signal save_requested                 # botão do menu (menu_button): salva a pa
 signal minimap_pressed(frac: Vector2)   # ponto do minimapa (0–1 em x e y): o main centraliza a câmera ali
 signal hre_pressed                    # botão redondo do Sacro Império (águia) ao lado do minimapa
 signal papacy_pressed                 # botão redondo do papado (chaves), para os católicos
+signal great_powers_pressed           # great_power_button da barra: tela das grandes potências
 
 ## Botões custom_mapmode_N do minimappanel.gui -> modo de mapa e sprite do EU4.
 const MAPMODES := [[MapView.MapMode.POLITICO, "GFX_mapmode_political"], [MapView.MapMode.TERRENO, "GFX_mapmode_terrain"],
@@ -21,7 +22,7 @@ const MAPMODES := [[MapView.MapMode.POLITICO, "GFX_mapmode_political"], [MapView
 		[MapView.MapMode.REGIOES, "GFX_mapmode_areas"], [MapView.MapMode.INSTITUICOES, "GFX_mapmode_institutions"],
 		[MapView.MapMode.DIPLOMACIA, "GFX_mapmode_diplomatic"]]
 ## Elementos dos .gui sem equivalente no jogo (ainda): ficam escondidos.
-const HIDDEN := ["player_shield_glow", "great_power_button_base", "great_power_button", "powerprojection_topbar",
+const HIDDEN := ["powerprojection_topbar",
 		"liberty_desire_topbar", "alerts_parent", "hotkey_assign_parent", "timeline_controls", "mapmode_list_window",
 		"mapmode_item", "add_mapmode_item", "icon_dev", "text_dev", "icon_meritocracy", "text_meritocracy", "icon_leg",
 		"text_leg", "icon_rep", "text_rep", "icon_unity", "text_unity", "current_age_button", "age_icon", "age_title",
@@ -52,6 +53,7 @@ var view_rect: Callable              # () -> Rect2 da câmera em frações do ma
 var _minimap: Control
 var _floating: Control             # janela floating_buttons do menubar.gui
 var hre: HRE                       # opcional (botão do Sacro Império, número = autoridade imperial)
+var great_powers: GreatPowers      # opcional (brilho do escudo de grande potência)
 var _float_conn := {}
 var _flag_tag := ""
 var _dev_version := -1
@@ -96,6 +98,10 @@ func setup(g: Eu4Gui, m: MapView, c: GameClock, pw: MonarchPower, eco: Economy) 
 	if shield:
 		shield.pressed.connect(func(): shield_pressed.emit())
 		shield.tooltip_text = Loc.s("Abrir o painel do seu país", "Open your country view")
+	var gpb := _node("great_power_button") as BaseButton
+	if gpb:
+		gpb.pressed.connect(func(): great_powers_pressed.emit())
+		gpb.tooltip_text = Loc.t("GREATPOWERWIN_TITLE", "Grandes potências")
 	var bb := _node("open_build_interface_button") as BaseButton
 	if bb:
 		bb.pressed.connect(func(): build_pressed.emit())
@@ -229,6 +235,9 @@ func _refresh_floating() -> void:
 
 
 func refresh() -> void:
+	var glow := _node("player_shield_glow")
+	if glow:
+		glow.visible = great_powers != null and great_powers.is_great(player)
 	if gui == null:
 		return
 	_refresh_floating()

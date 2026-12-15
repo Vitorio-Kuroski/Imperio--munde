@@ -2171,7 +2171,7 @@ const GUI_FILES := ["topbar", "speed_controls", "minimappanel", "provinceview", 
 		"countrygovernmentview", "countrytechnologyview", "countryideasview",
 		"countryeconomyview", "countryreligionview",
 		"macrobuildinterface_override", "macrobuildinterface", "countrydiplomacyview", "countrystabilityview",
-		"unitpanel_card", "unitpanel_main", "unitpanel_sub", "peaceview", "frontend", "countrydecisionsview", "countrytradeview", "countryestatesview", "estate_privileges", "countrymilitaryview", "countrysubjectsview", "core", "siege", "load_screen", "eventwindow", "mapicons", "hre", "hre_vote", "menubar"]   # o _override vem antes: as janelas dele valem
+		"unitpanel_card", "unitpanel_main", "unitpanel_sub", "peaceview", "frontend", "countrydecisionsview", "countrytradeview", "countryestatesview", "estate_privileges", "countrymilitaryview", "countrysubjectsview", "core", "siege", "load_screen", "eventwindow", "mapicons", "hre", "hre_vote", "menubar", "great_powers"]   # o _override vem antes: as janelas dele valem
 ## Ícones de terreno da tela da província (GFX_combat_terrain_<terreno do EU4>).
 const COMBAT_TERRAINS := [
 		"GFX_combat_terrain_coastal_desert", "GFX_combat_terrain_coastline", "GFX_combat_terrain_desert",
@@ -2193,7 +2193,7 @@ const GUI_EXTRA_SPRITES := ["GFX_minimap_bg", "GFX_minimap", "GFX_policy_icon_fr
 		"GFX_diplomacy_guaranteed", "GFX_diplomacy_guaranting", "GFX_diplomacy_we_increase_relation",
 		"GFX_diplomacy_they_increase_relation", "GFX_diplomacy_war", "GFX_diplomacy_leadmarch",
 		"GFX_diplomacy_action_relation", "GFX_diplomacy_action_alliance", "GFX_diplomacy_action_requestpeace",
-		"GFX_diplomacy_action_dynasty", "GFX_diplomacy_action_influence", "GFX_diplomacy_action_favors", "GFX_diplomacy_action_access", "GFX_diplomacy_coalitions",
+		"GFX_diplomacy_action_dynasty", "GFX_diplomacy_action_influence", "GFX_diplomacy_action_favors", "GFX_diplomacy_action_access", "GFX_diplomacy_action_great_powers", "GFX_diplomacy_coalitions",
 		"GFX_icon_vassal", "GFX_icon_march", "GFX_icon_appanage", "GFX_court_union", "GFX_subject_colony_icon", "GFX_subject_tributary_state", "GFX_icon_crown_colony", "GFX_icon_private_enterprise", "GFX_icon_self_governing_colony", "GFX_icon_eyalet", "GFX_icon_core_eyalet", "GFX_icon_commercial_enterprise", "GFX_icon_trade_protectorate", "GFX_icon_hereditary_pronoia_subject_type", "GFX_icon_pronoia_subject_type", "GFX_icon_cultural_sphere_of_influence_subject", "GFX_icon_incorporated_vassal_subject_type", "GFX_icon_nahuatl_tributary", "GFX_icon_european_colony", "GFX_icon_mongol_brother_realm_subject_type", "GFX_icon_integrated_personal_union_subject_type", "GFX_icon_soyurghal_subject_type"]
 const SPRITE_KINDS := ["spritetype", "frameanimatedspritetype", "textspritetype", "corneredtilespritetype",
 		"maskedshieldtype", "progressbartype"]

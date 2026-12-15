@@ -777,6 +777,11 @@ func demand_limit(w: Dictionary, asker: String, other: String) -> float:
 
 
 # ------------------------------------------------------------------ assinar
+func deal_is_empty(deal: Dictionary) -> bool:
+	return deal.get("provinces", []).is_empty() and not deal.get("vassal", false) and int(deal.get("gold", 0)) == 0 \
+			and not deal.get("concede", false) and deal.get("release", []).is_empty() and deal.get("return_cores", []).is_empty()
+
+
 func sign(deal: Dictionary) -> void:
 	var w: Dictionary = war.wars.get(int(deal["war"]), {})
 	if w.is_empty():
@@ -809,6 +814,8 @@ func sign(deal: Dictionary) -> void:
 			(map.provinces[pid]["cores"] as Array).erase(giv)
 	for t in losers:
 		_fix_capital(t)
+	if power.great_powers and not deal_is_empty(deal):          # hegemon que perde uma guerra perde a hegemonia
+		power.great_powers.on_lost_war(giv)
 	var bloc_before := giver_bloc(w, giv)
 	for t in deal.get("release", []):
 		diplomacy.release(str(t))

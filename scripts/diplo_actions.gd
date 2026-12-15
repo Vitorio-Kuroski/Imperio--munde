@@ -31,7 +31,8 @@ const ACTIONS := ["improve", "alliance", "royal_marriage", "guarantee", "break_a
 		"demand_unlawful", "invite_hre", "curry_favors", "prepare_for_war", "favors_for_trust", "favors_for_gold",
 		"favors_for_men", "favors_for_sailors", "ask_military_access", "offer_military_access", "revoke_military_access",
 		"ask_fleet_basing", "warn", "vassalize", "break_vassal", "toggle_march", "threaten_war", "enforce_peace",
-		"send_gift", "give_subsidies", "transfer_trade_power", "embargo", "knowledge_sharing", "sell_province", "sell_ships"]
+		"send_gift", "give_subsidies", "transfer_trade_power", "embargo", "knowledge_sharing", "sell_province", "sell_ships",
+		"take_on_debt", "influence_nation", "force_break_alliance"]
 const IMPROVE_BASE := 3.0
 
 var liberty: Liberty                 # main.gd define (apoiar a independência)
@@ -55,6 +56,7 @@ var favors: Favors                 # main.gd define (favores)
 var interests: Interests           # main.gd define (províncias de interesse)
 var access: Access                 # main.gd define (acesso, avisos, vassalagem, marca, ameaça, impor a paz)
 var econ_diplo: EconDiplo          # main.gd define (presente, subsídios, comércio, embargo, vendas)
+var great_powers: GreatPowers      # main.gd define (ações das grandes potências, opinião do hegemon)
 var mind: AIMind                   # main.gd define (atitudes, na aceitação de aliança)
 var navy: Navy                     # main.gd define (força naval, na aceitação de aliança)
 var unions: Unions                  # main.gd define
@@ -121,6 +123,10 @@ func breakdown(a: String, b: String) -> Array:
 			out.append(["opinion_military_access", _mod("opinion_military_access", "opinion", 10)])
 		if access.has_fleet(a, b):
 			out.append(["opinion_fleet_access", _mod("opinion_fleet_access", "opinion", 10)])
+	if great_powers and great_powers.is_hegemon(b):       # is_hegemon (−50) de todos menos dos súditos
+		var ovh := diplomacy.overlord(a)
+		if ovh.is_empty() or str(ovh[0]) != b:
+			out.append(["is_hegemon", _mod("is_hegemon", "opinion", -50)])
 	if econ_diplo:
 		if econ_diplo.embargoes.has(b + ">" + a):
 			out.append(["embargo", _mod("embargo", "opinion", -15)])
@@ -497,6 +503,8 @@ func _why_not(action: String, actor: String, target: String) -> String:
 			return econ_diplo.why_not_transfer(actor, target) if econ_diplo else "?"
 		"embargo":
 			return econ_diplo.why_not_embargo(actor, target) if econ_diplo else "?"
+		"take_on_debt", "influence_nation", "force_break_alliance":
+			return great_powers.why_not_action(action, actor, target) if great_powers else "?"
 		"knowledge_sharing":
 			return econ_diplo.why_not_knowledge(actor, target) if econ_diplo else "?"
 		"favors_for_trust", "favors_for_gold", "favors_for_men", "favors_for_sailors":
@@ -692,6 +700,17 @@ func act(action: String, actor: String, target: String) -> String:
 			var pn: String = str(map.provinces[pid]["name"]) if pid >= 0 else ""
 			msg = (Loc.s("%s cedeu %s", "%s ceded %s") if access.threaten(actor, target)
 					else Loc.s("%s recusou ceder %s: guerra", "%s refused to cede %s: war")) % [name, pn]
+		"take_on_debt":
+			var dv := economy.debt(target)
+			great_powers.take_on_debt(actor, target)
+			msg = Loc.s("Pagamos %d ducados da dívida de %s", "We paid %d ducats of %s's debt") % [roundi(dv), name]
+		"influence_nation":
+			great_powers.influence(actor, target)
+			msg = Loc.t("INFLUENCENATIONTITLE", "Influenciar nação") + ": " + name
+		"force_break_alliance":
+			var other := great_powers.break_target(target)
+			msg = (Loc.s("%s rompeu a aliança com %s", "%s broke its alliance with %s") if great_powers.force_break(actor, target)
+					else Loc.s("%s recusou romper com %s", "%s refused to break with %s")) % [name, map.country_name(other)]
 		"embargo":
 			econ_diplo.toggle_embargo(actor, target)
 			msg = (Loc.t("EMBARGOTITLE", "Embargo") if econ_diplo.embargoes.has(actor + ">" + target) else Loc.t("REVOKEEMBARGOTITLE", "Revogar embargo")) + ": " + name
