@@ -185,6 +185,8 @@ func strength(tag: String, pid: int) -> float:
 	s += power.modifier(tag, "global_heretic_missionary_strength" if same_group else "global_heathen_missionary_strength")
 	s += float(p["development"]) * float(map.trade_rules.get("dev_missionary_strength", -0.001))
 	s += map.building_mod(p, "local_missionary_strength")      # catedral
+	if Cultures.penalty(map, tag, str(p.get("culture", ""))) == 2:      # non_accepted_culture: −2%
+		s += float(WarExhaustion._nums(Eu4Data.merged("common/static_modifiers").get("non_accepted_culture", [])).get("local_missionary_strength", -0.02))
 	return s * budget_of(tag)
 
 

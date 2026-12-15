@@ -195,10 +195,13 @@ func local_tax_efficiency(p: Dictionary) -> float:
 	var c: Dictionary = map.countries.get(o, {})
 	var cul := str(p.get("culture", ""))
 	var prim := str(c.get("primary_culture", ""))
-	if cul != "" and prim != "" and cul != prim and not (cul in c.get("accepted_cultures", [])):
-		var g := str(map.cultures.get(cul, {}).get("group", ""))
-		f += _tax_static("same_culture_group", -0.15) if g != "" and g == str(map.cultures.get(prim, {}).get("group", "")) \
-				else _tax_static("non_accepted_culture", -0.33)
+	var pen := Cultures.penalty(map, o, cul) if prim != "" else 0
+	if pen == 1:
+		f += _tax_static("same_culture_group", -0.15)
+	elif pen == 2:
+		f += _tax_static("non_accepted_culture", -0.33)
+		if Cultures.republic_sufferance(map, o):
+			f += _tax_static("non_accepted_culture_republic", 0.1)
 	var rid := str(p.get("religion", ""))
 	if religion and rid != "" and rid != str(c.get("religion", "")):
 		var k := o + "|" + rid

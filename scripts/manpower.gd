@@ -56,10 +56,14 @@ func province_manpower(p: Dictionary, nat := {}) -> float:
 		var same := _group_of(cul) != "" and _group_of(cul) == _group_of(prim)
 		if cul == prim:
 			mod += nat["own"] + nat["accepted"]
-		elif cul in c.get("accepted_cultures", []):
+		elif Cultures.penalty(map, owner, cul) == 0:
 			mod += nat["accepted"]
+		elif same:
+			mod += _static("same_culture_group", -0.15)
 		else:
-			mod += _static("same_culture_group", -0.15) if same else _static("non_accepted_culture", -0.33)
+			mod += _static("non_accepted_culture", -0.33)
+			if Cultures.republic_sufferance(map, owner):
+				mod += _static("non_accepted_culture_republic", 0.1)
 		if same or cul == prim:
 			mod += nat["group"]
 	if str(p.get("religion", "")) == str(c.get("religion", "")):

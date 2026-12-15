@@ -317,6 +317,7 @@ func _setup() -> void:
 	cores.cultures = cultures
 	cores.diplomacy = diplomacy
 	cultures.war = war
+	cultures.unrest = unrest
 	war_ai.setup(map, clock, power, army, war)
 	peace.setup(map, clock, power, diplomacy, war, economy, army, prestige, cbs)
 	peace.offered.connect(_on_peace_offered)

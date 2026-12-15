@@ -18,6 +18,22 @@ extends RefCounted
 ##    (1 + culture_conversion_time + local_culture_conversion_time) (APROXIMAÇÃO da combinação);
 ##    uma por vez por país; o relógio para se a província estiver ocupada; cancelar não devolve.
 ## Mudar a cultura aceita sobe `map.owner_version` (impostos, efetivo e agitação refazem as contas).
+## Wiki Culture (VALE SOBRE o que está acima):
+##  - Castigo (`penalty`, usado por Economy, Manpower, Navy, Unrest e Religion): 0 = principal/aceita, 1 = mesmo grupo
+##    da principal (modificador estático same_culture_group: −15% imposto/efetivo, −10% marinheiros, sem agitação),
+##    2 = outro grupo (non_accepted_culture: −33%, −20% marinheiros, −2% força missionária, +2 de agitação); repúblicas
+##    (não tribais) somam non_accepted_culture_republic (+10%/+10%/+5%, −0,5 de agitação) no outro grupo.
+##  - União cultural (`cultural_union`): o país império (posto 3) ou com 1000 de desenvolvimento aceita todas as
+##    culturas do grupo da principal (sem vaga).
+##  - Vagas: + num_accepted_cultures das tecnologias dip pesquisadas (+1 nas 8, 14, 20, 26, 31).
+##  - Promover: CULTURE_MIN_DEVELOPMENT_TO_PROMOTE (20) de desenvolvimento em núcleos de estados (`state_dev`).
+##  - Vagas a menos que as aceitas: a última aceita é rebaixada no fim do mês, sem custo nem agitação.
+##  - Cultura principal: CULTURE_GAIN_THRESHOLD do desenvolvimento dos núcleos de estados (não da união cultural).
+##  - Conversão: só em núcleo, com a religião do dono e sem separatismo; custo PS_CHANGE_CULTURE × desenvolvimento (até
+##    30) × (1 + culture_conversion_cost + all_power_cost + CULTURE_COST_DIFF_ADJACENT −25% se vizinha de uma
+##    província própria com a cultura), no mínimo 1 por desenvolvimento; prazo MONTHS_TO_CHANGE_CULTURE (10) meses POR
+##    desenvolvimento (o comentário do defines.lua) × (1 + tempo); cancelar antes de 10% devolve os pontos; ao acabar,
+##    os países com a cultura antiga como principal ganham converted_our_culture (−30).
 ## A IA ainda não promove culturas.
 
 signal changed(tag: String)
@@ -28,9 +44,13 @@ var power: MonarchPower
 var demoted := {}                  # "TAG|cultura" -> AAAAMMDD do fim da agitação
 var converting := {}               # pid -> {tag, culture, left, total}
 var war: War                       # main.gd define (ocupação)
+var unrest: Unrest                 # main.gd define (separatismo)
+static var inst: Cultures          # para o `penalty` estático
+var _union := {}                   # tag -> [owner_version, união cultural?]
 
 
 func setup(m: MapView, c: GameClock, pw: MonarchPower) -> void:
+	inst = self
 	map = m
 	clock = c
 	power = pw
@@ -47,8 +67,44 @@ func _today() -> int:
 
 
 func slots(tag: String) -> int:
+	var t := 0.0                       # num_accepted_cultures das tecnologias dip pesquisadas
+	var techs: Array = map.technologies.get("dip", [])
+	for i in mini(TechWindow.level_of(map, tag, "dip", power) + 1, techs.size()):
+		t += float(techs[i].get("modifiers", {}).get("num_accepted_cultures", 0.0))
 	return int(float(map.trade_rules.get("base_values", {}).get("num_accepted_cultures", 2))
-			+ power.modifier(tag, "num_accepted_cultures"))
+			+ power.modifier(tag, "num_accepted_cultures") + t)
+
+
+## União cultural (wiki Culture#Cultural union): império (posto 3) ou 1000 de desenvolvimento.
+func cultural_union(tag: String) -> bool:
+	var u: Array = _union.get(tag, [-1, false])
+	if int(u[0]) == map.owner_version:
+		return bool(u[1])
+	var yes := (power.states != null and power.states.rank(tag) >= 3) or _total_dev(tag) >= 1000
+	_union[tag] = [map.owner_version, yes]
+	return yes
+
+
+static func _group_of(map: MapView, cul: String) -> String:
+	return str(map.cultures.get(cul, {}).get("group", ""))
+
+
+## Castigo de cultura na província do país: 0 = principal/aceita (ou do grupo, com a união cultural), 1 = mesmo grupo da
+## principal, 2 = outro grupo.
+static func penalty(map: MapView, tag: String, cul: String) -> int:
+	var c: Dictionary = map.countries.get(tag, {})
+	var prim := str(c.get("primary_culture", ""))
+	if cul == "" or prim == "" or cul == prim or cul in c.get("accepted_cultures", []):
+		return 0
+	var g := _group_of(map, cul)
+	if g != "" and g == _group_of(map, prim):
+		return 0 if inst and inst.cultural_union(tag) else 1
+	return 2
+
+
+## Repúblicas (não tribais) somam non_accepted_culture_republic no outro grupo.
+static func republic_sufferance(map: MapView, tag: String) -> bool:
+	return str(map.countries.get(tag, {}).get("government", "")) == "republic"
 
 
 func accepted(tag: String) -> Array:
@@ -56,8 +112,7 @@ func accepted(tag: String) -> Array:
 
 
 func is_accepted(tag: String, cid: String) -> bool:
-	var c: Dictionary = map.countries.get(tag, {})
-	return cid == str(c.get("primary_culture", "")) or cid in c.get("accepted_cultures", [])
+	return penalty(map, tag, cid) == 0
 
 
 func free_slots(tag: String) -> int:
@@ -85,6 +140,21 @@ func dev_of(tag: String, cid: String) -> int:
 	return n
 
 
+## Desenvolvimento da cultura em núcleos de estados (wiki: promover exige 20 disso).
+func state_dev(tag: String, cid: String = "") -> int:
+	var n := 0
+	var st: States = power.states
+	for p in map.provinces_of(tag):
+		if cid != "" and str(p.get("culture", "")) != cid:
+			continue
+		if p.has("cores") and not (tag in p["cores"]):
+			continue
+		if st and not st.is_state(tag, st.area_of(p)):
+			continue
+		n += int(p["development"])
+	return n
+
+
 func _total_dev(tag: String) -> int:
 	var n := 0
 	for p in map.provinces_of(tag):
@@ -98,9 +168,9 @@ func why_not_promote(tag: String, cid: String) -> String:
 	if not _present(tag, cid):
 		return Loc.s("Nenhuma província com essa cultura", "No province with this culture")
 	var need := int(_d("CULTURE_MIN_DEVELOPMENT_TO_PROMOTE", 20.0))
-	if dev_of(tag, cid) < need:
-		return Loc.s("Precisa de %d de desenvolvimento com essa cultura (tem %d)",
-				"Needs %d development of this culture (has %d)") % [need, dev_of(tag, cid)]
+	if state_dev(tag, cid) < need:
+		return Loc.s("Precisa de %d de desenvolvimento com essa cultura em núcleos de estados (tem %d)",
+				"Needs %d development of this culture in state cores (has %d)") % [need, state_dev(tag, cid)]
 	if free_slots(tag) <= 0:
 		return Loc.f("ACCEPTED_CULTURE_SLOTS_DESC", {"FREE": "0", "MAX": str(slots(tag))}, "Sem vagas livres").split("\n")[0]
 	if power.points(tag, "dip") < promote_cost(tag):
@@ -158,8 +228,8 @@ func why_not_set_primary(tag: String, cid: String) -> String:
 		return Loc.f("SET_PRIMARY_CULTURE_WRONG_TYPE", {"NAME": _name(cid), "GROUP": Loc.t(grp, grp)},
 				"Precisa ser aceita ou do mesmo grupo.")
 	var need := _d("CULTURE_GAIN_THRESHOLD", 0.2) * 100.0
-	var total := maxi(1, _total_dev(tag))
-	var share := 100.0 * dev_of(tag, cid) / total
+	var total := maxi(1, state_dev(tag))
+	var share := 100.0 * state_dev(tag, cid) / total
 	if share < need:
 		return Loc.f("SET_PRIMARY_CULTURE_TOO_WEAK", {"NAME": _name(cid), "NEED": str(int(need)), "VAL": str(int(share))},
 				"Precisa de %d%% do desenvolvimento." % int(need))
@@ -204,13 +274,27 @@ func recently_demoted(tag: String, cid: String) -> bool:
 
 # ------------------------------------------------------------------ conversão de cultura
 func conversion_cost(tag: String, pid: int) -> int:
-	var dev := int(map.provinces[pid]["development"])
-	return int(round(_d("PS_CHANGE_CULTURE", 10.0) * dev * maxf(0.0, 1.0 + power.power_cost(tag, "culture_conversion_cost"))))
+	var dev := mini(int(map.provinces[pid]["development"]), 30)       # como os núcleos, até 30 de desenvolvimento
+	var mod := power.power_cost(tag, "culture_conversion_cost")
+	if _adjacent_culture(tag, pid):
+		mod += _d("CULTURE_COST_DIFF_ADJACENT", -25.0) / 100.0
+	return maxi(dev, int(round(_d("PS_CHANGE_CULTURE", 10.0) * dev * maxf(0.0, 1.0 + mod))))
+
+
+## Vizinha (ou pelo mar) de uma província própria com a cultura principal (CULTURE_COST_DIFF_ADJACENT).
+func _adjacent_culture(tag: String, pid: int) -> bool:
+	var target := str(map.countries.get(tag, {}).get("primary_culture", ""))
+	for n in map.provinces[pid].get("neighbors", []):
+		var q: Dictionary = map.provinces[int(n)]
+		if str(q.get("owner", "")) == tag and str(q.get("culture", "")) == target:
+			return true
+	return false
 
 
 func conversion_months(tag: String, pid: int) -> int:
 	var f := 1.0 + power.modifier(tag, "culture_conversion_time") + map.building_mod(map.provinces[pid], "local_culture_conversion_time")
-	return maxi(1, int(round(_d("MONTHS_TO_CHANGE_CULTURE", 10.0) * maxf(0.0, f))))
+	var dev := int(map.provinces[pid]["development"])
+	return maxi(1, int(round(_d("MONTHS_TO_CHANGE_CULTURE", 10.0) * dev * maxf(0.0, f))))
 
 
 func _converting_of(tag: String) -> int:
@@ -236,6 +320,10 @@ func why_not_convert(tag: String, pid: int) -> String:
 		return Loc.s("A província está ocupada", "The province is occupied")
 	if p.has("cores") and not (tag in p["cores"]):
 		return Loc.s("A província não é um núcleo nosso", "The province is not one of our cores")
+	if str(p.get("religion", "")) != str(map.countries[tag].get("religion", "")):
+		return Loc.s("A província precisa ter a nossa religião", "The province must have our religion")
+	if unrest and unrest.years_left(pid) > 0.0:
+		return Loc.s("A província tem separatismo", "The province has separatism")
 	if power.points(tag, "dip") < conversion_cost(tag, pid):
 		return Loc.s("Pontos diplomáticos insuficientes (%d)", "Not enough diplomatic power (%d)") % conversion_cost(tag, pid)
 	return ""
@@ -246,14 +334,18 @@ func start_conversion(tag: String, pid: int) -> bool:
 		return false
 	power.state[tag]["points"]["dip"] -= conversion_cost(tag, pid)
 	var m := conversion_months(tag, pid)
-	converting[pid] = {"tag": tag, "culture": str(map.countries[tag]["primary_culture"]), "left": m, "total": m}
+	converting[pid] = {"tag": tag, "culture": str(map.countries[tag]["primary_culture"]), "left": m, "total": m,
+			"paid": conversion_cost(tag, pid)}
 	if tag == power.player:
 		changed.emit(tag)
 	return true
 
 
+## Cancelar: antes de 10% do caminho os pontos voltam (wiki Culture#Culture conversion).
 func cancel_conversion(pid: int) -> void:
 	var t: String = converting.get(pid, {}).get("tag", "")
+	if t != "" and conversion_progress(pid) < 0.1 and power.state.has(t):
+		power.state[t]["points"]["dip"] += int(converting[pid].get("paid", 0))
 	converting.erase(pid)
 	if t == power.player:
 		changed.emit(t)
@@ -276,8 +368,37 @@ func _on_month() -> void:
 		c["left"] = int(c["left"]) - 1
 		if int(c["left"]) <= 0:
 			converting.erase(pid)
+			var old := str(map.provinces[pid].get("culture", ""))
 			map.set_culture_of(pid, c["culture"])
+			_converted_opinion(c["tag"], old)
 			_changed(c["tag"])
+	_trim_slots()
+
+
+## Os países com a cultura antiga como principal: converted_our_culture (−30, common/opinion_modifiers).
+func _converted_opinion(tag: String, old: String) -> void:
+	if old == "" or power.diplo == null:
+		return
+	for t in map.countries:
+		if t != tag and str(map.countries[t].get("primary_culture", "")) == old and map.owns_any(t):
+			power.diplo._add_timed(t, tag, "converted_our_culture")
+
+
+## Mais aceitas que vagas: a última aceita é rebaixada, sem custo nem agitação (wiki Culture#Accepted cultures).
+var _last_slots := {}              # tag -> vagas no mês anterior (só corta quando as vagas diminuem)
+
+
+func _trim_slots() -> void:
+	for tag in map.countries:
+		var acc: Array = map.countries[tag].get("accepted_cultures", [])
+		if acc.is_empty() or not power.state.has(tag):
+			continue
+		var s := slots(tag)
+		var before := int(_last_slots.get(tag, s))
+		_last_slots[tag] = s
+		if s < before and acc.size() > s and s >= 0:
+			map.countries[tag]["accepted_cultures"] = acc.slice(0, s)
+			_changed(tag)
 
 
 ## IA (cada país uma vez por ano, no seu mês; APROXIMAÇÃO): promove a não aceita de maior desenvolvimento

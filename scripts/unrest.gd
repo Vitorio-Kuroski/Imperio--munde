@@ -116,9 +116,12 @@ func parts(pid: int) -> Array:
 		if r != 0.0:
 			out.append([Loc.t("RELIGIOUS_TOLERANCE", Loc.s("Tolerância religiosa", "Religious tolerance")), r])
 	var cul: String = p.get("culture", "")
-	if cul != "" and cul != c.get("primary_culture", "") and not (cul in c.get("accepted_cultures", [])):
+	if Cultures.penalty(map, o, cul) == 2:      # só fora do grupo (o mesmo grupo não dá agitação)
 		out.append([Loc.t("non_accepted_culture", Loc.s("Cultura não aceita", "Non-accepted culture")),
 				_s("non_accepted_culture", "local_unrest", 2.0)])
+		if Cultures.republic_sufferance(map, o):
+			out.append([Loc.t("non_accepted_culture_republic", Loc.s("Tolerância cultural republicana", "Republican cultural sufferance")),
+					_s("non_accepted_culture_republic", "local_unrest", -0.5)])
 	if cultures and cul != "" and cultures.recently_demoted(o, cul):
 		out.append([Loc.t("accepted_culture_demoted", Loc.s("Cultura rebaixada", "Demoted culture")),
 				_s("accepted_culture_demoted", "local_unrest", 5.0)])

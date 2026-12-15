@@ -122,7 +122,7 @@ func _recount(tag: String) -> void:
 		# docas (local_sailors_modifier) e recrutamento naval (local_sailors)
 		sl += (float(p["development"]) * per_sl + map.building_mod(p, "local_sailors")) \
 				* maxf(0.0, (1.0 if not p.has("cores") or tag in p["cores"] else 0.25) \
-				+ map.building_mod(p, "local_sailors_modifier")) * keep      # cidade 25% + núcleo 75%
+				+ map.building_mod(p, "local_sailors_modifier") + _culture_sailors(tag, p)) * keep      # cidade 25% + núcleo 75%
 	_fl[tag] = fl
 	_sl[tag] = sl
 
@@ -1083,3 +1083,18 @@ func _ai_move(f: Dictionary) -> void:
 						break
 	if target >= 0 and target != int(f["loc"]):
 		move(int(f["id"]), target)
+
+
+## Cultura não aceita nos marinheiros (wiki Culture): mesmo grupo same_culture_group (−10%), outro grupo
+## non_accepted_culture (−20%), repúblicas + non_accepted_culture_republic (+5%).
+func _culture_sailors(tag: String, p: Dictionary) -> float:
+	var pen := Cultures.penalty(map, tag, str(p.get("culture", "")))
+	if pen == 0:
+		return 0.0
+	var st: Dictionary = Eu4Data.merged("common/static_modifiers")
+	if pen == 1:
+		return float(WarExhaustion._nums(st.get("same_culture_group", [])).get("local_sailors_modifier", -0.1))
+	var v := float(WarExhaustion._nums(st.get("non_accepted_culture", [])).get("local_sailors_modifier", -0.2))
+	if Cultures.republic_sufferance(map, tag):
+		v += float(WarExhaustion._nums(st.get("non_accepted_culture_republic", [])).get("local_sailors_modifier", 0.05))
+	return v
