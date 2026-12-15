@@ -276,7 +276,7 @@ func _mapicon(a: Dictionary, o: Vector2, k: float, sel: bool, sieging: bool, pid
 	_spr("GFX_unit_panel_relation", o + Vector2(19, 27) * k, k, rel, fade)
 	if sel:                           # selecionado: borda dourada (APROXIMAÇÃO do brilho do EU4)
 		draw_rect(Rect2(o + Vector2(19, 27) * k, Vector2(64, 16) * k), Color(1.0, 0.82, 0.3), false, 1.5 * k)
-	_text(Manpower.fmt(army.strength(a)), o + Vector2(24, 29) * k, Vector2(50, 18), k)
+	_text(Manpower.fmt(army.strength(a)), o + Vector2(24, 29) * k, Vector2(50, 18), k, 27.0 + 8.0 - 29.0)
 	# moral: a barra de 14 × 8 do .gui girada 90° (em pé), cheia de baixo para cima
 	var bar := gui.sprites.get("GFX_unitpanel_moralebar_on_map", {}) as Dictionary
 	var full := gui.texture(bar.get("texture", "")) if not bar.is_empty() else null
@@ -309,7 +309,9 @@ func _mapicon(a: Dictionary, o: Vector2, k: float, sel: bool, sieging: bool, pid
 		_spr("GFX_unitpanel_attrition", o + Vector2(69, 37) * k, k)
 
 
-func _text(t: String, pos: Vector2, area: Vector2, k: float) -> void:
+## Texto centrado na horizontal em `area` e com a tinta dos algarismos centrada na altura `mid` (px do .gui a partir de
+## `pos`): o EU4 centra o número na caixa GFX_unit_panel_relation.
+func _text(t: String, pos: Vector2, area: Vector2, k: float, mid := -1.0) -> void:
 	if _arial.is_empty():
 		_arial = gui.font("Arial12")
 		if _arial.is_empty():
@@ -318,9 +320,19 @@ func _text(t: String, pos: Vector2, area: Vector2, k: float) -> void:
 	var fs := int(_arial[1])
 	var col: Color = _arial[2] if _arial.size() > 2 else Color.WHITE
 	var w := f.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
-	var asc := f.get_ascent(fs)
+	if mid < 0.0:
+		mid = area.y * 0.5
+	var top := -f.get_ascent(fs) * 0.7
+	var bottom := 0.0
+	if f is FontFile:                 # tinta do "0" pelo .fnt (yoffset − base, altura)
+		var ff := f as FontFile
+		var sz := Vector2i(fs, 0)
+		var cp := "0".unicode_at(0)
+		if ff.get_glyph_list(0, sz).has(cp):
+			top = ff.get_glyph_offset(0, sz, cp).y
+			bottom = top + ff.get_glyph_size(0, sz, cp).y
 	draw_set_transform(pos, 0.0, Vector2(k, k))
-	draw_string(f, Vector2((area.x - w) * 0.5, (area.y + asc) * 0.5 - 1.0), t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
+	draw_string(f, Vector2((area.x - w) * 0.5, mid - (top + bottom) * 0.5), t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
