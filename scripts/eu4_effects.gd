@@ -31,6 +31,7 @@ const NOOP := ["custom_tooltip", "tooltip", "swap_non_generic_missions", "update
 		"log", "show_ambient_object"]
 const IDEA_SKIP := ["start", "bonus", "trigger", "free", "ai_will_do", "important", "category"]
 
+var hre: HRE                       # main.gd define (efeitos do Sacro Império)
 var map: MapView
 var clock: GameClock
 var power: MonarchPower
@@ -493,6 +494,12 @@ func _country_effect(k: String, v: Variant, tag: String, scope: Dictionary, prev
 	var c: Dictionary = map.countries[tag]
 	var n := _num(v)
 	match k:
+		"imperial_ban_allowed":            # on_effect da 1ª reforma imperial (o casus belli do banimento)
+			if hre:
+				hre.ban_allowed = str(v) == "yes"
+		"add_imperial_influence":
+			if hre:
+				hre.add_authority(float(str(v)))
 		"add_prestige":
 			if prestige:
 				prestige.add(tag, n)

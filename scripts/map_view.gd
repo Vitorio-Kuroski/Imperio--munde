@@ -340,6 +340,8 @@ func building_mod(p: Dictionary, key: String) -> float:
 		s += float(_good_mods[g].get(key, 0.0))
 	if p.has("state_mods"):                  # édito, prosperidade e território (`States`)
 		s += float(p["state_mods"].get(key, 0.0))
+	if hre:
+		s += hre.province_mod(p, key)
 	if devastation:
 		if p.has("devastation"):             # modificador estático `devastation` × devastação ÷ 100
 			s += float(devastation.static_mod("devastation").get(key, 0.0)) * float(p["devastation"]) / 100.0
@@ -675,6 +677,7 @@ const BORDER_PROFILE := 64           # amostras do perfil de cada textura de bor
 var season: SeasonColormap           # colormap da estação (terreno)
 var water: WaterLayer                # o mar do EU4
 var devastation: Devastation        # main.gd define (efeitos da devastação no building_mod)
+var hre: HRE                        # main.gd define (efeito `province` das reformas imperiais)
 var occupation: OccupationLayer     # listras de ocupação (linha 11 da paleta)
 var borders: BorderLayer             # fronteiras em curvas lisas (C++), senão as do map.gdshader
 var eu4_light := Vector3(-0.667, -0.667, 0.333)

@@ -49,6 +49,7 @@ var discovery: Discovery          # main.gd define (has_discovered)
 var navy: Navy                    # main.gd define (navy_size, num_of_heavy_ship...)
 var army: Army                    # main.gd define (army_size, army_size_percentage)
 var cbs := {}                     # id -> casus belli (map.casus_belli)
+var hre: HRE                      # main.gd define (reformas imperiais)
 var granted := {}                 # "A>B" -> {casus belli: dia (Eu4Effects.day) em que acaba} (ações secretas)
 var goals := {}                   # id -> objetivo de guerra (map.war_goals)
 var _order := []                  # ids na ordem do arquivo
@@ -257,7 +258,7 @@ const ALWAYS_FALSE := ["mission_completed", "has_ruler_flag", "is_excommunicated
 		"is_hegemon", "trade_embargo_by", "trade_league_embargoed_by", "is_trade_league_leader", "is_league_leader",
 		"is_in_league_war", "is_league_enemy", "is_colonial_nation_of", "has_privateers",
 		"has_spawned_supported_rebels", "is_revolution_target",
-		"hre_religion_treaty", "crusade_target", "is_imperial_ban_allowed", "hre_reform_passed", "is_religion_reformed",
+		"hre_religion_treaty", "crusade_target", "is_religion_reformed",
 		"invasion_nation", "colony_claim", "cb_on_government_enemies"]
 var unknown := {}                 # condições que o jogo não conhece (para depurar): chave -> vezes
 var root_pid := -1                # ROOT é uma província (spawn_chance dos rebeldes): "religion = ROOT" etc.
@@ -1119,6 +1120,12 @@ func _country_cond(k: String, v: Variant, tag: String, root: String, from: Strin
 			return s.is_valid_int() and int(s) < map.provinces.size() and map.provinces[int(s)]["owner"] == tag
 		"capital":
 			return s.is_valid_int() and int(c.get("capital", -1)) == int(s)
+		"hre_reform_passed":
+			return hre != null and hre.is_passed(str(v))
+		"is_imperial_ban_allowed":
+			return (hre != null and hre.ban_allowed) == _yes(v)
+		"imperial_authority":
+			return hre != null and hre.authority >= float(str(v))
 		"is_emperor":
 			return (tag == diplomacy.emperor) == _yes(v)
 		"is_emperor_of_china":

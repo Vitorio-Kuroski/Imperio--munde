@@ -54,6 +54,7 @@ var declare_ai := DeclareAI.new()       # IA que declara guerra
 var country_maker := CountryMaker.new()   # países criados em jogo (libertar na paz)
 var events := Events.new()            # eventos do EU4 (events/, on_actions)
 var event_window: Eu4EventWindow     # janela do evento do EU4 (eventwindow.gui)
+var hre := HRE.new()                  # Sacro Império: autoridade imperial e reformas
 var effects := Eu4Effects.new()       # efeitos do EU4 (decisões), flags e modificadores de país
 var peace := Peace.new()
 var peace_view: Eu4PeaceView        # tela de paz do EU4
@@ -258,6 +259,12 @@ func _setup() -> void:
 	economy.devastation = devastation
 	autonomy.setup(map, clock, power, war)
 	cores.setup(map, clock, power, war)
+	hre.setup(map, clock, power, war, diplomacy, cbs)
+	hre.effects = effects
+	power.hre = hre
+	map.hre = hre
+	cbs.hre = hre
+	effects.hre = hre
 	cbs.unrest = unrest
 	cbs.institutions = institutions
 	cbs.cores = cores

@@ -47,6 +47,7 @@ var cores: Cores                   # efeitos da sobre-extensão (fora do cache)
 var navy: Navy                     # efeitos do bloqueio (total_blockaded, fora do cache)
 var espionage: Espionage           # redes de espiões (custo da tecnologia, SPY_NETWORK_TECH_EFFECT)
 var diplo: DiploActions               # main.gd define (limite de relações)
+var hre: HRE                          # main.gd define (efeitos das reformas imperiais)
 var subject_mods: SubjectMods       # main.gd define
 var effects: Eu4Effects          # modificadores de país dos efeitos do EU4 (decisões)
 
@@ -295,6 +296,8 @@ func _sum_mods(tag: String) -> Dictionary:
 		add.call(map.religions[rid].get("modifiers", {}))
 	if prestige:
 		add.call(prestige.static_modifiers(tag))
+	if hre:                             # reformas imperiais aprovadas (imperador, membros, eleitores)
+		add.call(hre.modifiers_of(tag))
 	if subject_mods:                    # o que o tipo de súdito dá a ele e ao suserano
 		add.call(subject_mods.modifiers(tag))
 	if economy and economy.trade:       # "Trading in": 20% do comércio mundial de um produto
