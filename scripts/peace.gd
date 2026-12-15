@@ -754,6 +754,8 @@ func _fix_capital(tag: String) -> void:
 ## País sem províncias: sai das guerras e os exércitos somem. Os súditos passam a quem o anexou (`by`), salvo os
 ## sócios menores de união pessoal, que ficam livres.
 func _annexed(tag: String, by := "") -> void:
+	if power.hre:
+		power.hre.on_annexed(tag, by)
 	for sv in diplomacy.subjects(tag).duplicate():
 		diplomacy.release(str(sv[0]))
 		if by != "" and str(sv[0]) != by and str(sv[1]) != "union" and diplomacy.overlord(by).is_empty():

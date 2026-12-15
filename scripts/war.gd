@@ -48,6 +48,8 @@ func setup(m: MapView, c: GameClock, pw: MonarchPower, d: Diplomacy) -> void:
 var cbs: CasusBelli                  # main.gd define
 var navy: Navy                       # main.gd define
 var mind: AIMind                     # main.gd define (aliados defensivos não entram em ataques)
+var hre: HRE                         # main.gd define (o imperador defende os príncipes)
+var cb_for_sides := ""               # casus belli da guerra que `sides` está montando (o imperador entra sem cb)
 
 
 func _on_month() -> void:
@@ -232,6 +234,8 @@ func why_not_declare(a: String, b: String) -> String:
 		return Loc.s("Mesmo suserano ou súdito", "Same overlord or subject")
 	if b in diplomacy.guarantees(a):
 		return Loc.s("Você garante a independência dele", "You guarantee their independence")
+	if hre and hre.why_not_war(a, b) != "":
+		return hre.why_not_war(a, b)
 	return ""
 
 
@@ -275,7 +279,9 @@ func _bloc(tag: String) -> Array:
 func declare(a: String, b: String, cb := "", goal := "", coalition: Array = [], called: Variant = null) -> Dictionary:
 	if why_not_declare(a, b) != "":
 		return {}
+	cb_for_sides = cb
 	var s := sides(a, b, coalition, called)
+	cb_for_sides = ""
 	var attackers: Array = s[0]
 	var defenders: Array = s[1]
 	var w := {"id": _next, "name": Loc.s("Guerra %s–%s", "%s–%s War") % [map.countries[a]["name"], map.countries[b]["name"]],
@@ -287,8 +293,24 @@ func declare(a: String, b: String, cb := "", goal := "", coalition: Array = [], 
 	wars[_next] = w
 	_foes_ok = false
 	_next += 1
+	if hre:
+		hre.on_war_declared(w, a, b, cb)
 	changed.emit()
 	return w
+
+
+## `tag` (com o bloco dele) entra numa guerra que já existe, do lado atacante ou defensor.
+func join_war(id: int, tag: String, attacking: bool) -> void:
+	var w: Dictionary = wars.get(id, {})
+	if w.is_empty():
+		return
+	var side: Array = w["attackers"] if attacking else w["defenders"]
+	var other: Array = w["defenders"] if attacking else w["attackers"]
+	for x in _bloc(tag):
+		if not (x in side) and not (x in other):
+			side.append(x)
+	_foes_ok = false
+	changed.emit()
 
 
 ## Lados de uma guerra de `a` contra `b`: [atacantes, defensores]. `called` = aliados de `a` chamados
@@ -310,6 +332,11 @@ func sides(a: String, b: String, coalition: Array = [], called: Variant = null) 
 				for x in _bloc(al):
 					if not (x in defenders):
 						defenders.append(x)
+	# o imperador defende o príncipe (WARDEC_COBELLI_FOR_HOLY_ROMAN_EMPEROR; a IA decide aqui, o jogador depois)
+	if hre and hre.emperor_called(a, b, cb_for_sides) and hre.emperor_accepts(a):
+		for x in _bloc(map.emperor):
+			if not (x in defenders) and not (x in _bloc(a)):
+				defenders.append(x)
 	var attackers := []
 	for t in (own if indep else _bloc(a)):
 		if not (t in defenders):

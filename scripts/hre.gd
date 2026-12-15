@@ -219,6 +219,7 @@ func _on_month() -> void:
 	add_authority(monthly())
 	_update_votes()
 	_ai_reform()
+	_ai_demand()
 	changed.emit()
 
 
@@ -461,6 +462,8 @@ var votes_of := {}                 # eleitor -> candidato
 var _vote_day := {}                # eleitor -> AAAAMMDD da última mudança de voto
 var player_vote := ""              # voto escolhido pelo jogador eleitor ("" = como a IA)
 var succession: Succession         # main.gd define (governantes)
+var army: Army                     # main.gd define (força para aceitar exigências)
+var cbs: CasusBelli                # main.gd define (casus belli concedidos)
 
 
 func _female(tag: String) -> bool:
@@ -691,3 +694,217 @@ func _check_emperor() -> void:
 	var emp := diplomacy.emperor
 	if emp != "" and not map.owns_any(emp):
 		elect()
+
+
+# ------------------------------------------------------------------ defesa do Império (passo 3)
+## Chamado do imperador (wiki #Defend the Empire): quando um país de fora declara guerra a um príncipe, um príncipe
+## ataca outro sem casus belli, ou alguém ataca uma cidade livre, o imperador é chamado (WARDEC_COBELLI_FOR_HOLY_ROMAN
+## _EMPEROR). A IA atende se não for aliada nem do bloco de quem ataca (APROXIMAÇÃO da decisão do motor); o jogador
+## imperador é perguntado (sinal `ask`). Atender: answered_call_to_empire (+50) dos príncipes e
+## answered_call_to_empire_elector (+100) dos eleitores; recusar: −10 de autoridade e refused_to_defend_empire (−50) do
+## atacado. Com a reforma emperor_landfriede os príncipes não declaram guerra entre si (`War.why_not_declare`).
+signal ask(title: String, text: String, yes: Callable, no: Callable)
+
+
+## O imperador é chamado na guerra de `a` contra `b` (cb "" = sem casus belli)?
+func emperor_called(a: String, b: String, cb: String) -> bool:
+	var emp := diplomacy.emperor
+	if not enabled() or emp == "" or emp == a or emp == b or not is_member(b):
+		return false
+	if is_free_city(b):
+		return true
+	if not is_member(a):
+		return true
+	return cb == ""
+
+
+## A IA imperadora atende (não é aliada de quem ataca nem do bloco dele).
+func emperor_accepts(a: String) -> bool:
+	var emp := diplomacy.emperor
+	if emp == power.player:
+		return false                      # o jogador é perguntado depois da declaração
+	if a in diplomacy.allies(emp) or diplomacy.top_overlord(a) == diplomacy.top_overlord(emp):
+		return false
+	return true
+
+
+## Chamado pelo War.declare depois de criar a guerra.
+func on_war_declared(w: Dictionary, a: String, b: String, cb: String) -> void:
+	if not emperor_called(a, b, cb):
+		return
+	var emp := diplomacy.emperor
+	if emp in w["defenders"]:
+		_answered(b)
+		return
+	if emp in w["attackers"]:
+		return
+	if emp == power.player:
+		ask.emit(Loc.s("Chamado do Império", "Call to defend the Empire"),
+				Loc.s("%s declarou guerra a %s, príncipe do Império. Como imperador, defendê-lo?\n(Recusar: −10 de autoridade imperial)",
+				"%s declared war on %s, a prince of the Empire. As Emperor, defend them?\n(Refusing: −10 imperial authority)") % [
+				map.country_name(a), map.country_name(b)],
+				func(): _join_defense(w, b), func(): _refused(b))
+	else:
+		_refused(b)
+
+
+func _join_defense(w: Dictionary, b: String) -> void:
+	if not war.wars.has(int(w["id"])):
+		return
+	war.join_war(int(w["id"]), diplomacy.emperor, false)
+	_answered(b)
+
+
+func _answered(b: String) -> void:
+	var emp := diplomacy.emperor
+	if power.diplo == null:
+		return
+	for t in members():
+		if t == emp:
+			continue
+		power.diplo._add_timed(t, emp, "answered_call_to_empire_elector" if diplomacy.is_elector(t) else "answered_call_to_empire")
+
+
+func _refused(b: String) -> void:
+	add_authority(-10.0)
+	if power.diplo:
+		power.diplo._add_timed(b, diplomacy.emperor, "refused_to_defend_empire")
+	changed.emit()
+
+
+## Ewiger Landfriede: príncipes não declaram guerra entre si (o imperador de fora do Império não é afetado).
+func why_not_war(a: String, b: String) -> String:
+	if is_passed("emperor_landfriede") and is_member(a) and is_member(b):
+		return Loc.s("Paz eterna no Império (Ewiger Landfriede)", "Eternal peace in the Empire (Ewiger Landfriede)")
+	return ""
+
+
+## Príncipe anexado por um país de fora: −10 de autoridade e o casus belli de libertação (cb_hre_attacked, 60 meses).
+func on_annexed(victim: String, by: String) -> void:
+	if not enabled() or by == "" or not (victim in _members_cache) or is_member(by):
+		return
+	add_authority(-10.0)
+	if cbs:
+		cbs.grant(diplomacy.emperor, by, "cb_hre_attacked", 60 * 30)
+	changed.emit()
+
+
+# ------------------------------------------------------------------ território ilegal
+## Províncias do Império de um país cristão sem núcleo nelas (wiki #Unlawful territory).
+func unlawful(tag: String) -> Array:
+	var out := []
+	var rel := str(map.countries.get(tag, {}).get("religion", ""))
+	if str(map.religions.get(rel, {}).get("group", "")) != str(map.religions.get(OFFICIAL_RELIGION, {}).get("group", "")):
+		return out
+	for p in map.provinces_of(tag):
+		if p.get("hre", false) and p.has("cores") and not (tag in p["cores"]):
+			out.append(int(p["id"]))
+	return out
+
+
+## Príncipe com núcleo na província que a receberia de volta ("" = nenhum).
+func rightful(pid: int) -> String:
+	for t in map.provinces[pid].get("cores", []):
+		if t != str(map.provinces[pid].get("owner", "")) and map.owns_any(str(t)) and is_member(str(t)):
+			return str(t)
+	return ""
+
+
+func demandable(tag: String) -> Array:
+	return unlawful(tag).filter(func(pid): return rightful(pid) != "")
+
+
+func why_not_demand(emp: String, target: String) -> String:
+	if emp != diplomacy.emperor:
+		return Loc.s("Só o imperador", "Emperor only")
+	if demandable(target).is_empty():
+		return Loc.s("Não tem território ilegal para devolver", "Holds no unlawful territory to return")
+	if not war.war_between(emp, target).is_empty():
+		return Loc.s("Em guerra", "At war")
+	return ""
+
+
+## O alvo da IA aceita devolver se o bloco dele tem menos regimentos que o do imperador (APROXIMAÇÃO).
+func _accepts_demand(target: String) -> bool:
+	var s := war.sides(diplomacy.emperor, target)
+	var mine := 0
+	var theirs := 0
+	for t in s[0]:
+		mine += army.regiments(t) if army else 0
+	for t in s[1]:
+		theirs += army.regiments(t) if army else 0
+	return theirs < mine
+
+
+## Exigir o território ilegal: aceito, as províncias voltam ao príncipe com núcleo (opinion_forced_return_territory
+## −100 do alvo, hre_province_restored +20 de quem recebe); recusado, −1 de autoridade, opinion_unlawful_territory (−25)
+## de todos os príncipes com o alvo, o modificador unlawful_territory por 10 anos nas províncias e o casus belli de
+## libertação (cb_hre_attacked, 60 meses).
+func demand(target: String) -> void:
+	if why_not_demand(diplomacy.emperor, target) != "":
+		return
+	if target == power.player:
+		ask.emit(Loc.s("Território ilegal", "Unlawful territory"),
+				Loc.s("O imperador exige que devolvamos %d província(s) do Império. Devolver?",
+				"The Emperor demands that we return %d Imperial province(s). Return them?") % demandable(target).size(),
+				func(): _return_territory(target), func(): _refuse_demand(target))
+	elif _accepts_demand(target):
+		_return_territory(target)
+	else:
+		_refuse_demand(target)
+
+
+func _return_territory(target: String) -> void:
+	for pid in demandable(target):
+		var to := rightful(pid)
+		map.set_owner_of(pid, to)
+		if power.diplo:
+			power.diplo._add_timed(to, diplomacy.emperor, "hre_province_restored")
+	if power.diplo:
+		power.diplo._add_timed(target, diplomacy.emperor, "opinion_forced_return_territory")
+	notice.emit(Loc.s("%s devolveu o território ilegal do Império", "%s returned the unlawful Imperial territory") % map.country_name(target))
+	changed.emit()
+
+
+func _refuse_demand(target: String) -> void:
+	add_authority(-1.0)
+	var lst := demandable(target)
+	if power.diplo:
+		for t in members():
+			if t != target:
+				for _i in lst.size():
+					power.diplo._add_timed(t, target, "opinion_unlawful_territory")
+	if effects:
+		for pid in lst:
+			effects.run_province([["add_province_modifier", [["name", "unlawful_territory"], ["duration", "3650"]]]], pid, target)
+	if cbs:
+		cbs.grant(diplomacy.emperor, target, "cb_hre_attacked", 60 * 30)
+	notice.emit(Loc.s("%s recusou devolver o território ilegal do Império", "%s refused to return the unlawful Imperial territory") % map.country_name(target))
+	changed.emit()
+
+
+## IA imperadora (uma vez por ano, em janeiro): exige do alvo de maior desejo (DEMAND_UNLAWFUL_TERRITORY_*: base 100,
+## súdito −100, aliado −80, rival +100, − opinião do imperador sobre ele), se o desejo passar de 0 (APROXIMAÇÃO do limite).
+func _ai_demand() -> void:
+	var emp := diplomacy.emperor
+	if emp == "" or emp == power.player or clock.month != 1:
+		return
+	var best := ""
+	var bd := 0.0
+	for t in map.countries:
+		if t == emp or not map.owns_any(t) or why_not_demand(emp, t) != "":
+			continue
+		var d := _d("DEMAND_UNLAWFUL_TERRITORY_BASE_DESIRE", 100.0)
+		if diplomacy.top_overlord(t) == emp:
+			d += _d("DEMAND_UNLAWFUL_TERRITORY_DEPENDENCY_DESIRE", -100.0)
+		if t in diplomacy.allies(emp):
+			d += _d("DEMAND_UNLAWFUL_TERRITORY_ALLIANCE_DESIRE", -80.0)
+		if power.diplo and power.diplo.rivals and power.diplo.rivals.is_rival(emp, t):
+			d += _d("DEMAND_UNLAWFUL_TERRITORY_RIVALRY_DESIRE", 100.0)
+		if power.diplo:
+			d += float(power.diplo.opinion(emp, t)) * _d("DEMAND_UNLAWFUL_TERRITORY_DESIRE_OPINION_MODIFIER", -1.0)
+		if d > bd:
+			bd = d
+			best = t
+	if best != "":
+		demand(best)

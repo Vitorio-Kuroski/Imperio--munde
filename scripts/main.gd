@@ -262,6 +262,10 @@ func _setup() -> void:
 	hre.setup(map, clock, power, war, diplomacy, cbs)
 	hre.effects = effects
 	hre.succession = succession
+	hre.army = army
+	hre.cbs = cbs
+	war.hre = hre
+	hre.ask.connect(func(t: String, txt: String, yes: Callable, no: Callable): _on_ask(t, txt, yes, no))
 	succession.action.connect(func(n: String, t: String):
 		if n == "on_monarch_death":
 			hre.on_ruler_died(t))
@@ -1842,7 +1846,7 @@ func _on_peace_offered(deal: Dictionary) -> void:
 
 
 ## Pergunta ao jogador com Sim/Não; pausa o jogo.
-func _on_ask(title: String, text: String, yes: Callable) -> void:
+func _on_ask(title: String, text: String, yes: Callable, no: Callable = Callable()) -> void:
 	var dlg := ConfirmationDialog.new()
 	dlg.title = title
 	dlg.dialog_text = text
@@ -1851,7 +1855,10 @@ func _on_ask(title: String, text: String, yes: Callable) -> void:
 	dlg.confirmed.connect(func():
 		yes.call()
 		dlg.queue_free())
-	dlg.canceled.connect(dlg.queue_free)
+	dlg.canceled.connect(func():
+		if no.is_valid():
+			no.call()
+		dlg.queue_free())
 	ui.add_child(dlg)
 	dlg.popup_centered()
 	clock.paused = true
