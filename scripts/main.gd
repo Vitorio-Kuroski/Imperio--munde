@@ -59,6 +59,7 @@ var effects := Eu4Effects.new()       # efeitos do EU4 (decisões), flags e modi
 var peace := Peace.new()
 var peace_view: Eu4PeaceView        # tela de paz do EU4
 var siege_view: Eu4SiegeView        # janela de cerco do EU4
+var hre_view: Eu4HreView            # tela do Sacro Império do EU4
 var frontend: Eu4Frontend
 var main_menu: Eu4MainMenu          # menu principal do EU4 (primeira tela)
 var map_names: MapNames            # nomes dos países e províncias no mapa
@@ -508,7 +509,7 @@ var gui_design_height := EU4_GUI_HEIGHT
 func _apply_gui_scale() -> void:
 	var vp := get_viewport().get_visible_rect().size
 	gui_scale = clampf(vp.y / gui_design_height, 0.5, 3.0)
-	for c in [eu4_hud, province_view, country_view, macro_builder, unit_panel, peace_view, siege_view, frontend, main_menu,
+	for c in [eu4_hud, province_view, country_view, macro_builder, unit_panel, peace_view, siege_view, hre_view, frontend, main_menu,
 			event_window, watch_panel]:
 		if c:
 			c.set_anchors_preset(Control.PRESET_TOP_LEFT)
@@ -793,6 +794,25 @@ func _setup_eu4_hud() -> void:
 	else:
 		siege_view.queue_free()
 		siege_view = null
+	hre_view = Eu4HreView.new()
+	ui.add_child(hre_view)
+	if hre_view.setup(g, map, hre, diplomacy):
+		hre_view.message.connect(_toast)
+		hre_view.country_requested.connect(func(t: String):
+			hre_view.close()
+			if country_view:
+				country_view.player = player_tag
+				country_view.show_country(t))
+		if province_view:
+			province_view.hre_requested.connect(func():
+				hre_view.player = player_tag
+				for c in [country_view, province_view, macro_builder, peace_view, siege_view]:
+					if c:
+						c.hide()
+				hre_view.open())
+	else:
+		hre_view.queue_free()
+		hre_view = null
 	_setup_frontend(g)
 	unit_panel = Eu4UnitPanel.new()
 	ui.add_child(unit_panel)

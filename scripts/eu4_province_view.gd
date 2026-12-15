@@ -16,6 +16,7 @@ signal closed
 signal owner_requested(tag: String)
 signal siege_requested(pid: int)           # open_siege_window: janela de cerco
 signal diplomacy_requested(tag: String)   # botão Diplomacia da província de outro país
+signal hre_requested                      # hre_button: tela do Sacro Império
 
 ## Elementos do .gui que aparecem (os outros e as janelas sem nenhum deles ficam escondidos).
 const KEEP := ["provinceview_bg", "provinceview_foreign_bg", "trade_icon", "military_icon", "institution_icon",
@@ -29,7 +30,7 @@ const KEEP := ["provinceview_bg", "provinceview_foreign_bg", "trade_icon", "mili
 		"miltech_icon", "miltech_value", "button_diploaction",
 		"tax_base_icon", "tax_base_value", "prod_base_icon", "prod_base_value", "mp_base_icon", "mp_base_value",
 		"development_icon", "development_value", "tax", "tax_value", "production", "production_value", "total",
-		"total_value", "religion_title", "religion", "religion_icon", "culture_title", "culture", "hre_icon",
+		"total_value", "religion_title", "religion", "religion_icon", "culture_title", "culture", "hre_icon", "hre_button",
 		"demographics_header", "military_header", "trade_header", "manpower", "manpower_value", "supply",
 		"supply_value", "goodsproduced", "goodsproduced_value", "resource_icon", "resource_price_value",
 		"resource_price_gold", "tradenode_button", "modifiers", "tradepower", "tradepower_value", "tradevalue",
@@ -162,6 +163,9 @@ func setup(g: Eu4Gui, m: MapView, inst: Institutions) -> bool:
 		abb.pressed.connect(func():
 			if core_maker and power and pid >= 0 and core_maker.abandon(power.player, pid):
 				show_province(pid))
+	var hb := _n("hre_button") as BaseButton
+	if hb:
+		hb.pressed.connect(func(): hre_requested.emit())
 	var acb := _n("add_core_button") as BaseButton
 	if acb:
 		acb.pressed.connect(func():
@@ -772,8 +776,9 @@ func show_province(id: int) -> void:
 	var cul: String = p.get("culture", "")
 	_txt("culture", map.cultures[cul]["name"] if map.cultures.has(cul) else "—")
 	_tip("culture", ("%s: %s" % [Loc.t("GROUP", "Grupo"), Loc.t(map.cultures[cul]["group"], map.cultures[cul]["group"])]) if map.cultures.has(cul) and map.cultures[cul]["group"] != "" else "")
-	_show("hre_icon", p.get("hre", false))
-	_tip("hre_icon", Loc.t("HINT_HRE_TITLE", "Sacro Império Romano"))
+	_show("hre_icon", false)                  # o hre_button (mesmo sprite, clicável) abre a tela do Sacro Império
+	_show("hre_button", p.get("hre", false))
+	_tip("hre_button", Loc.t("HINT_HRE_TITLE", "Sacro Império Romano"))
 	# militar
 	if manpower:          # o que a província dá ao efetivo máximo do país (núcleo +75%, quartéis...)
 		_txt("manpower_value", str(roundi(manpower.province_manpower(p) * 1000.0)))
