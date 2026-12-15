@@ -55,6 +55,11 @@ func _tilt() -> Transform3D:
 	return Transform3D(Basis(Vector3.RIGHT, -deg_to_rad(90.0 - PITCH)), Vector3.ZERO)
 
 
+## Os bonecos aparecem (câmera perto o bastante).
+func active() -> bool:
+	return _visible_now()
+
+
 func _visible_now() -> bool:
 	var cam := get_viewport().get_camera_2d()
 	return cam is MapCamera and (cam as MapCamera).height <= float(Eu4Data.define("NGraphics", "DRAW_DETAILED_CUTOFF", 400))

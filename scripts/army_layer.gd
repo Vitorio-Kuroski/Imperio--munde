@@ -44,6 +44,7 @@ var ui_scale := 1.0                # escala da interface (main.gui_scale)
 var _shields := {}                 # tag -> ImageTexture do escudo pequeno
 var _arial: Array = []
 const EU4_BOX := Vector2(84, 30)   # área do unit_mapicon usada para empilhar e clicar (px da tela)
+const SPREAD := 17.0               # px do mapa entre marcadores lado a lado com os bonecos (`_spread`)
 var models: UnitModels             # main.gd define (bonecos 3D das unidades)
 var units3d: UnitLayer3D           # main.gd define (camada 3D dos bonecos)
 
@@ -199,7 +200,8 @@ func _draw() -> void:
 	var eu4 := _eu4_ready()
 	if eu4:
 		box = EU4_BOX * ui_scale * s
-	var icons := []                    # [grupo, origem, escala, cercando, província, posição na pilha]
+	var icons := []                    # [grupo, origem, escala, cercando, província, posição na pilha, ids, caixa]
+	var spread := eu4 and units3d != null and units3d.active()     # com os bonecos: lado a lado (`_spread`)
 	for key in stacks:
 		var list: Array = stacks[key]
 		var base := _pos(list[0]) + Vector2(-box.x * 0.5, 4.0 * s)
@@ -214,9 +216,9 @@ func _draw() -> void:
 				groups[gi[gk]].append(a)
 			for i in groups.size():
 				var g: Array = groups[i]
-				var o := base + Vector2(0, (box.y + GAP * s) * i)
+				var o := base + (Vector2.ZERO if spread else Vector2(0, (box.y + GAP * s) * i))
 				var r := Rect2(o + Vector2(0, 0), box)
-				if cam and not _seen(views, r):
+				if cam and not _seen(views, r.grow(SPREAD * 4.0)):
 					continue
 				var gids := []
 				for a in g:
@@ -225,7 +227,7 @@ func _draw() -> void:
 					_rects[x] = r
 					_groups[x] = gids
 				icons.append([g, o - Vector2(0, 18.0) * ui_scale * s, s * ui_scale,
-						i == 0 and key >= 0 and siege != null and siege.sieges.has(key), key, i])
+						i == 0 and key >= 0 and siege != null and siege.sieges.has(key), key, 0 if spread else i, gids, box])
 			if key >= 0 and combat and combat.battles.has(key):
 				var cb := base + Vector2(box.x * 0.5, -10.0 * s)
 				for d in [Vector2(-1, -1), Vector2(1, -1)]:
@@ -250,6 +252,8 @@ func _draw() -> void:
 				for d in [Vector2(-1, -1), Vector2(1, -1)]:
 					draw_line(c - d * 7 * s, c + d * 7 * s, Color(0.05, 0.05, 0.05), 4.0 * s)
 					draw_line(c - d * 7 * s, c + d * 7 * s, Color(0.95, 0.85, 0.6), 2.0 * s)
+	if spread:
+		_spread(icons)
 	_draw_models(icons, s)
 	for it in icons:
 		_mapicon(it[0], it[1], it[2], it[3], it[4])
@@ -291,6 +295,30 @@ func _draw_models(icons: Array, _s: float) -> void:
 		list.append({"key": "g%d" % int(a0["id"]), "tag": tag, "ent": ent,
 				"foot": (it[1] as Vector2) + Vector2(51, 35) * float(it[2]), "dir": dir, "moving": moving, "sel": sel})
 	units3d.sync(list)
+
+
+## Com os bonecos visíveis, os marcadores no mesmo ponto (países diferentes, ou exércitos saindo juntos da
+## província) ficam lado a lado, SPREAD px do mapa entre eles, cada um com o seu boneco, como nos prints do EU4
+## (três exércitos saindo de Paris). APROXIMAÇÃO: o espaço foi medido no print (~1,3 × a altura do boneco).
+func _spread(icons: Array) -> void:
+	var done := {}
+	for i in icons.size():
+		if done.has(i):
+			continue
+		var cl := [i]
+		var p0: Vector2 = icons[i][1]
+		for j in range(i + 1, icons.size()):
+			if not done.has(j) and (icons[j][1] as Vector2).distance_to(p0) < SPREAD * 0.5:
+				cl.append(j)
+		for k in cl:
+			done[k] = true
+		for n in cl.size():
+			var it: Array = icons[cl[n]]
+			var off := Vector2((n - (cl.size() - 1) * 0.5) * SPREAD, 0.0)
+			it[1] = (it[1] as Vector2) + off
+			var r := Rect2((it[1] as Vector2) + Vector2(0, 18.0) * float(it[2]), it[7])
+			for x in it[6]:
+				_rects[x] = r
 
 
 func _eu4_ready() -> bool:
