@@ -64,7 +64,11 @@ const STATE_KEEP := ["states_view_bg", "state_name", "income_label", "income_val
 		"view_edicts_button", "make_state", "abandon_state", "core_all", "governing_capacity_label", "governing_capacity_value",
 		"current_edict_effect", "sort_state_core", "sort_state_province_name",
 		"sort_state_shield", "sort_state_development", "sort_state_religion", "sort_state_province_culture",
-		"sort_state_unrest", "sort_state_fort", "sort_state_devastation", "provinces_listbox"]
+		"sort_state_unrest", "sort_state_fort", "sort_state_devastation", "provinces_listbox",
+		# como o print do EU4 da Suécia (Östra Svealand): faixa do édito, ícone de estado/território, prosperidade,
+		# concentrar desenvolvimento e centralizar (apagados: ainda não existem)
+		"edict_overlay", "is_state", "is_territory", "prosperity_progress_frame", "prosperity_progress", "prosperity",
+		"concentrate_development", "centralize_state"]
 ## Posição da state_window no layout de 768 px (positionType state_view_lowres_pos; o EU4 a move).
 const STATE_LOWRES_Y := 17.0
 ## Os valores de imposto/produção/efetivo ficam em y = 0 no .gui; o EU4 os desce para a linha dos
@@ -101,8 +105,8 @@ var peace: Peace                   # main.gd define (placar da província)
 var navy: Navy                     # main.gd define (marinheiros, navios em construção)
 var _slots: Array = []             # building_progress_entry das vagas
 var _state: Control
-var _state_sort := "development"
-var _state_desc := true
+var _state_sort := "name"          # o EU4 abre ordenado pelo nome (Bergslagen, Stockholm, Åland)
+var _state_desc := false
 
 
 func setup(g: Eu4Gui, m: MapView, inst: Institutions) -> bool:
@@ -295,7 +299,7 @@ func _setup_state() -> void:
 	# as colunas até x = 450): aqui a lista vai até a borda do fundo
 	var pl := _state.find_child("provinces_listbox", true, false) as Control
 	if pl:
-		pl.size.x = 450.0
+		pl.size.x = 465.0                # sp_devastation vai até x 430 + 32
 	for n in ["view_edicts_button", "make_state", "core_all"]:
 		var b := _state.find_child(n, true, false) as BaseButton
 		if b:
@@ -400,7 +404,9 @@ func _fill_state(id: int) -> void:
 
 ## Estado ou território, capacidade de governo, édito, prosperidade e os botões da aba (só nas terras do jogador).
 func _fill_state_buttons(id: int, owner: String, inc: float) -> void:
-	_stxt("current_edict", Loc.t("NO_EDICT_PLAIN", "Nenhum édito"), _off)
+	_stxt("current_edict", Loc.t("NO_CURRRENT_EDICT", "Nenhum édito"), _off)
+	for n in ["concentrate_development", "centralize_state"]:
+		_state_button(n, power != null and owner == power.player, _off, Callable(), false)
 	if states == null or owner == "":
 		for n in ["make_state", "abandon_state", "core_all", "view_edicts_button"]:
 			_state_button(n, false, "", Callable())
@@ -410,12 +416,31 @@ func _fill_state_buttons(id: int, owner: String, inc: float) -> void:
 	var mine := power != null and owner == power.player
 	var on := states.is_state(owner, area)
 	var key := owner + "|" + area
-	_stxt("state_name", (Loc.s("Estado: %s", "State: %s") if on else Loc.s("Território: %s", "Territory: %s")) % states.area_name(area))
+	var title := "TERRITORY_OF"
+	if on:
+		title = "CAPITAL_STATE_OF" if area == states._capital_area(owner) else "STATE_OF"
+	_stxt("state_name", Loc.clean(Loc.f(title, {"NAME": states.area_name(area)},
+			{"TERRITORY_OF": "Território de $NAME$", "CAPITAL_STATE_OF": "Estado da capital $NAME$", "STATE_OF": "Estado de $NAME$"}[title])))
+	var ist := _state.find_child("is_state", true, false) as Control
+	if ist:
+		ist.visible = on
+	var itr := _state.find_child("is_territory", true, false) as Control
+	if itr:
+		itr.visible = not on
+	var pr := _state.find_child("prosperity_progress", true, false) as Eu4Gui.Progress
+	if pr:
+		pr.set_value(float(states.prosperity.get(key, 0.0)) / 100.0)
+	for n in ["prosperity_progress", "prosperity_progress_frame", "prosperity"]:
+		var c := _state.find_child(n, true, false) as Control
+		if c:
+			c.visible = on
+			c.tooltip_text = Loc.s("Prosperidade: %d%%", "Prosperity: %d%%") % roundi(float(states.prosperity.get(key, 0.0)))
+			c.mouse_filter = Control.MOUSE_FILTER_PASS
 	var cost := 0.0
 	for q in states.provinces(owner, area):
 		cost += states.province_cost(map.provinces[q])
 	_stxt("governing_capacity_label", Loc.t("GOVERNING_CAPACITY", "Capacidade de governo"))
-	_stxt("governing_capacity_value", "%d (%d/%d)" % [roundi(cost), roundi(states.used(owner)), roundi(states.capacity(owner))],
+	_stxt("governing_capacity_value", _num(cost),                # o custo do estado, como o EU4 (0.24 em Östra Svealand)
 			states.capacity_text(owner, fmt_mods))
 	var up := states.maintenance(owner, area)
 	_stxt("income_value", _num(inc - up), Loc.s("Impostos e produção: %s\nManutenção do estado: −%s\nProsperidade: %d%%",
@@ -534,12 +559,17 @@ func _state_row(row: Control, q: Dictionary, owner: String) -> void:
 	for n in ["sp_unrest", "sp_devastation"]:
 		var l := row.find_child(n, true, false) as Label
 		if l:
+			# como o print do EU4: "-10%" (truncado, com %), verde quando não é ruim, vermelho quando é
+			var v := 0.0
 			if n == "sp_unrest" and unrest:
-				l.text = ("%.1f" % unrest.of(int(q["id"]))).replace(".", Loc.dec)
+				v = unrest.of(int(q["id"]))
 				l.tooltip_text = unrest.tooltip(int(q["id"]))
 			elif n == "sp_devastation" and map.devastation:
-				l.text = str(roundi(map.devastation.of(int(q["id"]))))
+				v = map.devastation.of(int(q["id"]))
 				l.tooltip_text = map.devastation.tooltip(int(q["id"]))
+			if (n == "sp_unrest" and unrest) or (n == "sp_devastation" and map.devastation):
+				l.text = "%d%%" % int(v)
+				l.add_theme_color_override("font_color", Eu4Gui.TEXT_RED if v > 0.0 else Eu4Gui.TEXT_GREEN)
 			else:
 				l.text = ("%.1f" % 0.0).replace(".", Loc.dec) if n == "sp_unrest" else "0"
 				l.tooltip_text = _off
@@ -547,7 +577,7 @@ func _state_row(row: Control, q: Dictionary, owner: String) -> void:
 	var fl := row.find_child("fort_level", true, false) as Label
 	if fl:
 		var lvl := siege.fort_level(qid) if siege else 0
-		fl.text = str(lvl) if lvl > 0 else ""
+		fl.text = str(lvl)                           # o EU4 mostra 0 sem forte
 
 
 ## Esconde tudo o que não está em KEEP; uma janela fica visível se algo dentro dela fica.
@@ -749,7 +779,8 @@ func show_province(id: int) -> void:
 			item.custom_minimum_size = Vector2(26, 30)
 			box2.add_child(item)
 	if unrest and not foreign:
-		_txt("unrest_value", ("%.2f" % unrest.of(id)).replace(".", Loc.dec))
+		# o EU4 mostra a agitação a partir de 0 (Estocolmo 0.0; a parte negativa só aparece na dica e na aba do estado)
+		_txt("unrest_value", ("%.1f" % maxf(0.0, unrest.of(id))).replace(".", Loc.dec))
 		_tip("unrest_value", unrest.tooltip(id))
 	else:
 		_txt("unrest_value", "---" if foreign else "0.00")
