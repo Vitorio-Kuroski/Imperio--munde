@@ -112,6 +112,20 @@ func remove_relation(type: String, a: String, b: String) -> void:
 	_changed()
 
 
+## Troca o tipo de súdito de `sub` (vassalo <-> marca), sem soltar.
+func set_subject_kind(sub: String, kind: String) -> void:
+	if not _overlord.has(sub):
+		return
+	var ov: String = _overlord[sub][0]
+	_overlord[sub] = [ov, kind]
+	_subjects[ov] = _subjects.get(ov, []).map(func(x): return [x[0], kind] if x[0] == sub else x)
+	for r in relations:
+		if r["first"] == ov and r["second"] == sub and not (r["type"] in ["alliance", "royal_marriage", "guarantee"]):
+			r["type"] = kind if kind in SUBJECT_TYPES else "dependency"
+			r["subject_type"] = kind
+	_changed()
+
+
 ## `sub` deixa de ser súdito (independência ganha na guerra).
 func release(sub: String) -> void:
 	if not _overlord.has(sub):

@@ -82,16 +82,26 @@ const ACTIONS := {"improve": ["IMPROVERELATIONTITLE", "Melhorar relações", "GF
 		"favors_for_trust": ["TRADE_FAVORS_FOR_TRUST_DIPLO_ACTION", "Trocar favores por confiança", "GFX_diplomacy_action_favors"],
 		"favors_for_gold": ["TRADE_FAVORS_FOR_GOLD_DIPLO_ACTION", "Trocar favores por ducados", "GFX_diplomacy_action_favors"],
 		"favors_for_men": ["TRADE_FAVORS_FOR_MEN_DIPLO_ACTION", "Trocar favores por soldados", "GFX_diplomacy_action_favors"],
-		"favors_for_sailors": ["TRADE_FAVORS_FOR_SAILORS_DIPLO_ACTION", "Trocar favores por marinheiros", "GFX_diplomacy_action_favors"]}
+		"favors_for_sailors": ["TRADE_FAVORS_FOR_SAILORS_DIPLO_ACTION", "Trocar favores por marinheiros", "GFX_diplomacy_action_favors"],
+		"ask_military_access": ["MILACCTITLE", "Pedir acesso militar", "GFX_diplomacy_action_access"],
+		"offer_military_access": ["OFFERMILACCTITLE", "Oferecer acesso militar", "GFX_diplomacy_action_access"],
+		"revoke_military_access": ["REVOKEMILACCTITLE", "Revogar acesso militar", "GFX_diplomacy_action_access"],
+		"ask_fleet_basing": ["NAVALACCTITLE", "Pedir bases da frota", "GFX_diplomacy_action_access"],
+		"warn": ["WARNTITLE", "Enviar aviso", "GFX_diplomacy_action_influence"],
+		"vassalize": ["VASSALTITLE", "Oferecer vassalagem", "GFX_diplomacy_action_influence"],
+		"break_vassal": ["BREAKVASSALTITLE", "Romper vassalagem", "GFX_diplomacy_action_influence"],
+		"toggle_march": ["DESIGNATEMARCHTITLE", "Designar marca", "GFX_diplomacy_action_influence"],
+		"threaten_war": ["THREATENWARTITLE", "Ameaçar com guerra", "GFX_diplomacy_action_influence"],
+		"enforce_peace": ["ENFORCEPEACETITLE", "Impor a paz", "GFX_diplomacy_action_influence"]}
 ## Categorias da lista de ações do EU4, na ordem (chave DIPLOMACYACTION_CATEGORY_<id>, ícone) e as
 ## ações de cada uma (as nossas de DiploActions e, apagadas, as do EU4 que ainda não existem aqui).
 const CATEGORIES := [["alliance", "GFX_diplomacy_action_alliance"], ["influence", "GFX_diplomacy_action_influence"],
 		["relation", "GFX_diplomacy_action_relation"], ["dynasty", "GFX_diplomacy_action_dynasty"],
 		["covert", "GFX_diplomacy_action_covert"], ["economy", "GFX_diplomacy_action_economy"],
-		["favors", "GFX_diplomacy_action_favors"]]
+		["access", "GFX_diplomacy_action_access"], ["favors", "GFX_diplomacy_action_favors"]]
 const CATEGORY_NAMES := {"alliance": "Ações de aliança", "influence": "Ações de influência", "relation": "Ações de relações",
 		"dynasty": "Ações dinásticas", "covert": "Ações secretas", "economy": "Ações econômicas",
-		"favors": "Favores"}
+		"access": "Ações de acesso", "favors": "Favores"}
 const CATEGORY_OF := {"alliance": "alliance", "break_alliance": "alliance", "join_coalition": "alliance",
 		"leave_coalition": "alliance", "guarantee": "influence", "improve": "relation", "insult": "relation",
 		"royal_marriage": "dynasty", "break_marriage": "dynasty", "build_spy_network": "covert", "support_rebels": "covert",
@@ -104,11 +114,13 @@ const CATEGORY_OF := {"alliance": "alliance", "break_alliance": "alliance", "joi
 		"grant_free_city": "influence", "revoke_free_city": "influence", "grant_electorate": "influence",
 		"remove_electorate": "influence", "imperial_grace": "relation", "demand_unlawful": "influence", "invite_hre": "influence",
 		"curry_favors": "influence", "prepare_for_war": "favors", "favors_for_trust": "favors", "favors_for_gold": "favors",
-		"favors_for_men": "favors", "favors_for_sailors": "favors"}
+		"favors_for_men": "favors", "favors_for_sailors": "favors", "ask_military_access": "access",
+		"offer_military_access": "access", "revoke_military_access": "access", "ask_fleet_basing": "access",
+		"warn": "influence", "vassalize": "influence", "break_vassal": "influence", "toggle_march": "influence",
+		"threaten_war": "influence", "enforce_peace": "influence"}
 ## Ações do EU4 que o jogo ainda não tem: categoria -> [[chave do título, nome em português]].
 const TODO_ACTIONS := {"alliance": [["OFFERCONDOTTIERITITLE", "Oferecer condottieri"]],
-		"influence": [["ENFORCEPEACETITLE", "Impor a paz"], ["VASSALTITLE", "Oferecer vassalagem"],
-			["THREATENWARTITLE", "Ameaçar com guerra"],
+		"influence": [
 			["INFLUENCENATIONTITLE", "Influenciar nação"]],
 		"relation": [],
 		"dynasty": [],
@@ -959,6 +971,19 @@ func _fill_actions(tag: String) -> void:
 				continue
 		if a == "alliance" and tag in view.diplomacy.allies(player):
 			continue
+		var ac: Access = dip.access
+		if a == "revoke_military_access" and (ac == null or not ac.has_mil(tag, player)):
+			continue
+		if a == "offer_military_access" and (ac == null or ac.has_mil(tag, player)):
+			continue
+		if a in ["break_vassal", "toggle_march"]:
+			var ovx := view.diplomacy.overlord(tag)
+			if ovx.is_empty() or str(ovx[0]) != player or not (str(ovx[1]) in ["vassal", "march"]):
+				continue
+		if a == "vassalize" and not (tag in view.diplomacy.allies(player)):
+			continue
+		if a == "enforce_peace" and (ac == null or ac.enforce_war(tag).is_empty()):
+			continue
 		if a in ["grant_free_city", "revoke_free_city", "grant_electorate", "remove_electorate", "imperial_grace",
 				"demand_unlawful", "invite_hre"]:     # ações do imperador: só aparecem para o imperador
 			var h: HRE = dip.hre
@@ -1083,6 +1108,12 @@ func _action_row(row: Control, a: String, tag: String, player: String) -> void:
 			name = Loc.t("RECALL", "Chamar de volta") + " — " + name
 		if a == "curry_favors" and dip.favors and dip.favors.is_currying(player, tag):
 			name = Loc.t("CANCEL_CURRYFAVORSTITLE", "Parar de pedir favores")
+		if a == "ask_military_access" and dip.access and dip.access.has_mil(player, tag):
+			name = Loc.t("CANCELMILACCTITLE", "Cancelar acesso militar")
+		if a == "ask_fleet_basing" and dip.access and dip.access.has_fleet(player, tag):
+			name = Loc.t("CANCELNAVALACCTITLE", "Cancelar bases da frota")
+		if a == "toggle_march" and str(view.diplomacy.overlord(tag)[1] if not view.diplomacy.overlord(tag).is_empty() else "") == "march":
+			name = Loc.t("CANCELMARCHTITLE", "Revogar marca")
 		var btn := row.find_child("button_diploaction", true, false) as BaseButton
 		var top := a in ["declare_war", "white_peace"]      # linha de categoria: o texto já está
 		if btn and not top:
@@ -1126,6 +1157,29 @@ func _action_row(row: Control, a: String, tag: String, player: String) -> void:
 					"−20 prestige, −100 opinion with them and −50 with their other marriage partners; gives a personal union casus belli")
 		elif a == "abandon_union":
 			tip += String.chr(10) + Loc.s("−25 de prestígio e 5 anos de trégua", "−25 prestige and a 5-year truce")
+		elif dip.access and a in ["ask_military_access", "ask_fleet_basing", "vassalize", "threaten_war"]:
+			var ac2: Access = dip.access
+			var rs: Array = []
+			match a:
+				"ask_military_access":
+					tip += String.chr(10) + Loc.t("MILACCDESC", "")
+					rs = ac2.mil_reasons(player, tag)
+				"ask_fleet_basing":
+					tip += String.chr(10) + Loc.t("NAVALACCDESC", "") + String.chr(10) + Loc.s("Taxa: %.2f ducados por mês", "Fee: %.2f ducats per month") % ac2.fleet_fee(player, tag)
+					rs = ac2.fleet_reasons(player, tag)
+				"vassalize":
+					rs = ac2.vassal_reasons(player, tag)
+				"threaten_war":
+					var tp := ac2.threaten_pick(player, tag)
+					if tp >= 0:
+						tip += String.chr(10) + Loc.clean(Loc.f("THREATENWAR_DESC", {"PROV": str(view.map.provinces[tp]["name"]), "THEM": view.map.country_name(tag)}, ""))
+						rs = ac2.threaten_reasons(player, tag, tp)
+			if not rs.is_empty() and not (a in ["ask_military_access", "ask_fleet_basing"] and (ac2.has_mil(player, tag) if a == "ask_military_access" else ac2.has_fleet(player, tag))):
+				tip += String.chr(10) + String.chr(10).join(rs.map(func(x): return str(x[0]) + " " + ("%+d" % int(x[1]))))
+		elif dip.access and a == "warn":
+			tip += String.chr(10) + Loc.t("WARNDESC", "")
+		elif dip.access and a == "enforce_peace":
+			tip += String.chr(10) + Loc.t("ENFORCEPEACEDESC", "")
 		elif dip.favors and a == "curry_favors":
 			tip += String.chr(10) + Loc.clean(Loc.f("CANCEL_CURRY_FAVORS_DESC" if dip.favors.is_currying(player, tag) else "CURRY_FAVORS_DESC",
 					{"COUNTRY": view.map.country_name(tag)}, "")) + String.chr(10) + dip.favors.tooltip(player, tag)

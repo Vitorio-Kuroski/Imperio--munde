@@ -29,7 +29,8 @@ const ACTIONS := ["improve", "alliance", "royal_marriage", "guarantee", "break_a
 		"support_independence", "ask_support_independence", "share_maps", "claim_throne", "annex", "abandon_union",
 		"grant_free_city", "revoke_free_city", "grant_electorate", "remove_electorate", "imperial_grace",
 		"demand_unlawful", "invite_hre", "curry_favors", "prepare_for_war", "favors_for_trust", "favors_for_gold",
-		"favors_for_men", "favors_for_sailors"]
+		"favors_for_men", "favors_for_sailors", "ask_military_access", "offer_military_access", "revoke_military_access",
+		"ask_fleet_basing", "warn", "vassalize", "break_vassal", "toggle_march", "threaten_war", "enforce_peace"]
 const IMPROVE_BASE := 3.0
 
 var liberty: Liberty                 # main.gd define (apoiar a independência)
@@ -51,6 +52,7 @@ var hre: HRE                       # main.gd define (ações do imperador)
 var trust: Trust                   # main.gd define (confiança)
 var favors: Favors                 # main.gd define (favores)
 var interests: Interests           # main.gd define (províncias de interesse)
+var access: Access                 # main.gd define (acesso, avisos, vassalagem, marca, ameaça, impor a paz)
 var mind: AIMind                   # main.gd define (atitudes, na aceitação de aliança)
 var navy: Navy                     # main.gd define (força naval, na aceitação de aliança)
 var unions: Unions                  # main.gd define
@@ -112,6 +114,11 @@ func breakdown(a: String, b: String) -> Array:
 			out.append(["rival", _mod("rival", "opinion", -100)])
 		if rivals.is_rival(b, a):
 			out.append(["enemy", _mod("enemy", "opinion", -50)])
+	if access:                         # acesso militar/bases da frota que `b` nos dá (+10 enquanto dura)
+		if access.has_mil(a, b):
+			out.append(["opinion_military_access", _mod("opinion_military_access", "opinion", 10)])
+		if access.has_fleet(a, b):
+			out.append(["opinion_fleet_access", _mod("opinion_fleet_access", "opinion", 10)])
 	if espionage:                      # núcleo (−20) ou reivindicação (−10) nossos em terra deles
 		var g := espionage.grudge(a, b)
 		if g != "":
@@ -327,7 +334,8 @@ func _annul_text(key: String, a: String, b: String) -> String:
 const EU4_ACTION := {"improve": "improve_relation", "alliance": "allianceaction", "royal_marriage": "royal_marriage",
 		"guarantee": "guaranteeaction", "break_alliance": "break_alliance", "break_marriage": "break_marriage",
 		"insult": "insultaction", "declare_war": "declarewar", "white_peace": "requestpeace",
-		"join_coalition": "form_coalition"}
+		"join_coalition": "form_coalition", "vassalize": "vassalaction", "enforce_peace": "enforce_peace",
+		"threaten_war": "threaten_war"}
 
 
 ## Condições da ação no EU4: cada `condition` cujo `potential` vale e cujo `allow` dá falso bloqueia,
@@ -452,6 +460,26 @@ func _why_not(action: String, actor: String, target: String) -> String:
 				return Loc.s("Em guerra", "At war")
 		"prepare_for_war":
 			return favors.why_not_prepare(actor, target) if favors else "?"
+		"ask_military_access":
+			return access.why_not_ask_mil(actor, target) if access else "?"
+		"offer_military_access":
+			return "" if access else "?"
+		"revoke_military_access":
+			return access.why_not_revoke_mil(actor, target) if access else "?"
+		"ask_fleet_basing":
+			return access.why_not_ask_fleet(actor, target) if access else "?"
+		"warn":
+			return access.why_not_warn(actor, target) if access else "?"
+		"vassalize":
+			return access.why_not_vassalize(actor, target) if access else "?"
+		"break_vassal":
+			return access.why_not_break_vassal(actor, target) if access else "?"
+		"toggle_march":
+			return access.why_not_march(actor, target) if access else "?"
+		"threaten_war":
+			return access.why_not_threaten(actor, target) if access else "?"
+		"enforce_peace":
+			return access.why_not_enforce(actor, target) if access else "?"
 		"favors_for_trust", "favors_for_gold", "favors_for_men", "favors_for_sailors":
 			return favors.why_not_trade(action.trim_prefix("favors_for_"), actor, target) if favors else "?"
 		"claim_throne":
@@ -611,6 +639,44 @@ func act(action: String, actor: String, target: String) -> String:
 			favors.toggle_curry(actor, target)
 			msg = Loc.t("CURRYFAVORSTITLE", "Pedir favores") + ": " + name if favors.is_currying(actor, target) \
 					else Loc.t("CANCEL_CURRYFAVORSTITLE", "Parar de pedir favores") + ": " + name
+		"ask_military_access":
+			var had := access.has_mil(actor, target)
+			var ok := access.ask_mil(actor, target)
+			msg = (Loc.t("CANCELMILACCTITLE", "Cancelar acesso militar") if had else (Loc.s("%s deu acesso militar", "%s granted military access")
+					if ok else Loc.s("%s recusou o acesso militar", "%s refused military access")) % name)
+		"offer_military_access":
+			access.offer_mil(actor, target)
+			msg = Loc.t("OFFERMILACCTITLE", "Oferecer acesso militar") + ": " + name
+		"revoke_military_access":
+			access.revoke_mil(actor, target)
+			msg = Loc.t("REVOKEMILACCTITLE", "Revogar acesso militar") + ": " + name
+		"ask_fleet_basing":
+			var hadf := access.has_fleet(actor, target)
+			var okf := access.ask_fleet(actor, target)
+			msg = (Loc.t("CANCELNAVALACCTITLE", "Cancelar bases da frota") if hadf else (Loc.s("%s cedeu bases da frota", "%s granted fleet basing rights")
+					if okf else Loc.s("%s recusou as bases da frota", "%s refused fleet basing rights")) % name)
+		"warn":
+			access.warn(actor, target)
+			msg = Loc.t("WARNTITLE", "Enviar aviso") + ": " + name
+		"vassalize":
+			msg = (Loc.s("%s aceitou a vassalagem", "%s accepted vassalization") if access.vassalize(actor, target)
+					else Loc.s("%s recusou a vassalagem", "%s refused vassalization")) % name
+		"break_vassal":
+			access.break_vassal(actor, target)
+			msg = Loc.t("BREAKVASSALTITLE", "Romper vassalagem") + ": " + name
+		"toggle_march":
+			access.toggle_march(actor, target)
+			msg = Loc.clean(Loc.f("DESIGNATE_MARCH_LOG", {"MARCH": name}, "%s virou marca." % name)) \
+					if str(diplomacy.overlord(target)[1]) == "march" else Loc.t("CANCELMARCHTITLE", "Revogar marca") + ": " + name
+		"threaten_war":
+			var pid := access.threaten_pick(actor, target)
+			var pn: String = str(map.provinces[pid]["name"]) if pid >= 0 else ""
+			msg = (Loc.s("%s cedeu %s", "%s ceded %s") if access.threaten(actor, target)
+					else Loc.s("%s recusou ceder %s: guerra", "%s refused to cede %s: war")) % [name, pn]
+		"enforce_peace":
+			msg = (Loc.clean(Loc.f("ENFORCEPEACEACCEPT_LOG", {"RECIPIENT": name}, "%s aceitou a paz imposta." % name))
+					if access.enforce(actor, target) else Loc.clean(Loc.f("ENFORCEPEACEREJECT_LOG", {"RECIPIENT": name},
+					"%s recusou: entramos na guerra." % name)))
 		"prepare_for_war":
 			favors.prepare(actor, target)
 			msg = Loc.t("PREPARE_FOR_WAR", "Preparar para a guerra") + ": " + name
@@ -751,6 +817,13 @@ func share_maps(actor: String, target: String) -> String:
 func _war_costs(actor: String, target: String, cb: String) -> String:
 	var st := war_stability(actor, target, cb)
 	var t := war_cost_text(actor, target, cb)
+	if access:                         # quem nos dá acesso militar: −5 de estabilidade (wiki Diplomacy#Access actions)
+		if access.has_mil(actor, target):
+			st -= 5
+		for k in [actor + ">" + target, target + ">" + actor]:
+			access.mil.erase(k)
+			access.fleet.erase(k)
+		access.version += 1
 	if cb == "" and coalition:
 		coalition.no_cb(actor, target)
 	if st != 0:

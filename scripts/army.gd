@@ -58,6 +58,7 @@ var _native_owners := -1            # owner_version dos donos passados ao ImPath
 var _forts: Array = []              # províncias com forte das construções (zona de controle)
 var _fort_version := -1
 var war: War                      # main.gd define (guerras: entrar em terra inimiga)
+var access: Access                # main.gd define (acesso militar)
 var war_exhaustion: WarExhaustion # main.gd define (perdas por atrito somam cansaço)
 var combat: Combat                # Combat.setup define
 var siege: Siege                  # Siege.setup define
@@ -585,6 +586,9 @@ func allowed_owners(tag: String) -> Dictionary:
 		ok[top] = true
 		for s in diplomacy.subjects(top):
 			ok[s[0]] = true
+	if access:                                # acesso militar (o dos companheiros de guerra também vale)
+		for t in access.mil_targets(tag):
+			ok[t] = true
 	return ok
 
 
@@ -747,9 +751,9 @@ var _prep_stamp := ""
 
 
 func _prep_of(tag: String) -> Dictionary:
-	var stamp := "%d|%d|%d|%d|%d" % [(clock.year * 10000 + clock.month * 100 + clock.day) if clock else 0,
+	var stamp := "%d|%d|%d|%d|%d|%d" % [(clock.year * 10000 + clock.month * 100 + clock.day) if clock else 0,
 			map.border_version, war.wars.size() if war else 0, war.controller.size() if war else 0,
-			siege.mothballed.size() if siege else 0]
+			siege.mothballed.size() if siege else 0, access.version if access else 0]
 	if stamp != _prep_stamp:
 		_prep.clear()
 		_prep_stamp = stamp

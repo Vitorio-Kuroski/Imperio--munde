@@ -52,6 +52,7 @@ var _fl_version := -1
 var _names := {}                      # tag -> contador de frotas
 var prestige: Prestige                # main.gd define (prestígio da batalha naval)
 var army: Army                        # main.gd define (exércitos transportados)
+var access: Access                    # main.gd define (bases da frota)
 var battles := {}                     # pid -> {day, dice: {tag: dado}} (combate naval em andamento)
 
 
@@ -540,6 +541,11 @@ func allowed_port_owners(tag: String) -> Dictionary:
 			ok[s[0]] = true
 		for o in diplomacy.overlord(tag):
 			ok[o] = true
+	if access:                       # bases da frota
+		for k in access.fleet:
+			var p: PackedStringArray = (k as String).split(">")
+			if p[0] == tag:
+				ok[p[1]] = true
 	return ok
 
 

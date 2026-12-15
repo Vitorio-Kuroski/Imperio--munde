@@ -26,6 +26,7 @@ const REBELS := "REB"             # tag dos exércitos rebeldes (no EU4 "REB")
 var army: Army                    # main.gd define (paz: exércitos voltam para casa)
 var trust: Trust                  # main.gd define (confiança: chamados atendidos e declarar guerra)
 var favors: Favors                # main.gd define (chamado às armas: aceitar, gastar favores, recusar)
+var access: Access                # main.gd define (avisos: quem avisou o atacante defende o vizinho)
 var last_refused: Array = []      # [[quem chamou, aliado, é garantia]] que recusaram a defesa no último `sides`
 var _next := 1
 var _start_unix := 0               # data de início do jogo (DAYS_TO_DECLARE_WAR conta a partir dela)
@@ -363,6 +364,18 @@ func sides(a: String, b: String, coalition: Array = [], called: Variant = null) 
 				for x in _bloc(al):
 					if not (x in defenders):
 						defenders.append(x)
+	# aviso (WARDEC_COBELLI_FOR_WARNINGS): quem avisou o atacante e é vizinho do alvo defende; recusar só custa confiança
+	if access and not indep:
+		for wn in access.warners(a, b):
+			if wn in defenders or wn in _bloc(a):
+				continue
+			if favors and not favors.accepts_call(b, wn, a, false):
+				if trust:
+					trust.add(b, wn, -float(Eu4Data.define("NDiplomacy", "DISHONOR_CALL_TRUST_CALLER", 20)))
+				continue
+			for x in _bloc(wn):
+				if not (x in defenders):
+					defenders.append(x)
 	# o imperador defende o príncipe (WARDEC_COBELLI_FOR_HOLY_ROMAN_EMPEROR; a IA decide aqui, o jogador depois)
 	if hre and hre.emperor_called(a, b, cb_for_sides) and hre.emperor_accepts(a):
 		for x in _bloc(map.emperor):
