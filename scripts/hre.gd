@@ -1,7 +1,7 @@
 class_name HRE
 extends RefCounted
 ## Sacro Império Romano (wiki Holy Roman Empire (mechanic); constantes NDiplomacy do defines.lua; reformas de
-## common/imperial_reforms). Passo 1: autoridade imperial e reformas imperiais.
+## common/imperial_reforms). Passo 1: autoridade imperial e reformas imperiais; passo 2: eleição (ver lá embaixo).
 ##  - Membros (príncipes) = países com a capital em província do Império (`Diplomacy.in_hre`); cidades livres = a
 ##    reforma free_city; eleitores = `elector` do país.
 ##  - Autoridade imperial (0–100), por mês (`monthly_parts`): +0,1 com paz interna (nenhuma guerra entre membros),
@@ -215,7 +215,9 @@ func add_authority(v: float) -> void:
 func _on_month() -> void:
 	if not enabled():
 		return
+	_check_emperor()
 	add_authority(monthly())
+	_update_votes()
 	_ai_reform()
 	changed.emit()
 
@@ -436,3 +438,256 @@ func name_of(rid: String) -> String:
 
 func desc_of(rid: String) -> String:
 	return Loc.t(rid + "_desc", "")
+
+
+# ------------------------------------------------------------------ eleição (passo 2)
+## Eleição do imperador (wiki #Electing the Emperor, #AI voting criteria; HRE_VOTE_* do NDiplomacy):
+##  - Pode ser eleito (`why_not_eligible`): governante homem, da religião oficial, país independente, monarquia, capital
+##    no continente da capital do imperador, sem regência e sem as reformas Revolutionary Empire/States General/
+##    Stadhouder; do imperador atual conta o herdeiro (homem).
+##  - Cada eleitor vota (`votes_of`), revendo o voto a cada EMPEROR_VOTE_DAYS (60) dias: em si mesmo se pode e outro
+##    eleitor vota nele ou tem 200 de desenvolvimento; senão no candidato de maior pontuação (`vote_parts`: opinião,
+##    legitimidade − 50, prestígio ÷ 4 (±25), a autoridade para o imperador atual, aliança +30, casamento +10, uma
+##    província ou menos de 50 de desenvolvimento −25, membro com 100–200 +25 e com 200+ +50, mesmo grupo de cultura
+##    +5, herege −50, suserano do eleitor +50, eleitor vassalo de outro −50, de fora do Império −50, reputação
+##    diplomática ×10 (×5 negativa), em guerra −200, inelegível −1000). O jogador eleitor escolhe com `cast_vote`.
+##  - Morre o governante do imperador (ou o país some): ganha quem tem mais votos; empate = o imperador anterior se
+##    estiver entre eles, senão o de mais prestígio. Reeleito: +10 de autoridade. Com a reforma emperor_erbkaisertum não
+##    há mais eleição.
+## APROXIMAÇÃO: o candidato do imperador é avaliado pelo governante novo (o herdeiro já subiu quando o sinal chega).
+
+const BAD_REFORMS := ["revolutionary_empire_reform", "revolutionary_empire", "states_general_reform"]
+var votes_of := {}                 # eleitor -> candidato
+var _vote_day := {}                # eleitor -> AAAAMMDD da última mudança de voto
+var player_vote := ""              # voto escolhido pelo jogador eleitor ("" = como a IA)
+var succession: Succession         # main.gd define (governantes)
+
+
+func _female(tag: String) -> bool:
+	return bool(map.countries.get(tag, {}).get("monarch", {}).get("female", false))
+
+
+func why_not_eligible(tag: String) -> String:
+	var c: Dictionary = map.countries.get(tag, {})
+	if c.is_empty() or not map.owns_any(tag):
+		return "?"
+	if str(c.get("government", "")) != "monarchy":
+		return Loc.s("Não é monarquia", "Not a monarchy")
+	if str(c.get("religion", "")) != OFFICIAL_RELIGION:
+		return Loc.s("Não é da religião do Império", "Not of the Empire's religion")
+	if not diplomacy.overlord(tag).is_empty():
+		return Loc.s("Não é independente", "Not independent")
+	for r in c.get("reforms", []):
+		if str(r) in BAD_REFORMS or str(r).contains("stadhouder"):
+			return Loc.s("Reforma de governo impede", "Government reform prevents it")
+	if tag == diplomacy.emperor:
+		var h: Dictionary = c.get("heir", {})
+		if h.is_empty() or bool(h.get("female", false)):
+			return Loc.s("O imperador não tem herdeiro homem", "The Emperor has no male heir")
+	elif _female(tag):
+		return Loc.s("Governante mulher", "Female ruler")
+	if Eu4DiplomacyTab._regency.get(tag, Eu4DiplomacyTab.is_regency(tag)):
+		return Loc.s("Em regência", "In regency")
+	var emp := diplomacy.emperor
+	if emp != "" and emp != tag and map.countries.has(emp):
+		var ce := int(map.countries[emp].get("capital", -1))
+		var cc := int(c.get("capital", -1))
+		if ce >= 0 and cc >= 0 and str(map.provinces[ce].get("continent", "")) != str(map.provinces[cc].get("continent", "")):
+			return Loc.s("Capital em outro continente", "Capital on another continent")
+	return ""
+
+
+func _dev(tag: String) -> float:
+	var d := 0.0
+	for p in map.provinces_of(tag):
+		d += float(p["development"])
+	return d
+
+
+## Pontuação do candidato `cand` para o eleitor `el`, em parcelas [texto, valor].
+func vote_parts(el: String, cand: String) -> Array:
+	var out := []
+	if why_not_eligible(cand) != "":
+		out.append([Loc.s("Inelegível", "Ineligible"), -1000.0])
+		return out
+	var nd := func(k: String, def: float) -> float: return _d(k, def)
+	if power.diplo and el != cand:
+		out.append([Loc.s("Opinião", "Opinion"), clampf(float(power.diplo.opinion(el, cand)), -200.0, 200.0)])
+	if power.legitimacy and power.legitimacy.value.has(cand):
+		out.append([Loc.t("LEGITIMACY", "Legitimidade"), float(power.legitimacy.value[cand]) - 50.0])
+	if power.prestige:
+		out.append([Loc.t("PRESTIGE", "Prestígio"), clampf(float(power.prestige.value.get(cand, 0.0)) / 4.0, -25.0, 25.0)])
+	if cand == diplomacy.emperor:
+		out.append([Loc.t("IMPERIAL_AUTHORITY", "Autoridade imperial"), authority])
+	if cand in diplomacy.allies(el):
+		out.append([Loc.s("Aliança", "Alliance"), nd.call("HRE_VOTE_ALLIANCE", 30.0)])
+	if cand in diplomacy.marriages(el):
+		out.append([Loc.s("Casamento real", "Royal marriage"), nd.call("HRE_VOTE_ROYAL_MARRIAGE", 10.0)])
+	var dev := _dev(cand)
+	if map.provinces_of(cand).size() <= 1 or dev < 50.0:
+		out.append([Loc.s("País pequeno demais", "Too small nation"), nd.call("HRE_VOTE_TOO_SMALL", -25.0)])
+	elif is_member(cand) and dev >= 200.0:
+		out.append([Loc.s("País grande no Império", "Large nation in the Empire"), nd.call("HRE_VOTE_VERY_BIG_COUNTRY", 50.0)])
+	elif is_member(cand) and dev > 100.0:
+		out.append([Loc.s("País grande no Império", "Large nation in the Empire"), nd.call("HRE_VOTE_BIG_COUNTRY", 25.0)])
+	var c1 := str(map.countries[el].get("primary_culture", ""))
+	var c2 := str(map.countries[cand].get("primary_culture", ""))
+	var g1 := str(map.cultures.get(c1, {}).get("group", ""))
+	if g1 != "" and g1 == str(map.cultures.get(c2, {}).get("group", "")):
+		out.append([Loc.s("Mesmo grupo de cultura", "Same culture group"), nd.call("HRE_VOTE_SAME_CULTURE_GROUP", 5.0)])
+	if str(map.countries[cand].get("religion", "")) != str(map.countries[el].get("religion", "")):
+		out.append([Loc.s("Herege", "Heretic"), nd.call("HRE_VOTE_HERETIC", -50.0)])
+	var ov: Array = diplomacy.overlord(el)
+	if not ov.is_empty() and str(ov[0]) == cand:
+		out.append([Loc.s("Suserano", "Overlord"), nd.call("HRE_VOTE_OVERLORD", 50.0)])
+	elif ov.is_empty():
+		for sv in diplomacy.subjects(cand):
+			if diplomacy.is_elector(str(sv[0])):
+				out.append([Loc.s("Tem eleitor como súdito", "Has an elector as subject"), nd.call("HRE_VOTE_VASSAL_ELECTOR", -50.0)])
+	if not is_member(cand):
+		out.append([Loc.s("Fora do Império", "Not in the Empire"), nd.call("HRE_VOTE_NON_MEMBER", -50.0)])
+	var rep := power.modifier(cand, "diplomatic_reputation")
+	if rep != 0.0:
+		out.append([Loc.s("Reputação diplomática", "Diplomatic reputation"), rep * (10.0 if rep > 0.0 else 5.0)])
+	if not war.war_between(el, cand).is_empty():
+		out.append([Loc.s("Em guerra", "At war"), nd.call("HRE_VOTE_ENEMY", -200.0)])
+	return out
+
+
+func vote_score(el: String, cand: String) -> float:
+	var s := 0.0
+	for e in vote_parts(el, cand):
+		s += float(e[1])
+	return s
+
+
+## Candidatos: os países elegíveis com capital no continente do imperador (no Império ou vizinhos dele).
+func candidates() -> Array:
+	var out := []
+	for t in map.countries:
+		if map.owns_any(t) and why_not_eligible(t) == "":
+			out.append(t)
+	return out
+
+
+func _best_for(el: String, cands: Array) -> String:
+	var best := ""
+	var bs := -INF
+	for c in cands:
+		var s := vote_score(el, c)
+		if s > bs:
+			bs = s
+			best = c
+	return best
+
+
+func _today() -> int:
+	return clock.year * 10000 + clock.month * 100 + clock.day
+
+
+## Revê os votos dos eleitores da IA (no máximo a cada EMPEROR_VOTE_DAYS).
+func _update_votes(force := false) -> void:
+	var cands := candidates()
+	var els := electors()
+	for e in votes_of.keys():
+		if not (e in els):
+			votes_of.erase(e)
+	var days := int(_d("EMPEROR_VOTE_DAYS", 60.0))
+	for el in els:
+		if el == power.player and player_vote != "":
+			votes_of[el] = player_vote
+			continue
+		var last := int(_vote_day.get(el, 0))
+		if not force and last > 0 and _today() - last < (days / 30) * 100 and votes_of.has(el):
+			continue
+		var pick := _best_for(el, cands)
+		# vota em si se pode e outro eleitor vota nele, ou se tem 200 de desenvolvimento
+		if why_not_eligible(el) == "":
+			var backed := false
+			for o in votes_of:
+				if o != el and votes_of[o] == el:
+					backed = true
+			if backed or _dev(el) >= 200.0:
+				pick = el
+		if votes_of.get(el, "") != pick:
+			_vote_day[el] = _today()
+		votes_of[el] = pick
+
+
+func cast_vote(cand: String) -> void:
+	player_vote = cand
+	if diplomacy.is_elector(power.player):
+		votes_of[power.player] = cand
+	changed.emit()
+
+
+## Votos por candidato: {candidato: n}.
+func tally() -> Dictionary:
+	var t := {}
+	for el in votes_of:
+		var c: String = votes_of[el]
+		if c != "":
+			t[c] = int(t.get(c, 0)) + 1
+	return t
+
+
+func hereditary() -> bool:
+	return is_passed("emperor_erbkaisertum") or electors().is_empty()
+
+
+## Eleição: quem tem mais votos; empate = o imperador atual se estiver entre eles, senão o de mais prestígio.
+func elect() -> void:
+	var old := diplomacy.emperor
+	if hereditary() and old != "" and map.owns_any(old):
+		return
+	_update_votes(true)
+	var t := tally()
+	var best := []
+	var most := 0
+	for c in t:
+		if int(t[c]) > most:
+			most = int(t[c])
+			best = [c]
+		elif int(t[c]) == most:
+			best.append(c)
+	var winner := ""
+	if old in best:
+		winner = old
+	else:
+		var bp := -INF
+		for c in best:
+			var pr := float(power.prestige.value.get(c, 0.0)) if power.prestige else 0.0
+			if pr > bp:
+				bp = pr
+				winner = c
+	if winner == "":
+		return
+	if winner == old:
+		if not is_passed("emperor_erbkaisertum"):
+			add_authority(10.0)          # wiki: reeleito +10
+	else:
+		set_emperor(winner)
+	notice.emit(Loc.s("%s foi eleito imperador do Sacro Império", "%s was elected Holy Roman Emperor") % map.country_name(winner))
+
+
+signal notice(text: String)
+
+
+func set_emperor(tag: String) -> void:
+	map.emperor = tag
+	diplomacy.emperor = tag
+	power.invalidate_all()
+	map.owner_version += 1
+	changed.emit()
+
+
+## O governante do imperador morreu (Succession.action on_monarch_death).
+func on_ruler_died(tag: String) -> void:
+	if tag == diplomacy.emperor and enabled():
+		elect()
+
+
+func _check_emperor() -> void:
+	var emp := diplomacy.emperor
+	if emp != "" and not map.owns_any(emp):
+		elect()

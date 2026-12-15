@@ -261,6 +261,11 @@ func _setup() -> void:
 	cores.setup(map, clock, power, war)
 	hre.setup(map, clock, power, war, diplomacy, cbs)
 	hre.effects = effects
+	hre.succession = succession
+	succession.action.connect(func(n: String, t: String):
+		if n == "on_monarch_death":
+			hre.on_ruler_died(t))
+	hre.notice.connect(func(t: String): _toast(t))
 	power.hre = hre
 	map.hre = hre
 	cbs.hre = hre
