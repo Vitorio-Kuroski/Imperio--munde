@@ -46,7 +46,7 @@ const EXTRA_KEEP := ["devastation_icon", "devastation_value", "loot_icon", "loot
 		"reduce_infrastructure_button", "naval_forcelimit_icon", "naval_forcelimit_value", "land_forcelimit_icon",
 		"land_forcelimit_value", "province_governing_cost_icon", "capacity_value", "build_allowed_icon",
 		"build_allowed_value", "build_cost_modifier_icon", "build_cost_modifier", "build_time_modifier_icon",
-		"build_time_modifier", "center_of_trade_icon"]
+		"build_time_modifier", "center_of_trade_icon", "building_close_button"]
 ## Grade das vagas de construção na general_buildings_window (o motor monta; medida no print do EU4: origem do ícone
 ## (43, 49), passo 64 × 64, 4 por fileira — medida pixel a pixel no print do EU4 de Estocolmo em 1366 × 768). APROXIMAÇÃO.
 const SLOT_ORIGIN := Vector2(43, 49)   # moldura verde da 1ª vaga em (525, 361) da tela de 768 no print do EU4
@@ -173,6 +173,11 @@ func setup(g: Eu4Gui, m: MapView, inst: Institutions) -> bool:
 		bbt.tooltip_text = Loc.t("LEDGER_BUILDINGS", "Construções")
 		bbt.pressed.connect(func():
 			buildings_open = not buildings_open
+			show_province(pid))
+	var bcl := _n("building_close_button") as BaseButton   # o X da janela das construções (print do EU4)
+	if bcl:
+		bcl.pressed.connect(func():
+			buildings_open = false
 			show_province(pid))
 	for bn in ["build_landunit_button", "build_navy_button"]:
 		var bu := _n(bn) as BaseButton
