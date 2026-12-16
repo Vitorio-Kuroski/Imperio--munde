@@ -48,9 +48,9 @@ const EXTRA_KEEP := ["devastation_icon", "devastation_value", "loot_icon", "loot
 		"build_allowed_value", "build_cost_modifier_icon", "build_cost_modifier", "build_time_modifier_icon",
 		"build_time_modifier", "center_of_trade_icon"]
 ## Grade das vagas de construção na general_buildings_window (o motor monta; medida no print do EU4: origem do ícone
-## (48, 60), passo 63 × 60, 4 por fileira — a 3ª coluna/fileira cai no center_of_trade_button do .gui). APROXIMAÇÃO.
-const SLOT_ORIGIN := Vector2(48, 60)   # a 3ª coluna/fileira começa no center_of_trade_button (174, 180) do .gui
-const SLOT_STEP := Vector2(63, 60)     # medido no print do EU4 de Estocolmo
+## (43, 49), passo 64 × 64, 4 por fileira — medida pixel a pixel no print do EU4 de Estocolmo em 1366 × 768). APROXIMAÇÃO.
+const SLOT_ORIGIN := Vector2(43, 49)   # moldura verde da 1ª vaga em (525, 361) da tela de 768 no print do EU4
+const SLOT_STEP := Vector2(64, 64)     # medido no print do EU4 de Estocolmo (1366 × 768): as vagas do fundo
 const SLOT_COLS := 4
 signal build_requested                    # build_landunit/navy_button: abre a tela "construir"
 ## Subjanelas que o jogo ainda não usa (têm elementos com os mesmos nomes dos de KEEP).
@@ -1126,35 +1126,29 @@ func _fill_buildings(id: int, p: Dictionary, owner: String, mine: bool) -> void:
 				cbd.show()
 		if bt:
 			bt.show()
+			bt.position = Vector2(10, 10)                    # o do .gui (o tamanho vem de cada textura, abaixo)
+			Eu4Gui.set_enabled(bt, true)
 			if bid != "" and gui.sprites.has("GFX_" + bid):
 				bt.setup(gui, "GFX_" + bid)
+				bt.size = bt.custom_minimum_size
 				bt.tooltip_text = str(map.buildings.get(bid, {}).get("name", bid))
 			elif i == free and i < maxs and gui.sprites.has("GFX_locked_building_slot"):     # só a próxima vaga, como o EU4
 				bt.setup(gui, "GFX_locked_building_slot")
+				bt.position = Vector2(10, 10)                # na posição do .gui, como no print do EU4
+				bt.size = bt.custom_minimum_size             # no tamanho da textura (48), não no da casa
+				Eu4Gui.set_enabled(bt, false)                # apagado: o EU4 o desenha cinza (PixelShaderGreyed)
 				bt.tooltip_text = Loc.s("Vaga liberada com %d de desenvolvimento", "Slot unlocked at %d development") % _dev_for_slot(id, i + 1)
 			elif i < free:
 				bt.setup(gui, "GFX_building_default")        # vaga livre: a casa dentro da moldura verde
+				bt.size = bt.custom_minimum_size
 				bt.tooltip_text = ""
 			else:
 				bt.hide()                                    # vaga que ainda não existe: só o quadrado escuro
 				bt.tooltip_text = ""
-		var dark := e.get_node_or_null("empty_cell") as Panel
-		if dark == null:
-			# APROXIMAÇÃO: o EU4 desenha a vaga inexistente como um quadrado escuro (cor 38/47/51 medida no print)
-			dark = Panel.new()
-			dark.name = "empty_cell"
-			var sb := StyleBoxFlat.new()
-			sb.bg_color = Color8(38, 47, 51)
-			sb.border_color = Color8(28, 35, 38)
-			sb.set_border_width_all(1)
-			sb.set_corner_radius_all(4)
-			dark.add_theme_stylebox_override("panel", sb)
-			dark.position = Vector2(2, 2)        # o tamanho da moldura verde (medido no print do EU4)
-			dark.size = Vector2(48, 46)
-			dark.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			e.add_child(dark)
-			e.move_child(dark, 0)
-		dark.visible = bid == "" and i >= free      # também atrás do cadeado, como o EU4
+		# as vagas vazias já vêm desenhadas no fundo da janela (provinceview_building_bg), como no EU4
+		var dark := e.get_node_or_null("empty_cell")
+		if dark:
+			dark.queue_free()
 		if cb:
 			cb.visible = mine and bid == "" and i < free
 		if rd:
