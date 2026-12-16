@@ -48,9 +48,9 @@ const EXTRA_KEEP := ["devastation_icon", "devastation_value", "loot_icon", "loot
 		"build_allowed_value", "build_cost_modifier_icon", "build_cost_modifier", "build_time_modifier_icon",
 		"build_time_modifier", "center_of_trade_icon"]
 ## Grade das vagas de construção na general_buildings_window (o motor monta; medida no print do EU4: origem do ícone
-## (37, 43), passo 72 × 70, 4 por fileira — bate com o center_of_trade_button do .gui em (174, 180)). APROXIMAÇÃO.
-const SLOT_ORIGIN := Vector2(37, 43)
-const SLOT_STEP := Vector2(72, 70)
+## (48, 60), passo 63 × 60, 4 por fileira — a 3ª coluna/fileira cai no center_of_trade_button do .gui). APROXIMAÇÃO.
+const SLOT_ORIGIN := Vector2(48, 60)   # a 3ª coluna/fileira começa no center_of_trade_button (174, 180) do .gui
+const SLOT_STEP := Vector2(63, 60)     # medido no print do EU4 de Estocolmo
 const SLOT_COLS := 4
 signal build_requested                    # build_landunit/navy_button: abre a tela "construir"
 ## Subjanelas que o jogo ainda não usa (têm elementos com os mesmos nomes dos de KEEP).
@@ -1149,12 +1149,12 @@ func _fill_buildings(id: int, p: Dictionary, owner: String, mine: bool) -> void:
 			sb.set_border_width_all(1)
 			sb.set_corner_radius_all(4)
 			dark.add_theme_stylebox_override("panel", sb)
-			dark.position = Vector2(6, 6)
-			dark.size = Vector2(52, 52)
+			dark.position = Vector2(2, 2)        # o tamanho da moldura verde (medido no print do EU4)
+			dark.size = Vector2(48, 46)
 			dark.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			e.add_child(dark)
 			e.move_child(dark, 0)
-		dark.visible = bid == "" and i > free
+		dark.visible = bid == "" and i >= free      # também atrás do cadeado, como o EU4
 		if cb:
 			cb.visible = mine and bid == "" and i < free
 		if rd:
