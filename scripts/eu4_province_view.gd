@@ -51,6 +51,8 @@ const EXTRA_KEEP := ["devastation_icon", "devastation_value", "loot_icon", "loot
 ## (43, 49), passo 64 × 64, 4 por fileira — medida pixel a pixel no print do EU4 de Estocolmo em 1366 × 768). APROXIMAÇÃO.
 const SLOT_ORIGIN := Vector2(43, 49)   # moldura verde da 1ª vaga em (525, 361) da tela de 768 no print do EU4
 const SLOT_STEP := Vector2(64, 64)     # medido no print do EU4 de Estocolmo (1366 × 768): as vagas do fundo
+## Opacidade da moldura verde das vagas livres, medida no print do EU4 de Estocolmo.
+const CANBUILD_ALPHA := 0.5
 const SLOT_COLS := 4
 signal build_requested                    # build_landunit/navy_button: abre a tela "construir"
 ## Subjanelas que o jogo ainda não usa (têm elementos com os mesmos nomes dos de KEEP).
@@ -1151,6 +1153,9 @@ func _fill_buildings(id: int, p: Dictionary, owner: String, mine: bool) -> void:
 			dark.queue_free()
 		if cb:
 			cb.visible = mine and bid == "" and i < free
+			# APROXIMAÇÃO: no print do EU4 a moldura sai mais fraca que a textura (verde médio da vaga 63,4: igual com
+			# metade da opacidade, 62,8); o motor não diz por quê
+			cb.modulate.a = CANBUILD_ALPHA
 		if rd:
 			rd.visible = bid == "" and i == free and i < maxs
 			rd.text = str(_dev_for_slot(id, i + 1)) if rd.visible else ""
