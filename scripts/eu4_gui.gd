@@ -40,6 +40,8 @@ func text_color(letter: String, fallback: Color = Color.WHITE) -> Color:
 
 var dir := ""
 var files := {}                     # nome do .gui -> árvore [[chave, valor]]
+## Quanto o Label do Godot desenha as letras abaixo do EU4 na mesma caixa (medido nos prints, ver _build).
+const TEXT_DROP := 4.0
 var sprites := {}                   # nome -> {kind, texture, texture2?, frames?, border?, size?}
 var font_defs := {}                 # nome -> {fnt, page, color, textcolors?}
 var textcolors := {}                # cores do texto do EU4 (core.gfx global): {"R": [255, 50, 50], ...}
@@ -554,11 +556,13 @@ func _element(kind: String, items: Array) -> Control:
 			var bs := _vec(items, "bordersize")
 			var box := Vector2(mw if mw > 0 else 200.0, maxf(mh, lh))
 			_place(l, items, box)
+			# borda (borderSize), medida nos prints do EU4 (barra superior com borda 4 e aba do estado da Suécia com
+			# borda 2): recua pela esquerda e por cima, mas o alinhado à direita termina em x + maxWidth; o nosso
+			# Label desenha as letras TEXT_DROP (4) px mais baixo que o EU4, então a borda de cima entra menos isso
 			l.offset_left += bs.x
-			l.offset_right -= bs.x
-			l.offset_top += bs.y
+			l.offset_top += bs.y - TEXT_DROP
 			l.clip_text = false
-			l.set_meta("box_w", box.x - 2.0 * bs.x)
+			l.set_meta("box_w", box.x - bs.x)
 			# texto maior que a caixa cresce para o lado certo (à direita: para a esquerda, como no EU4)
 			l.grow_horizontal = Control.GROW_DIRECTION_BOTH if fmt in ["centre", "center"] \
 					else (Control.GROW_DIRECTION_BEGIN if fmt == "right" else Control.GROW_DIRECTION_END)

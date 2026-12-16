@@ -561,6 +561,7 @@ func _setup_eu4_hud() -> void:
 	eu4_hud.war_exhaustion = war_exhaustion
 	eu4_hud.fmt_mods = ideas_window.fmt_mods
 	eu4_hud.legitimacy = legitimacy
+	eu4_hud.liberty = liberty
 	ui.add_child(eu4_hud)
 	ui.move_child(eu4_hud, 0)            # atrás dos painéis e janelas
 	if not eu4_hud.setup(g, map, clock, power, economy):

@@ -23,7 +23,7 @@ const MAPMODES := [[MapView.MapMode.POLITICO, "GFX_mapmode_political"], [MapView
 		[MapView.MapMode.DIPLOMACIA, "GFX_mapmode_diplomatic"]]
 ## Elementos dos .gui sem equivalente no jogo (ainda): ficam escondidos.
 const HIDDEN := ["powerprojection_topbar",
-		"liberty_desire_topbar", "alerts_parent", "hotkey_assign_parent", "timeline_controls", "mapmode_list_window",
+		"alerts_parent", "hotkey_assign_parent", "timeline_controls", "mapmode_list_window",
 		"mapmode_item", "add_mapmode_item", "icon_dev", "text_dev", "icon_meritocracy", "text_meritocracy", "icon_leg",
 		"text_leg", "icon_rep", "text_rep", "icon_unity", "text_unity", "current_age_button", "age_icon", "age_title",
 		"button_nextsong", "button_timeline", "button_achievements", "button_outliner", "closebutton",
@@ -54,6 +54,7 @@ var _minimap: Control
 var _floating: Control             # janela floating_buttons do menubar.gui
 var hre: HRE                       # opcional (botão do Sacro Império, número = autoridade imperial)
 var great_powers: GreatPowers      # opcional (brilho do escudo de grande potência)
+var liberty: Liberty               # opcional (desejo de liberdade na barra, só nos súditos)
 var _float_conn := {}
 var _flag_tag := ""
 var _dev_version := -1
@@ -288,7 +289,7 @@ func refresh() -> void:
 		_lazy_tip("text_sailors", func(): return Loc.s("Marinheiros: %s de %s (+%s por mês)", "Sailors: %s of %s (+%s per month)") % [
 				Loc.num(navy.sailors_of(pl)), Loc.num(navy.max_sailors(pl)), Loc.num(navy.monthly_sailors(pl))])
 	if manpower:          # efetivo atual (dica: máximo e recuperação por mês)
-		_text("text_manpower", Manpower.fmt(manpower.of(player)))
+		_text("text_manpower", Loc.num(roundi(manpower.of(player) * 1000.0)))   # por extenso, como o EU4 ("9,505")
 		_lazy_tip("text_manpower", func(): return Loc.s("Efetivo: %s de %s (+%s por mês)", "Manpower: %s of %s (+%s per month)") % [
 				Manpower.fmt(manpower.of(pl)), Manpower.fmt(manpower.max_of(pl)), Manpower.fmt(manpower.monthly(pl))])
 	# legitimidade (monarquias e tribais), tradição republicana ou devoção: só o do governo do país
@@ -311,6 +312,15 @@ func refresh() -> void:
 				tip += "\n" + Loc.t("WEXTITLE", "Cansaço de guerra") + ": %s/%d" % [
 						WarExhaustion.fmt(war_exhaustion.of(pl)), roundi(war_exhaustion.max_value())]
 			return tip)
+	# desejo de liberdade (liberty_desire_topbar): só quando o país é súdito, como o print do EU4 da Suécia
+	var lw := _node("liberty_desire_topbar")
+	if lw:
+		var sub := liberty != null and liberty.diplomacy != null and not liberty.diplomacy.overlord(player).is_empty()
+		lw.visible = sub
+		if sub:
+			_text("topbar_liberty_value", str(roundi(liberty.of(player))))
+			_lazy_tip("topbar_liberty_value", func(): return liberty.tooltip(pl))
+			_lazy_tip("topbar_liberty_icon", func(): return liberty.tooltip(pl))
 	if prestige:          # prestígio (dica: mudança por ano e efeitos)
 		_text("text_prestige", str(roundi(prestige.of(player))))
 		_lazy_tip("text_prestige", func(): return prestige.tooltip(pl))
@@ -343,7 +353,7 @@ func refresh() -> void:
 		if dev[t] > mine:
 			rank += 1
 	_text("text_score", str(mine))
-	_text("text_score_rank", (Loc.s("%dº", "#%d")) % rank)
+	_text("text_score_rank", str(rank) + Army.ordinal(rank))          # "9th" como o EU4
 
 
 # ------------------------------------------------------------------ minimapa

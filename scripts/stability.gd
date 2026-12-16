@@ -136,7 +136,7 @@ func tooltip(tag: String) -> String:
 
 
 static func fmt(s: int) -> String:
-	return ("%+d" % s) if s != 0 else "0"
+	return "%+d" % s                  # como o EU4: "+0" (print da barra superior da Suécia)
 
 
 func _on_month() -> void:
