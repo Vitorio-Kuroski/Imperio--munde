@@ -49,6 +49,17 @@ func setup(m: MapView, c: GameClock, pw: MonarchPower, d: Diplomacy) -> void:
 	if diplomacy and diplomacy.emperor != "":
 		pw.invalidate(diplomacy.emperor)
 	clock.month_passed.connect(_on_month)
+	map.owner_changed.connect(_on_owner_changed)
+
+
+## CORE_LOSE_PRESTIGE (−10): o país perde uma província com núcleo dele.
+func _on_owner_changed(pid: int, old: String, new: String) -> void:
+	if old == "" or old == new or old == "REB":
+		return
+	var p: Dictionary = map.provinces[pid]
+	var cores: Array = p.get("cores", [old])
+	if old in cores:
+		add(old, float(Eu4Data.define("NCountry", "CORE_LOSE_PRESTIGE", -10.0)))
 
 
 func of(tag: String) -> float:

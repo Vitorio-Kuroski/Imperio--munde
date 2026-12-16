@@ -900,6 +900,14 @@ func sign(deal: Dictionary) -> void:
 						for o in side:
 							if not (o in leaving):
 								power.diplo.trust.add(o, t, -float(Eu4Data.define("NDiplomacy", "TRUST_PENALTY_FOR_SEPARATE_PEACE", 10)))
+		# paz desonrosa (DISHONORABLE_PEACE_MONTHS/_WARSCORE): sair antes de 12 meses com placar acima de −10 custa
+		# CALL_ALLY_DECLINE_PRESTIGE_PENALTY (−25); APROXIMAÇÃO: o placar do lado no lugar do placar individual
+		var dm := int(Eu4Data.define("NDiplomacy", "DISHONORABLE_PEACE_MONTHS", 12))
+		if prestige and dm > 0 and war.months_since_start(w) < dm:
+			for t in leaving:
+				var sc: float = war.score(w) if t in w["attackers"] else -war.score(w)
+				if sc > float(Eu4Data.define("NDiplomacy", "DISHONORABLE_PEACE_WARSCORE", -10)):
+					prestige.add(t, float(Eu4Data.define("NCountry", "CALL_ALLY_DECLINE_PRESTIGE_PENALTY", -25.0)))
 		war.leave_war(int(w["id"]), leaving)
 	for t in losers:
 		if map.provinces_of(t).is_empty():

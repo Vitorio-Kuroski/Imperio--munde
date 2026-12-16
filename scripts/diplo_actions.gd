@@ -598,6 +598,8 @@ func act(action: String, actor: String, target: String) -> String:
 			_add_timed(target, actor, "break_marriage")
 			if stability:
 				stability.on_break_marriage(actor)
+			if prestige:          # BREAK_MARRIAGE_PRESTIGE_PENALTY (−10)
+				prestige.add(actor, float(Eu4Data.define("NCountry", "BREAK_MARRIAGE_PRESTIGE_PENALTY", -10)))
 			msg = Loc.s("Casamento com %s rompido", "Marriage with %s broken") % name
 		"insult":
 			_add_timed(target, actor, "insulted")

@@ -192,6 +192,8 @@ func ask_transfer(a: String, b: String, part: float) -> bool:
 	if transfers.has(b + ">" + a):
 		transfers.erase(b + ">" + a)
 		diplo._add_timed(b, a, "broke_transfer_trade_power")
+		if prestige:              # CANCEL_TRADE_TRANSFER_PRESTIGE_HIT (−5) para quem cancela
+			prestige.add(a, float(Eu4Data.define("NDiplomacy", "CANCEL_TRADE_TRANSFER_PRESTIGE_HIT", -5)))
 		changed.emit()
 		return true
 	part = clampf(part, 0.1, 1.0)

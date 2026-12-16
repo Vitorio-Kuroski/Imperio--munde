@@ -854,7 +854,9 @@ func _round(pid: int, side_a: Array, side_b: Array) -> void:
 		var wt: String = win[0]["tag"]
 		var lt: String = lose[0]["tag"]
 		if prestige and start_l > 0.0:
-			prestige.add(wt, _d("NMilitary", "PRESTIGE_FROM_NAVAL", 10.0) * clampf(lost / start_l, 0.0, 1.0))
+			var pg := _d("NMilitary", "PRESTIGE_FROM_NAVAL", 10.0) * clampf(lost / start_l, 0.0, 1.0)
+			prestige.add(wt, pg)
+			prestige.add(lt, -pg / 2.0)    # quem perde também perde prestígio (wiki Prestige), como em terra — APROXIMAÇÃO da parte
 		if war and not war.war_between(wt, lt).is_empty():
 			war.add_battle(wt, lt, lost)
 		battle_ended.emit(pid, wt, lt)

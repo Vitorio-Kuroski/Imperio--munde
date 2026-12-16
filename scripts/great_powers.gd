@@ -351,6 +351,8 @@ func force_break(actor: String, target: String) -> bool:
 		ours += float(army.regiments(al)) if army else 0.0
 	var theirs := float(army.regiments(target) + army.regiments(other)) if army else 1.0
 	if target != power.player and ours <= theirs:
+		if power.prestige:        # recusou: BREAK_ALLIANCE_PRESTIGE_LOSS (10) para quem exigiu
+			power.prestige.add(actor, -float(Eu4Data.define("NCountry", "BREAK_ALLIANCE_PRESTIGE_LOSS", 10.0)))
 		return false
 	diplomacy.remove_relation("alliance", target, other)
 	diplo._add_timed(target, actor, "forced_break_alliance")

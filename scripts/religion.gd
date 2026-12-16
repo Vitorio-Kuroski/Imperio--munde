@@ -262,6 +262,8 @@ func convert_country(tag: String, rid: String) -> bool:
 	if not can_convert_country(tag, rid):
 		return false
 	map.countries[tag]["religion"] = rid
+	if power.prestige:            # wiki Prestige: −100 por mudar de religião
+		power.prestige.add(tag, -100.0)
 	# missões em províncias que já são da nova religião acabam
 	for pid in missions.get(tag, {}).keys():
 		if map.provinces[pid].get("religion", "") == rid:
