@@ -285,6 +285,7 @@ func _setup() -> void:
 	effects.hre = hre
 	cbs.unrest = unrest
 	cbs.institutions = institutions
+	institutions.cbs = cbs
 	cbs.cores = cores
 	effects.autonomy = autonomy
 	economy.autonomy = autonomy
@@ -322,6 +323,7 @@ func _setup() -> void:
 	power.succession = succession
 	effects.succession = succession
 	events.setup(map, clock, power, cbs, effects)
+	institutions.events = events
 	effects.events = events
 	cbs.succession = succession
 	cbs.trade = trade

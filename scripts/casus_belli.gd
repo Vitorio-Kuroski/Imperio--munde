@@ -260,7 +260,8 @@ const ALWAYS_FALSE := ["mission_completed", "has_ruler_flag", "is_excommunicated
 		"crusade_target", "is_religion_reformed",
 		"invasion_nation", "colony_claim", "cb_on_government_enemies"]
 var unknown := {}                 # condições que o jogo não conhece (para depurar): chave -> vezes
-var root_pid := -1                # ROOT é uma província (spawn_chance dos rebeldes): "religion = ROOT" etc.
+var root_pid := -1
+var _straits := {}                # províncias com estreito (is_island)                # ROOT é uma província (spawn_chance dos rebeldes): "religion = ROOT" etc.
 
 
 func _cond(k: String, v: Variant, scope: Dictionary, root: String, from: String) -> Variant:
@@ -275,6 +276,8 @@ func _cond(k: String, v: Variant, scope: Dictionary, root: String, from: String)
 			return _current_age() == str(v)
 		"is_year":
 			return power != null and power.clock != null and str(v).is_valid_int() and power.clock.year >= int(str(v))
+		"is_institution_enabled":         # vale em qualquer escopo (can_start das instituições é de província)
+			return institutions != null and institutions.born.has(str(v))
 	var tag: String = scope.get("tag", "")
 	var pid: int = int(scope.get("pid", -1))
 	# "army_size = root" etc. (hegemonias): compara com o valor do outro país
@@ -335,6 +338,25 @@ func _cond(k: String, v: Variant, scope: Dictionary, root: String, from: String)
 				if r == null:
 					res = null
 			return res
+		"any_friendly_coast_border_province", "any_trade_node_member_province":
+			# common/institutions: vizinhas por terra ou a uma zona de mar de distância, do mesmo dono ou de país
+			# com opinião positiva (`Institutions.coast_border`); ou as províncias do mesmo nó de comércio
+			if not (v is Array) or pid < 0 or institutions == null:
+				return null
+			var lst: Array = institutions.coast_border(pid) if k.begins_with("any_friendly") else institutions.node_members(pid)
+			var po := str(map.provinces[pid].get("owner", ""))
+			var res2: Variant = false
+			for n in lst:
+				if k.begins_with("any_friendly"):
+					var qo := str(map.provinces[int(n)].get("owner", ""))
+					if qo == "" or (qo != po and (diplo == null or po == "" or diplo.opinion(po, qo) <= 0)):
+						continue
+				var r: Variant = _test(v, {"pid": int(n)}, root, from)
+				if r == true:
+					return true
+				if r == null:
+					res2 = null
+			return res2
 		"any_neighbor_province":
 			if not (v is Array):
 				return null
@@ -531,7 +553,7 @@ func _cond(k: String, v: Variant, scope: Dictionary, root: String, from: String)
 		var who := _owner_of(scope)
 		if who == "":
 			return null
-		return _countries_scope(_scope_list(COUNTRY_SCOPES[k], who), v, k.begins_with("every_"), root, from)
+		return _countries_scope(_scope_list(COUNTRY_SCOPES[k], who), v, k.begins_with("every_") or k.begins_with("all_"), root, from)
 	if k == "overlord" and v is Array:
 		var ow := _owner_of(scope)
 		var ol: Array = diplomacy.overlord(ow) if ow != "" and diplomacy else []
@@ -1238,7 +1260,32 @@ func _held_by(tag: String, o: String, field: String) -> bool:
 func _prov_cond(k: String, v: Variant, pid: int, root: String, from: String) -> Variant:
 	var p: Dictionary = map.provinces[pid]
 	var s := str(v)
+	if institutions != null and institutions.by_id.has(k):     # feudalism = 100: presença na província
+		return institutions.province_progress(k, pid) >= float(s)
+	if institutions != null and k.ends_with("_origin") and institutions.by_id.has(k.trim_suffix("_origin")):
+		return (int(institutions.origin.get(k.trim_suffix("_origin"), -1)) == pid) == _yes(v)
 	match k:
+		"is_island", "island":
+			# wiki Island: is_island = sem fronteira por terra nem estreito; island = sem fronteira por terra
+			# (estreito pode). APROXIMAÇÃO: sem a regra das grandes massas continentais (só importa a ilhas grandes)
+			var land := false
+			for q in p.get("neighbors", []):
+				if int(q) >= 0 and not map.provinces[int(q)].get("sea", false):
+					land = true
+					break
+			if not land and k == "is_island":
+				if _straits.is_empty():
+					for adj in map.adjacencies:
+						_straits[int(adj.get("from", -1))] = true
+						_straits[int(adj.get("to", -1))] = true
+				land = _straits.has(pid)
+			return (not land) == _yes(v)
+		"has_latent_trade_goods":         # bens escondidos (DLC): não existem no jogo
+			return not _yes(v)
+		"province_trade_power":           # poder comercial da província (Trade.prov_power)
+			if trade == null or pid >= trade.prov_power.size():
+				return null
+			return float(trade.prov_power[pid]) >= float(s)
 		"has_monsoon", "is_owned_by_trade_company", "has_trade_company_investment_in_area", "holy_order", "has_great_project", "has_seat_in_parliament", "has_cardinal", "expelling_minorities", "is_in_trade_league":
 			return false
 		"trade_share":                    # { country = X share = N }: parte de X (%) no poder do nó da província
@@ -1388,7 +1435,7 @@ var _rel_groups := {}
 const COUNTRY_SCOPES := {"any_neighbor_country": "neighbors", "every_neighbor_country": "neighbors",
 		"any_known_country": "all", "every_known_country": "all", "any_country": "all", "every_country": "all",
 		"any_rival_country": "rivals", "every_rival_country": "rivals", "any_ally": "allies", "every_ally": "allies",
-		"any_subject_country": "subjects", "every_subject_country": "subjects",
+		"any_subject_country": "subjects", "every_subject_country": "subjects", "all_subject_country": "subjects",
 		"any_other_great_power": "great_powers", "every_other_great_power": "great_powers"}
 var great_powers: GreatPowers     # main.gd define (is_great_power, is_hegemon, any_other_great_power)
 var rivals: Rivals                # main.gd define (any_rival_country)

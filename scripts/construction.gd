@@ -360,6 +360,8 @@ func develop(tag: String, pid: int, kind: String, refresh := true) -> bool:
 	p["times_improved"] = int(p.get("times_improved", 0)) + 1      # condição num_of_times_improved
 	if map.devastation:
 		map.devastation.on_develop(pid)                              # desenvolver tira devastação
+	if power.institutions:
+		power.institutions.on_develop(pid)                           # e espalha a instituição mais antiga
 	power.notify(tag)
 	if refresh:
 		_province_changed(tag)
