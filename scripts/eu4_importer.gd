@@ -2182,7 +2182,7 @@ const COMBAT_TERRAINS := [
 		"GFX_combat_terrain_plains", "GFX_combat_terrain_savannah", "GFX_combat_terrain_steppe",
 		"GFX_combat_terrain_woods"]
 ## Sprites usados pelo jogo além dos citados nos .gui (botões dos modos de mapa).
-const GUI_EXTRA_PREFIXES := ["privilege_", "GFX_text_", "GFX_emperor_", "GFX_imperial_diet_incident_"]   # sprites usados pelo código do EU4, não pelos .gui
+const GUI_EXTRA_PREFIXES := ["privilege_", "GFX_text_", "GFX_emperor_", "GFX_imperial_diet_incident_", "GFX_icon_institution_"]   # sprites usados pelo código do EU4, não pelos .gui
 const GUI_EXTRA_SUFFIXES := ["_eventPicture"]   # imagens dos eventos (picture = X_eventPicture nos events/)
 const GUI_EXTRA_SPRITES := ["GFX_minimap_bg", "GFX_minimap", "GFX_policy_icon_frame_free", "ToolTip", "GFX_crownland", "GFX_sale_of_titles", "GFX_summon_the_diet", "GFX_seize_land", "GFX_estate_loyalty_L", "GFX_estate_influence_L", "GFX_estate_territory_L", "GFX_diplomacy_action_economy", "GFX_mapmode_political", "GFX_mapmode_terrain", "GFX_mapmode_culture",
 		"GFX_mapmode_religion", "GFX_mapmode_trade_goods", "GFX_mapmode_trade", "GFX_mapmode_areas",

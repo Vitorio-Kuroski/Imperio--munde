@@ -344,6 +344,9 @@ func building_mod(p: Dictionary, key: String) -> float:
 		if not _good_mods.has(g):
 			_good_mods[g] = WarExhaustion._nums(Estates.tget(Eu4Data.merged("common/tradegoods").get(g, []), "province"))
 		s += float(_good_mods[g].get(key, 0.0))
+	var cl := int(p.get("center_of_trade", 0))
+	if cl > 0 and key != "province_trade_power_value":   # province_modifiers do centro de comércio (o poder, o Trade soma)
+		s += float(cot_mods(cl, bool(p.get("coastal", false))).get(key, 0.0))
 	if p.has("state_mods"):                  # édito, prosperidade e território (`States`)
 		s += float(p["state_mods"].get(key, 0.0))
 	if hre:
@@ -354,6 +357,24 @@ func building_mod(p: Dictionary, key: String) -> float:
 		if key != "local_monthly_devastation" and devastation.is_scorched(int(p["id"])):
 			s += float(devastation.static_mod("scorched_earth").get(key, 0.0))
 	return s
+
+
+## province_modifiers do centro de comércio do nível e tipo (common/centers_of_trade), em cache.
+func cot_mods(level: int, coastal: bool) -> Dictionary:
+	var k := "%d%s" % [level, "c" if coastal else "i"]
+	if not _cot_mods.has(k):
+		var d := {}
+		var all: Dictionary = Eu4Data.merged("common/centers_of_trade")
+		for id in all:
+			var t = all[id]
+			if t is Array and int(str(Estates.tget(t, "level"))) == level \
+					and str(Estates.tget(t, "type")) == ("coastal" if coastal else "inland"):
+				d = WarExhaustion._nums(Estates.tget(t, "province_modifiers"))
+		_cot_mods[k] = d
+	return _cot_mods[k]
+
+
+var _cot_mods := {}
 
 
 ## Efeitos numéricos de um modificador de common/event_modifiers (em cache).

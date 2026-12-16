@@ -39,6 +39,7 @@ var power: MonarchPower
 var economy: Economy
 var cbs: CasusBelli               # main.gd define (condições do common/institutions)
 var events: Events                # main.gd define (on_start)
+var siege: Siege                  # main.gd define (under_siege na difusão)
 var list: Array = []             # instituições na ordem do arquivo
 var by_id := {}
 var born := {}                   # id -> true
@@ -404,7 +405,50 @@ func _refresh_rates() -> void:
 			_rate[iid] = rt)
 
 
-## Um mês de difusão: progresso += ritmo ÷ 12 × (1 + difusão global do dono + local da província).
+var _static_cache := {}
+
+
+func _st(name: String, key: String) -> float:
+	var k := name + "|" + key
+	if not _static_cache.has(k):
+		_static_cache[k] = float(WarExhaustion._nums(Eu4Data.merged("common/static_modifiers").get(name, [])).get(key, 0.0))
+	return _static_cache[k]
+
+
+## Modificador de difusão na província (o "Spread" da janela de instituições do EU4): global do dono (efeitos,
+## paz) + local (construções, modificadores, centro de comércio, devastação pelo `building_mod`) + os modificadores
+## estáticos de common/static_modifiers: port (costeira), in_state, in_capital_state, provincial_tax_income × imposto
+## base, occupied, under_siege, active_missionary. Estocolmo 1444: 10 + 10 + 5 + 6 × 2 + 10 (paz) + 10 (entreposto)
+## = 57%, como o print do EU4.
+func spread_mod(pid: int) -> float:
+	var p: Dictionary = map.provinces[pid]
+	var o := str(p.get("owner", ""))
+	var s := map.building_mod(p, "local_institution_spread")
+	if bool(p.get("coastal", false)):
+		s += _st("port", "local_institution_spread")
+	s += _st("provincial_tax_income", "local_institution_spread") * float(p.get("base_tax", 0))
+	if o == "":
+		return s
+	s += power.modifier(o, "global_institution_spread")
+	var st: States = power.states
+	if st and st.in_state(p):
+		s += _st("in_state", "local_institution_spread")
+		if st.area_of(p) == st._capital_area(o):
+			s += _st("in_capital_state", "local_institution_spread")
+	var war: War = cbs.war if cbs else null
+	if war:
+		if not war.at_war(o):
+			s += _st("peace", "global_institution_spread")
+		if war.controller_of(pid) != o:
+			s += _st("occupied", "local_institution_spread")
+	if siege and siege.sieges.has(pid):
+		s += _st("under_siege", "local_institution_spread")
+	if power.religion and power.religion.missions.get(o, {}).has(pid):
+		s += _st("active_missionary", "local_institution_spread")
+	return s
+
+
+## Um mês de difusão: progresso += ritmo ÷ 12 × (1 + spread_mod).
 func _spread_month() -> void:
 	for iid in born:
 		if not _scripted(iid):
@@ -412,17 +456,11 @@ func _spread_month() -> void:
 			continue
 		var rt: PackedFloat32Array = _rate[iid]
 		var arr: PackedFloat32Array = progress[iid]
-		var gmod := {}
 		for pid in rt.size():
 			var r := rt[pid]
 			if r <= 0.0 or arr[pid] >= 100.0:
 				continue
-			var p: Dictionary = map.provinces[pid]
-			var o := str(p.get("owner", ""))
-			if not gmod.has(o):
-				gmod[o] = power.modifier(o, "global_institution_spread") if o != "" else 0.0
-			var mult := maxf(0.0, 1.0 + float(gmod[o]) + map.building_mod(p, "local_institution_spread"))
-			_add(iid, pid, r / 12.0 * mult)
+			_add(iid, pid, r / 12.0 * maxf(0.0, 1.0 + spread_mod(pid)))
 		_stats.erase(iid)
 
 

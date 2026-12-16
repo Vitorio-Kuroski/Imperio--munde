@@ -286,6 +286,7 @@ func _setup() -> void:
 	cbs.unrest = unrest
 	cbs.institutions = institutions
 	institutions.cbs = cbs
+	institutions.siege = siege
 	cbs.cores = cores
 	effects.autonomy = autonomy
 	economy.autonomy = autonomy

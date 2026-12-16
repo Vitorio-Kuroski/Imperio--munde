@@ -46,7 +46,9 @@ const EXTRA_KEEP := ["devastation_icon", "devastation_value", "loot_icon", "loot
 		"reduce_infrastructure_button", "naval_forcelimit_icon", "naval_forcelimit_value", "land_forcelimit_icon",
 		"land_forcelimit_value", "province_governing_cost_icon", "capacity_value", "build_allowed_icon",
 		"build_allowed_value", "build_cost_modifier_icon", "build_cost_modifier", "build_time_modifier_icon",
-		"build_time_modifier", "center_of_trade_icon", "building_close_button"]
+		"build_time_modifier", "center_of_trade_icon", "building_close_button",
+		# janela das instituições (institutions_window, aberta pelo institution_icon), como o print do EU4
+		"institutions_window", "header_label", "growth_mod", "institutions", "institution_close_button"]
 ## Grade das vagas de construção na general_buildings_window (o motor monta; medida no print do EU4: origem do ícone
 ## (43, 49), passo 64 × 64, 4 por fileira — medida pixel a pixel no print do EU4 de Estocolmo em 1366 × 768). APROXIMAÇÃO.
 const SLOT_ORIGIN := Vector2(43, 49)   # moldura verde da 1ª vaga em (525, 361) da tela de 768 no print do EU4
@@ -57,7 +59,7 @@ const SLOT_COLS := 4
 signal build_requested                    # build_landunit/navy_button: abre a tela "construir"
 ## Subjanelas que o jogo ainda não usa (têm elementos com os mesmos nomes dos de KEEP).
 const HIDE_WINDOWS := ["state_window", "great_projects_window", "natives_buildings_window",
-		"natives_buildings_window_large", "select_building", "select_building_large", "institutions_window", "history_window", "change_culture_view", "build_army_view", "build_navy_view",
+		"natives_buildings_window_large", "select_building", "select_building_large", "history_window", "change_culture_view", "build_army_view", "build_navy_view",
 		"client_state_selection", "transfer_occupation_window", "tradegoods_province_window",
 		"allied_objectives_list"]
 ## Aba do estado (state_window): o que aparece. Estados, éditos, prosperidade e capacidade de
@@ -102,6 +104,9 @@ var _flags := {}                   # tag -> ImageTexture (o recorte do escudo n�
 var _off := ""                     # dica dos controles que ainda não existem
 var state_mode := false            # aba do estado (área) em vez da província
 var buildings_open := true         # janela das construções (buildings_button), aberta como no print do EU4
+## Brilho da barra de presença das instituições: no print do EU4 ~43% da textura em r/g/b (medido).
+const PROGRESS_SHADE := 0.43
+var institutions_open := false     # janela das instituições (institution_icon); fecha a das construções
 var rebels: Rebels                 # main.gd define (rebelde provável)
 var peace: Peace                   # main.gd define (placar da província)
 var navy: Navy                     # main.gd define (marinheiros, navios em construção)
@@ -173,6 +178,20 @@ func setup(g: Eu4Gui, m: MapView, inst: Institutions) -> bool:
 		bbt.tooltip_text = Loc.t("LEDGER_BUILDINGS", "Construções")
 		bbt.pressed.connect(func():
 			buildings_open = not buildings_open
+			if buildings_open:
+				institutions_open = false
+			show_province(pid))
+	var iib := _n("institution_icon") as BaseButton         # abre/fecha a janela das instituições
+	if iib:
+		iib.pressed.connect(func():
+			institutions_open = not institutions_open
+			if institutions_open:
+				buildings_open = false
+			show_province(pid))
+	var icl := _n("institution_close_button") as BaseButton
+	if icl:
+		icl.pressed.connect(func():
+			institutions_open = false
 			show_province(pid))
 	var bcl := _n("building_close_button") as BaseButton   # o X da janela das construções (print do EU4)
 	if bcl:
@@ -946,8 +965,9 @@ func show_province(id: int) -> void:
 			if pr > 0.0:
 				inst.append("%s %d%%" % [i["name"], roundi(pr)])
 	_fill_extra(id, p, owner, mine)
-	_show("institution_icon", not inst.is_empty())
-	_tip("institution_icon", Loc.t("INSTITUTIONS", "Instituições") + ": " + ", ".join(inst))
+	_show("institution_icon", institutions != null and institutions.enabled())
+	_tip("institution_icon", Loc.t("OPEN_CLOSE_INSTITUTIONS", "Abrir/fechar as instituições"))
+	_fill_institutions(id, p, owner)
 	# abas província/estado (GFX_province_tab_button: quadro 0 = a aba aberta, 1 = a outra)
 	for t in [["province_tab_button", false], ["states_tab_button", true]]:
 		var b := _n(t[0]) as Eu4Gui.Button2
@@ -1079,6 +1099,114 @@ func _flag_of(t: String) -> Texture2D:
 		var at := map.flag_texture(t)
 		_flags[t] = ImageTexture.create_from_image((at as AtlasTexture).get_image()) if at is AtlasTexture else at
 	return _flags[t]
+
+
+## Janela das instituições (institutions_window + province_institution_entry), como o print do EU4: "Spread" =
+## difusão do dono + da província, cada instituição com o ícone (GFX_icon_institution_<id>), a barra de presença,
+## "Embraced" (dono adotou), "Not created" (não surgiu) ou o %, e a dica do ritmo (MBRACE_INSTITUTI/EMBRACE_STALLED_AT).
+func _fill_institutions(id: int, p: Dictionary, owner: String) -> void:
+	var iw := _n("institutions_window")
+	if iw == null:
+		return
+	iw.visible = institutions_open and institutions != null and institutions.enabled()
+	if not iw.visible:
+		return
+	_txt("header_label", Loc.t("INSTITUTIONS", "Instituições"))
+	var sp := institutions.spread_mod(id)
+	var gm := _n("growth_mod") as Label
+	if gm:
+		# "Spread:" em branco e o número em verde/vermelho, como o print do EU4: o número num Label filho
+		# alinhado à direita da caixa e o rótulo terminando antes dele
+		if not gm.has_meta("right0"):
+			gm.set_meta("right0", gm.offset_right)
+		var num := gm.get_node_or_null("Value") as Label
+		if num == null:
+			num = Label.new()
+			num.name = "Value"
+			num.add_theme_font_override("font", gm.get_theme_font("font"))
+			num.add_theme_font_size_override("font_size", gm.get_theme_font_size("font_size"))
+			num.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+			num.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			gm.add_child(num)
+		num.text = ("%+.1f%%" % (sp * 100.0)).replace(".", Loc.dec)
+		num.add_theme_color_override("font_color", Eu4Gui.TEXT_GREEN if sp >= 0.0 else Eu4Gui.TEXT_RED)
+		var w := gm.get_theme_font("font").get_string_size(num.text, HORIZONTAL_ALIGNMENT_LEFT, -1, gm.get_theme_font_size("font_size")).x
+		gm.text = Loc.t("PW_GROWTH", "Difusão:") + " "
+		gm.offset_right = float(gm.get_meta("right0")) - w
+		num.position = Vector2(gm.size.x, 0)
+		num.size = Vector2(w + 2.0, gm.size.y)
+	var lst := _n("institutions") as Control
+	if lst == null:
+		return
+	lst.size.x = 330.0                # a listbox tem 256 px no .gui, mas o EU4 não recorta as linhas (moldura até ~x 300)
+	var rows := gui.fill_list(lst, "province_institution_entry", institutions.list.size())
+	for i in rows.size():
+		var row: Control = rows[i]
+		var iid: String = institutions.list[i]["id"]
+		var bornd: bool = institutions.born.has(iid)
+		var pr := institutions.province_progress(iid, id)
+		var ic := row.find_child("icon", true, false) as Eu4Gui.Icon
+		if ic and gui.sprites.has("GFX_icon_institution_" + iid):
+			ic.set_sprite(gui, "GFX_icon_institution_" + iid)
+		var hl := row.find_child("highlight", true, false) as Control
+		if hl:
+			hl.hide()
+		var nm := row.find_child("name", true, false) as Label
+		if nm:
+			nm.text = institutions.name_of(iid)
+			nm.add_theme_color_override("font_color", Color.WHITE if bornd else Color(0.6, 0.6, 0.6))
+		var bar := row.find_child("progress", true, false) as Eu4Gui.Progress
+		var emb := owner != "" and institutions.has_embraced(owner, iid)
+		if bar:
+			bar.set_value(1.0 if emb else pr / 100.0)
+			bar.modulate = Color(PROGRESS_SHADE, PROGRESS_SHADE, PROGRESS_SHADE)
+		var lbl := row.find_child("progress_label", true, false) as Label
+		var txt := ""
+		if not bornd:
+			txt = Loc.t("NOT_CREATED", "Não surgiu")
+		elif emb:
+			txt = Loc.t("EMBRACED", "Adotada")
+		else:
+			txt = ("%.1f%%" % pr).replace(".", Loc.dec)
+		if lbl:
+			lbl.text = txt
+			lbl.add_theme_color_override("font_color", Color.WHITE if bornd else Color(0.6, 0.6, 0.6))
+		var ic2 := row.find_child("icon", true, false) as Control
+		if ic2:
+			ic2.material = null if bornd else _grey_mat()      # não surgiu: cinza, como o EU4
+		var gpm := row.find_child("growth_per_month", true, false) as Label
+		if gpm:
+			gpm.text = ""
+		# dica: ritmo por mês (com os modificadores de difusão) ou parado
+		var tip := ""
+		if not bornd:
+			tip = Loc.t("INSTI_NOT_YET", "Esta instituição ainda não surgiu no mundo.")
+		else:
+			var rate: float = float(institutions._rate[iid][id]) if institutions._rate.has(iid) else 0.0
+			var month := rate / 12.0 * maxf(0.0, 1.0 + sp)
+			var ptxt := ("%+.2f%%" % month).replace(".", Loc.dec)
+			if pr >= 100.0:
+				tip = Loc.clean(Loc.f("EMBRACE_DONE", {"PROVINCE_NAME": str(p["name"])}, "Presente em $PROVINCE_NAME$."))
+			elif month <= 0.0:
+				tip = Loc.clean(Loc.f("EMBRACE_STALLED_AT", {"PROGRESS": ptxt}, "Parada em $PROGRESS$"))
+			else:
+				tip = Loc.clean(Loc.f("MBRACE_INSTITUTI", {"SPEED": ptxt}, "Espalha-se $SPEED$ por mês."))
+		for c in [bar, lbl, nm]:
+			if c:
+				c.tooltip_text = tip
+				c.mouse_filter = Control.MOUSE_FILTER_PASS
+
+
+var _grey: ShaderMaterial
+
+
+## O cinza do EU4 (PixelShaderGreyed, `shaders/button_state.gdshader` apagado).
+func _grey_mat() -> ShaderMaterial:
+	if _grey == null:
+		_grey = ShaderMaterial.new()
+		_grey.shader = load("res://shaders/button_state.gdshader")
+		_grey.set_shader_parameter("grey", true)
+	return _grey
 
 
 ## Vagas de construção (building_progress_entry na general_buildings_window) e os Province Values.
