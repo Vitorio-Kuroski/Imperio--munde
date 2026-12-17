@@ -295,6 +295,14 @@ func _cond(k: String, v: Variant, scope: Dictionary, root: String, from: String)
 			return (great_powers != null and great_powers.is_great(tag)) == _yes(v)
 		"is_hegemon":
 			return (great_powers != null and great_powers.is_hegemon(tag)) == _yes(v)
+		"is_papal_controller":
+			return (papacy != null and papacy.controller == tag) == _yes(v)
+		"papal_influence":
+			return papacy != null and papacy.influence_of(tag) >= float(str(v))
+		"num_of_cardinals":
+			return papacy != null and papacy.cardinals_of(tag) >= int(float(str(v)))
+		"reform_desire":
+			return papacy != null and papacy.reform_desire >= float(str(v))
 		"is_defender_of_faith":
 			return (defender != null and defender.is_defender(tag)) == _yes(v)
 		"AND":
@@ -684,9 +692,9 @@ func _country_cond(k: String, v: Variant, tag: String, root: String, from: Strin
 		# mecânicas que ainda não existem: personalidades, facções, cultos, deuses, piedade, Estados Gerais
 		"ruler_has_personality", "ruler_has_personality_ancestor", "heir_has_personality", "consort_has_personality", "heir_has_personality_ancestor", "consort_has_personality_ancestor", "faction_in_power", "has_faction", "has_adopted_cult", "has_personal_deity", "has_states_general_mechanic", "has_government_mechanic", "has_consort_flag", "has_heir_flag", "has_ruler_flag", "government_power_frozen", "has_government_power", "primitives", "uses_piety", "uses_doom", "uses_authority", "uses_isolationism", "uses_karma", "uses_church_aspects", "uses_fervor", "uses_patriarch_authority", "uses_harmony", "uses_syncretic_faiths", "has_unlocked_cult", "has_active_debate", "has_seat_in_parliament":
 			return false
-		"has_monsoon", "holy_order", "is_federation_leader", "is_federation_nation", "is_papal_controller", "has_church_aspect", "current_icon", "has_estate_led_regency", "estate_led_regency_influence", "has_great_project", "has_trade_company_investment_in_area", "is_owned_by_trade_company", "any_hired_mercenary_company":
+		"has_monsoon", "holy_order", "is_federation_leader", "is_federation_nation", "has_church_aspect", "current_icon", "has_estate_led_regency", "estate_led_regency_influence", "has_great_project", "has_trade_company_investment_in_area", "is_owned_by_trade_company", "any_hired_mercenary_company":
 			return false
-		"innovativeness", "num_federation_advancements", "num_of_cardinals", "num_of_colonies", "num_of_streltsy", "num_of_colonists":
+		"innovativeness", "num_federation_advancements", "num_of_colonies", "num_of_streltsy", "num_of_colonists":
 			return s.is_valid_float() and 0.0 >= float(s)
 		"development_of_overlord_fraction":        # desenvolvimento do súdito ÷ o do suserano
 			var dol: Array = diplomacy.overlord(tag) if diplomacy else []
@@ -1440,6 +1448,7 @@ const COUNTRY_SCOPES := {"any_neighbor_country": "neighbors", "every_neighbor_co
 		"any_subject_country": "subjects", "every_subject_country": "subjects", "all_subject_country": "subjects",
 		"any_other_great_power": "great_powers", "every_other_great_power": "great_powers"}
 var defender: DefenderOfFaith      # main.gd define (is_defender_of_faith)
+var papacy: Papacy                 # main.gd define (is_papal_controller, papal_influence, num_of_cardinals, reform_desire)
 var great_powers: GreatPowers     # main.gd define (is_great_power, is_hegemon, any_other_great_power)
 var rivals: Rivals                # main.gd define (any_rival_country)
 

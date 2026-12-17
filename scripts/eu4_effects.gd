@@ -31,6 +31,7 @@ const NOOP := ["custom_tooltip", "tooltip", "swap_non_generic_missions", "update
 		"log", "show_ambient_object"]
 const IDEA_SKIP := ["start", "bonus", "trigger", "free", "ai_will_do", "important", "category"]
 
+var papacy: Papacy                 # main.gd define (influência papal, desejo de reforma)
 var hre: HRE                       # main.gd define (efeitos do Sacro Império)
 var map: MapView
 var clock: GameClock
@@ -524,6 +525,12 @@ func _country_effect(k: String, v: Variant, tag: String, scope: Dictionary, prev
 		"add_prestige":
 			if prestige:
 				prestige.add(tag, n)
+		"add_papal_influence":
+			if papacy:
+				papacy.add_influence(tag, n)
+		"add_reform_desire":
+			if papacy:
+				papacy.reform_desire = clampf(papacy.reform_desire + n, 0.0, 1.0)
 		"add_stability":
 			if stability:
 				stability.add(tag, int(n))

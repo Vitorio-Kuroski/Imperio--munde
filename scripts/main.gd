@@ -57,6 +57,7 @@ var access := Access.new()             # acesso militar, bases da frota, avisos,
 var econ_diplo := EconDiplo.new()      # presente, subsídios, poder comercial, embargo, conhecimento, vendas
 var great_powers := GreatPowers.new()  # grandes potências e hegemonia
 var defender := DefenderOfFaith.new()  # Defensor da Fé
+var papacy := Papacy.new()             # papado (cardeais, influência papal, controlador da cúria)
 var great_powers_view: Eu4GreatPowersView   # tela das grandes potências do EU4
 var declare_ai := DeclareAI.new()       # IA que declara guerra
 var country_maker := CountryMaker.new()   # países criados em jogo (libertar na paz)
@@ -685,6 +686,16 @@ func _setup_eu4_hud() -> void:
 	diplo.defender = defender
 	cbs.defender = defender
 	religion.defender = defender
+	papacy.setup(map, clock, power, religion, cbs, effects)
+	papacy.diplo = diplo
+	papacy.notice.connect(_toast)
+	power.papacy = papacy
+	cbs.papacy = papacy
+	effects.papacy = papacy
+	religion.papacy = papacy
+	succession.action.connect(func(n: String, t: String):
+		if n == "on_monarch_death":
+			papacy.on_ruler_died(t))
 	liberty.setup(map, clock, power, diplomacy)
 	war_ai.liberty = liberty
 	liberty.diplo = diplo
@@ -899,6 +910,7 @@ func _setup_eu4_hud() -> void:
 				country_view.show_country(t))
 		if eu4_hud:
 			eu4_hud.great_powers = great_powers
+			eu4_hud.papacy = papacy
 			eu4_hud.great_powers_pressed.connect(func():
 				great_powers_view.player = player_tag
 				for c in [country_view, province_view, macro_builder, peace_view, siege_view, hre_view]:
@@ -1364,6 +1376,8 @@ func _start_game(tag: String, fresh := true) -> void:
 	events.player = tag
 	events.load_events()
 	navy.start()                        # frotas de 1444
+	if fresh:
+		papacy.start()                  # 1444: controlador e os primeiros cardeais
 	if fresh:                           # on_startup do common/on_actions: todos os países, só na partida nova
 		for t in map.countries.keys():
 			events.on_action("on_startup", t)

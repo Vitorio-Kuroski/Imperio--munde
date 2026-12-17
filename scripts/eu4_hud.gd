@@ -52,6 +52,7 @@ var player := ""
 var view_rect: Callable              # () -> Rect2 da câmera em frações do mapa (retângulo no minimapa)
 var _minimap: Control
 var _floating: Control             # janela floating_buttons do menubar.gui
+var papacy: Papacy                 # opcional (número do botão do papado = influência papal)
 var hre: HRE                       # opcional (botão do Sacro Império, número = autoridade imperial)
 var great_powers: GreatPowers      # opcional (brilho do escudo de grande potência)
 var liberty: Liberty               # opcional (desejo de liberdade na barra, só nos súditos)
@@ -197,7 +198,9 @@ func _refresh_floating() -> void:
 		return
 	var items := []
 	if player != "" and str(map.countries.get(player, {}).get("religion", "")) == "catholic":
-		items.append(["papacy", 0, "0", Loc.t("PAPACY", "Papado") + Loc.s(" (abre a aba Religião)", " (opens the Religion tab)")])
+		var pi := papacy.influence_of(player) if papacy else 0.0
+		items.append(["papacy", 0, str(int(pi)), Loc.t("PAPACY", "Papado") + "\n" + Loc.s("Influência papal", "Papal influence")
+				+ ": " + ("%.1f" % pi).replace(".", Loc.dec)])
 	if hre and hre.enabled() and player != "":
 		items.append(["hre", 2, str(int(hre.authority)), Loc.t("HRE_HRE", "Sacro Império Romano") + "\n" \
 				+ Loc.t("HRE_IMPERIALAUTHORITY", "Autoridade imperial") + ": " + ("%.2f" % hre.authority).replace(".", Loc.dec)])

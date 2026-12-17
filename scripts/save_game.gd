@@ -20,7 +20,7 @@ const SYSTEMS := ["power", "economy", "advisors", "institutions", "trade", "reli
 		"tradition", "leaders", "succession", "cultures", "autonomy", "unrest", "rebels", "espionage",
 		"liberty", "cores", "siege", "war_ai", "cbs", "estates", "coalition", "discovery", "rivals",
 		"policies", "build_ai", "diplo_ai", "declare_ai", "country_maker", "effects", "peace", "diplomacy", "hre",
-		"diplo", "events", "navy", "mind", "states", "unions", "devastation", "trust", "favors", "interests", "access", "econ_diplo", "great_powers", "defender"]
+		"diplo", "events", "navy", "mind", "states", "unions", "devastation", "trust", "favors", "interests", "access", "econ_diplo", "great_powers", "defender", "papacy"]
 ## Variáveis grandes que são só dados lidos dos arquivos do EU4 (refeitas ao carregar): fora do arquivo.
 const SKIP := {"events": ["_events", "_mtth_country", "_mtth_province", "_pulses"],
 		"institutions": ["_defs", "_border", "_node_members"]}

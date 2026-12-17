@@ -313,6 +313,7 @@ func can_convert_country(tag: String, rid: String) -> bool:
 
 
 var defender: DefenderOfFaith      # main.gd define (o defensor não muda de religião, CONVREL_DEF)
+var papacy: Papacy                 # main.gd define (converter dá influência papal = desenvolvimento)
 
 
 func why_not_convert_country(tag: String) -> String:
@@ -378,6 +379,8 @@ func _on_month() -> void:
 
 ## Província convertida por missionário: religious_zeal_at_conv por ZEAL_YEARS anos e o gatilho do EU4.
 func _after_conversion(tag: String, pid: int) -> void:
+	if papacy and papacy.is_catholic(tag):      # wiki Papacy: influência papal igual ao desenvolvimento convertido
+		papacy.add_influence(tag, float(map.provinces[pid]["development"]))
 	if power.effects == null:
 		return
 	power.effects.run_province([["add_province_modifier", [["name", "religious_zeal_at_conv"],
