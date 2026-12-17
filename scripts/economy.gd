@@ -77,6 +77,11 @@ var _cor_mods := {}                    # modificador estático `corruption` (efe
 var _infl_fort := 0.01                 # fort_maintenance_modifier do modificador estático inflation
 var autonomy: Autonomy                  # main.gd define (impostos e produção × (1 − autonomia))
 var _counted_aut := -1
+var _counted_occ := 0               # ocupações contadas (a província ocupada perde 50% do imposto)
+
+
+func _occ_hash() -> int:
+	return war.controller.hash() if war else 0
 var _fort_cache := {}                  # tag -> [fortes pagos, manutenção] (limpo com _inc_cache)
 var _inc_cache := {}                   # tag -> income() (limpo todo mês e quando os efeitos mudam)
 
@@ -107,6 +112,7 @@ func _today() -> int:
 func _recount() -> void:
 	_counted_version = map.owner_version
 	_counted_aut = autonomy.version if autonomy else -1
+	_counted_occ = _occ_hash()
 	_inc_cache.clear()
 	_fort_cache.clear()
 	_base.clear()
@@ -118,20 +124,24 @@ func _recount() -> void:
 		# construções: local_tax_modifier, local_production_efficiency e trade_goods_size (manufaturas)
 		# autonomia local (local_autonomy_multiplicative: × (1 − autonomia))
 		var aut := 1.0 - clampf(float(p.get("local_autonomy", 0.0)) / 100.0, 0.0, 1.0)
-		var bt := float(p.get("base_tax", float(p["development"]) / 3.0)) * aut
+		# wiki Tax: (imposto base + local_tax_income) ÷ 12 × eficiência × (1 − autonomia)
+		var bt := (float(p.get("base_tax", float(p["development"]) / 3.0)) + map.building_mod(p, "local_tax_income")) * aut
 		var goods := map.goods_produced(p)
-		var prod_eff := (1.0 + map.building_mod(p, "local_production_efficiency")) * aut
+		# wiki Production: (100% + eficiência local + eficiência do país) × (1 − autonomia) × valor ÷ 12 — as
+		# eficiências SOMAM (antes multiplicavam): guarda o valor × autonomia e a parte da eficiência local
+		var loc_eff := map.building_mod(p, "local_production_efficiency")
 		var gid: String = p.get("trade_goods", "")
 		if not _base.has(tag):
-			_base[tag] = {"tax": 0.0, "tax_base": 0.0, "prod": 0.0, "gold": 0.0, "dev": 0.0}
+			_base[tag] = {"tax": 0.0, "tax_base": 0.0, "prod": 0.0, "prod_local": 0.0, "gold": 0.0, "dev": 0.0}
 		_base[tag]["tax"] += bt * local_tax_efficiency(p)
 		_base[tag]["tax_base"] += bt
 		_base[tag]["dev"] += float(p["development"])
 		if gid == "gold":
 			_base[tag]["gold"] += goods
 		else:
-			var price := float(map.trade_goods[gid]["price"]) if map.trade_goods.has(gid) else DEFAULT_PRICE
-			_base[tag]["prod"] += goods * price * prod_eff
+			var v := map.trade_value(p) if map.trade_goods.has(gid) else goods * DEFAULT_PRICE
+			_base[tag]["prod"] += v * aut
+			_base[tag]["prod_local"] += v * aut * loc_eff
 	_overlord.clear()
 	_vassals.clear()
 	if diplomacy:
@@ -161,17 +171,21 @@ func _tax(tag: String) -> float:
 	return (maxf(0.0, float(b["tax"]) + nat) + national_tax(tag)) / 12.0
 
 
-## Renda nacional por ano, fora das províncias (wiki do EU4, Tax): 12 de base para todo país, −6 nos súditos
-## (os valores não estão nos arquivos).
+## Renda nacional por ano, fora das províncias (wiki do EU4, Tax): global_tax_income dos modificadores
+## estáticos all_nations (12) e free_city_in_hre (3); −6 nos súditos (subject_nation, pelos efeitos).
 const NATIONAL_TAX := 12.0
 const NATIONAL_TAX_FREE_CITY := 3.0
+
+
+func _static_num(block: String, key: String, default: float) -> float:
+	return float(WarExhaustion._nums(Eu4Data.merged("common/static_modifiers").get(block, [])).get(key, default))
 
 
 func national_tax(tag: String) -> float:
 	if float(_b(tag)["dev"]) <= 0.0:
 		return 0.0
-	return NATIONAL_TAX \
-			+ (NATIONAL_TAX_FREE_CITY if "free_city" in map.countries.get(tag, {}).get("reforms", []) else 0.0) \
+	return _static_num("all_nations", "global_tax_income", NATIONAL_TAX) \
+			+ (_static_num("free_city_in_hre", "global_tax_income", NATIONAL_TAX_FREE_CITY) if "free_city" in map.countries.get(tag, {}).get("reforms", []) else 0.0) \
 			+ power.modifier(tag, "global_tax_income")      # súdito −6 (subject_nation); imperador +2 por cidade livre
 
 
@@ -185,6 +199,16 @@ func _tax_static(block: String, default: float) -> float:
 	if not _tax_mods.has(block):
 		_tax_mods[block] = float(WarExhaustion._nums(Eu4Data.merged("common/static_modifiers").get(block, [])).get("local_tax_modifier", default))
 	return _tax_mods[block]
+
+
+## Produção mensal de uma província (wiki Production#Formula): (100% + eficiência local + eficiência do
+## país, esta com mínimo de 1%) × (1 − autonomia) × valor comercial ÷ 12, nunca abaixo de 0.
+func province_production(p: Dictionary) -> float:
+	var o := str(p.get("owner", ""))
+	var g := power.modifier(o, "production_efficiency") if o != "" else 0.0
+	var aut := 1.0 - clampf(float(p.get("local_autonomy", 0.0)) / 100.0, 0.0, 1.0)
+	return maxf(0.0, (maxf(0.01, 1.0 + g) + map.building_mod(p, "local_production_efficiency")) * aut
+			* map.trade_value(p) / 12.0)
 
 
 func local_tax_efficiency(p: Dictionary) -> float:
@@ -208,6 +232,10 @@ func local_tax_efficiency(p: Dictionary) -> float:
 		if not _tol.has(k):
 			_tol[k] = minf(0.0, religion.tolerance(o, rid))
 		f += _tax_static("intolerance", 0.1) * float(_tol[k])
+	# ocupada: modificador estático occupied (−50%). A wiki fala em −75% bloqueada, mas o blockaded
+	# do common/static_modifiers não tem local_tax_modifier: vale o arquivo.
+	if war and war.controller.has(int(p["id"])) and str(war.controller[int(p["id"])]) != o:
+		f += _tax_static("occupied", -0.5)
 	return maxf(0.0, f)
 
 
@@ -243,7 +271,10 @@ func income(tag: String) -> Dictionary:
 		return _with_spoils(tag, c)
 	var b := _b(tag)
 	var tax := _tax(tag)
-	var prod: float = b["prod"] / 12.0 * maxf(0.0, 1.0 + power.modifier(tag, "production_efficiency"))
+	# a soma das eficiências do país tem mínimo de 1% (wiki); APROXIMAÇÃO: o piso 0 vale no total do país,
+	# não província a província
+	var prod: float = maxf(0.0, float(b["prod"]) * maxf(0.01, 1.0 + power.modifier(tag, "production_efficiency"))
+			+ float(b.get("prod_local", 0.0))) / 12.0
 	var gold: float = b["gold"] * GOLD_PER_UNIT / 12.0
 	var vas := 0.0
 	for v in _vassals.get(tag, []):
@@ -667,7 +698,8 @@ func _on_month() -> void:
 
 
 func _month_base() -> void:
-	if map.owner_version != _counted_version or (autonomy and autonomy.version != _counted_aut):
+	if map.owner_version != _counted_version or (autonomy and autonomy.version != _counted_aut) \
+			or _occ_hash() != _counted_occ:
 		_recount()                                # só recalcula quando algum dono ou autonomia muda
 
 

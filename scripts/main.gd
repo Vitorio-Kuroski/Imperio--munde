@@ -229,6 +229,8 @@ func _setup() -> void:
 	trade.recompute()
 	economy._recount()
 	power.economy = economy
+	power.cbs = cbs
+	power.diplomacy = diplomacy
 	map.diplo_view = diplomacy
 	diplo.setup(map, clock, power, diplomacy, economy)
 	diplo.stability = stability

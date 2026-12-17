@@ -19,6 +19,7 @@ const MAX_POINTS := 999
 const BASE_TECH_COST := 600
 const AHEAD_PENALTY := 0.10      # por ano antes do ano da tecnologia
 const IDEA_COST := 400
+const TECH_SUMMED := ["production_efficiency", "yearly_corruption", "global_colonial_growth"]
 const AI_IDEA_RESERVE := 900     # a IA só compra ideias com os pontos quase no máximo
 
 var map: MapView
@@ -71,6 +72,7 @@ func setup(m: MapView, c: GameClock) -> void:
 		state[tag] = {"points": {"adm": START_POINTS, "dip": START_POINTS, "mil": START_POINTS},
 				"tech": {"adm": lvl, "dip": lvl, "mil": lvl}, "groups": []}
 	clock.month_passed.connect(_on_month)
+	clock.year_passed.connect(_on_year_ahead)
 
 
 func points(tag: String, cat: String) -> int:
@@ -115,18 +117,171 @@ func notify(tag: String) -> void:
 
 
 ## Custo do próximo nível da árvore `cat` (-1 se não houver próximo).
+## Wiki Technology#Cost: max(30, PS_ADVANCE_TECH × (100% + Σ modificadores + Σ castigo das
+## instituições)) — as parcelas SOMAM (antes eram multiplicadas e o start_cost_modifier do grupo
+## entrava: na 1.30+ o atraso dos grupos vem só das instituições, tabela da wiki).
 func tech_cost(tag: String, cat: String) -> int:
-	var techs: Array = map.technologies.get(cat, [])
-	var nxt := tech(tag, cat) + 1
-	if nxt >= techs.size():
+	var parts := tech_cost_parts(tag, cat)
+	if parts.is_empty():
 		return -1
-	var g: String = map.countries.get(tag, {}).get("tech_group", "")
-	var mod := float(map.tech_groups[g]["cost_modifier"]) if map.tech_groups.has(g) else 0.0
-	var ahead := maxi(0, int(techs[nxt]["year"]) - clock.year)
-	var ideas_mod := power_cost(tag, "technology_cost") + modifier(tag, cat + "_tech_cost_modifier") 			+ (espionage.tech_bonus(tag, cat) if espionage else 0.0)
-	var inst_pen := institutions.tech_penalty(tag, techs[nxt]) if institutions else 0.0
-	return roundi(BASE_TECH_COST * (1.0 + mod) * (1.0 + AHEAD_PENALTY * ahead) * maxf(0.1, 1.0 + ideas_mod)
-			* (1.0 + inst_pen))
+	var s := 1.0
+	for p in parts.slice(1):
+		s += float(p[1])
+	return maxi(MIN_TECH_COST, roundi(float(parts[0][1]) * s))
+
+
+const MIN_TECH_COST := 30
+
+
+## Parcelas do custo: [["base", 600], [chave, fração]...] (vazio se a árvore acabou).
+func tech_cost_parts(tag: String, cat: String) -> Array:
+	var techs: Array = map.technologies.get(cat, [])
+	var lvl := tech(tag, cat)
+	if lvl + 1 >= techs.size():
+		return []
+	var out := [["base", float(Eu4Data.define("NCountry", "PS_ADVANCE_TECH", BASE_TECH_COST))]]
+	var add := func(k: String, v: float):
+		if absf(v) > 0.00001:
+			out.append([k, v])
+	add.call("technology_cost", power_cost(tag, "technology_cost"))
+	add.call(cat + "_tech_cost_modifier", modifier(tag, cat + "_tech_cost_modifier"))
+	# IDEA_TO_TECH: −2% por ideia comprada de grupo da mesma categoria
+	add.call("ideas", float(Eu4Data.define("NCountry", "IDEA_TO_TECH", -0.02)) * _ideas_of_cat(tag, cat))
+	# à frente do tempo: +TECH_AHEAD_OF_TIME por ano entre o ano atual e o da tecnologia ATUAL
+	add.call("ahead", float(Eu4Data.define("NCountry", "TECH_AHEAD_OF_TIME", AHEAD_PENALTY)) * years_ahead(tag, cat))
+	# custo pelo tempo: linear de 0 (tecnologia atual de 1444) a TECH_TIME_COST (de 1821)
+	# APROXIMAÇÃO: tecnologias anteriores a 1444 não descontam (o mínimo é 0)
+	var y0 := _define_year("START_DATE", 1444)
+	var y1 := _define_year("END_DATE", 1821)
+	var ty := int(techs[lvl].get("year", y0))
+	add.call("time", float(Eu4Data.define("NCountry", "TECH_TIME_COST", 0.3)) * clampf(float(ty - y0) / maxf(1.0, float(y1 - y0)), 0.0, 1.0))
+	add.call("neighbor_bonus", neighbor_bonus(tag, cat))
+	add.call("tributary", _tributary_bonus(tag, cat))
+	if espionage:
+		add.call("spy", espionage.tech_bonus(tag, cat))
+	if institutions:
+		add.call("institutions", institutions.tech_penalty(tag, techs[lvl + 1]))
+	return out
+
+
+## Anos que a tecnologia atual da árvore está à frente do tempo (0 se não está).
+func years_ahead(tag: String, cat: String) -> int:
+	var techs: Array = map.technologies.get(cat, [])
+	var lvl := tech(tag, cat)
+	if lvl >= techs.size():
+		return 0
+	return maxi(0, int(techs[lvl].get("year", 0)) - clock.year)
+
+
+func _define_year(key: String, fallback: int) -> int:
+	var d := str(Eu4Data.define("NGame", key, ""))
+	return int(d.split(".")[0]) if d != "" else fallback
+
+
+func _ideas_of_cat(tag: String, cat: String) -> int:
+	var n := 0
+	for g in adopted(tag):
+		if idea_groups.get(g["id"], {}).get("category", "") == cat:
+			n += int(g["n"])
+	return n
+
+
+var cbs: CasusBelli                  # main.gd define (vizinhos por terra)
+var diplomacy: Diplomacy             # main.gd define (tributários)
+var _group_best := {}                # "grupo|cat" -> maior nível (refeito por mês)
+var _group_best_at := -1
+
+
+## NEIGHBOURBONUS (−5%) por nível atrás do país mais avançado vizinho por terra ou do mesmo grupo
+## tecnológico, até NEIGHBOURBONUS_CAP (−75%). APROXIMAÇÃO: qualquer fronteira por terra conta
+## (a wiki pede a fronteira ligada por terra à capital).
+func neighbor_bonus(tag: String, cat: String) -> float:
+	var now := clock.year * 12 + clock.month
+	if _group_best_at != now:
+		_group_best_at = now
+		_group_best.clear()
+		for t in state:
+			if not map.owns_any(t):
+				continue
+			var k := str(map.countries.get(t, {}).get("tech_group", "")) + "|"
+			for c in CATS:
+				_group_best[k + c] = maxi(int(_group_best.get(k + c, 0)), int(state[t]["tech"][c]))
+	var best := int(_group_best.get(str(map.countries.get(tag, {}).get("tech_group", "")) + "|" + cat, 0))
+	if cbs:
+		for n in cbs._neighbors(tag):
+			best = maxi(best, tech(n, cat))
+	var behind := maxi(0, best - tech(tag, cat))
+	var step := float(Eu4Data.define("NCountry", "NEIGHBOURBONUS", -0.05))
+	return maxf(float(Eu4Data.define("NCountry", "NEIGHBOURBONUS_CAP", -0.75)), step * behind)
+
+
+## Tributário atrás do suserano na árvore: −5% (wiki Technology; regra do motor, sem define).
+const TRIBUTARY_BEHIND := -0.05
+
+
+func _tributary_bonus(tag: String, cat: String) -> float:
+	if diplomacy == null:
+		return 0.0
+	var o: Array = diplomacy.overlord(tag)
+	if o.size() < 2 or Diplomacy.subject_type_id(str(o[1])) != "tributary_state":
+		return 0.0
+	return TRIBUTARY_BEHIND if tech(tag, cat) < tech(str(o[0]), cat) else 0.0
+
+
+## Bônus de estar à frente do tempo (bloco ahead_of_time de common/technologies/<cat>.txt).
+var _ahead_blocks := {}
+
+
+func _ahead_block(cat: String) -> Dictionary:
+	if _ahead_blocks.has(cat):
+		return _ahead_blocks[cat]
+	var out := {}
+	for kv in Eu4Data.folder("common/technologies").get(cat, []):
+		if kv[0] == "ahead_of_time" and kv[1] is Array:
+			for x in kv[1]:
+				if x[1] is float or x[1] is int or (x[1] is String and str(x[1]).is_valid_float()):
+					out[x[0]] = float(x[1])
+	_ahead_blocks[cat] = out
+	return out
+
+
+## Linhas da dica do custo (TECH_EXPL_*, como a dica do EU4; APROXIMAÇÃO da ordem).
+func tech_cost_tooltip(tag: String, cat: String) -> String:
+	var parts := tech_cost_parts(tag, cat)
+	if parts.is_empty():
+		return ""
+	var t := _line(Loc.f("TECH_EXPL_BASE_COST", {"VAL": str(int(parts[0][1]))}, "Custo básico: %d" % int(parts[0][1])))
+	for p in parts.slice(1):
+		var v := float(p[1])
+		var pct := "%+.1f%%" % (v * 100.0)
+		var label := ""
+		match str(p[0]):
+			"ahead":
+				t += _line(Loc.f("TECH_EXPL_YEARS_AHEAD", {"VAL": "%.1f" % (v * 100.0), "YEAR": str(years_ahead(tag, cat))},
+						"À frente do tempo: %s" % pct))
+				continue
+			"neighbor_bonus":
+				label = Loc.t("neighbor_bonus", "Bônus dos vizinhos")
+			"ideas":
+				label = Loc.s("Ideias", "Ideas")
+			"time":
+				label = Loc.s("Custo pelo tempo", "Increase over time")
+			"tributary":
+				label = Loc.s("Tributário atrás do suserano", "Tributary behind overlord")
+			"spy":
+				label = Loc.s("Rede de espiões", "Spy network")
+			"institutions":
+				label = Loc.s("Instituições não adotadas", "Institutions not embraced")
+			_:
+				label = Loc.modifier(str(p[0]))
+		t += "%s: %s\n" % [label, pct]
+	t += _line(Loc.f("TECH_COST", {"VAL": str(tech_cost(tag, cat))}, "Custo: %d" % tech_cost(tag, cat)))
+	return t.strip_edges()
+
+
+## Uma linha da dica sem os códigos de cor (o \n da localização vem escrito como texto).
+static func _line(s: String) -> String:
+	return Loc.clean(s).replace("\\n", "").strip_edges() + "\n"
 
 
 func can_research(tag: String, cat: String) -> bool:
@@ -288,6 +443,18 @@ func _sum_mods(tag: String) -> Dictionary:
 			add.call(grp["bonus"])
 	if advisors:
 		add.call(advisors.modifiers(tag))
+	# efeitos das tecnologias pesquisadas que nenhum sistema lê à parte (os outros — moral, largura,
+	# alcance, eficiência comercial, capacidade de governo... — cada sistema soma sozinho)
+	for c in CATS:
+		var techs: Array = map.technologies.get(c, [])
+		for i in mini(tech(tag, c) + 1, techs.size()):
+			var tm: Dictionary = techs[i].get("modifiers", {})
+			for k in TECH_SUMMED:
+				if tm.has(k):
+					out[k] = float(out.get(k, 0.0)) + float(tm[k])
+	for c in CATS:                       # à frente do tempo: bloco ahead_of_time da árvore
+		if years_ahead(tag, c) > 0:
+			add.call(_ahead_block(c))
 	if institutions:
 		add.call(institutions.modifiers(tag))
 	if policies:
@@ -356,6 +523,16 @@ func _ai_ideas(tag: String) -> void:
 		var cat: String = idea_groups[g["id"]]["category"]
 		if points(tag, cat) >= AI_IDEA_RESERVE:
 			buy_idea(tag, g["id"])
+
+
+## Virada do ano: quem estava à frente do tempo pode deixar de estar (bônus ahead_of_time).
+func _on_year_ahead() -> void:
+	for t in state:
+		for c in CATS:
+			if years_ahead(t, c) > 0 or int(state[t]["tech"][c]) < map.technologies.get(c, []).size() \
+					and int(map.technologies[c][int(state[t]["tech"][c])].get("year", 0)) == clock.year:
+				invalidate(t)
+				break
 
 
 func _on_month() -> void:

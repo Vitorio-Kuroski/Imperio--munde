@@ -559,7 +559,7 @@ func _static() -> void:
 		var pid := int(p["id"])
 		var gid: String = p.get("trade_goods", "")
 		if gid != "gold" and map.trade_goods.has(gid):
-			prov_value[pid] = map.goods_produced(p) * float(map.trade_goods[gid]["price"])
+			prov_value[pid] = map.trade_value(p)
 		var base := float(p["development"]) * dev_tp + map.building_mod(p, "province_trade_power_value")
 		base_power[pid] = base
 		var cot := int(p.get("center_of_trade", 0))

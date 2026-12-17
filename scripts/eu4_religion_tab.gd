@@ -162,7 +162,8 @@ func _show_convert(on: bool) -> void:
 			b.disabled = not ok
 			b.modulate = Color.WHITE if ok else Color(0.6, 0.6, 0.6)
 			b.tooltip_text = Loc.s("Converter o país a %s", "Convert the country to %s") % map.religions.get(rid, {}).get("name", rid) if ok \
-					else Loc.s("Só dá para adotar a religião da sua capital", "Only the religion of your capital can be adopted")
+					else (rel.why_not_convert_country(_tag) if rel.why_not_convert_country(_tag) != "" \
+					else Loc.s("Só dá para adotar a religião da sua capital", "Only the religion of your capital can be adopted"))
 			b.pressed.connect(func():
 				if rel.convert_country(_tag, rid):
 					_show_convert(false)

@@ -112,7 +112,16 @@ func _fill_table(t: Control, tag: String, cat: String, cur_units: Dictionary) ->
 	var prog := t.find_child("power_progress", true, false) as Eu4Gui.Progress
 	if prog:
 		prog.set_value(float(pts) / float(cost) if cost > 0 else 1.0)
-		prog.tooltip_text = Loc.s("%d / %d pontos", "%d / %d points") % [pts, cost] if cost > 0 else ""
+		prog.tooltip_text = (Loc.s("%d / %d pontos", "%d / %d points") % [pts, cost] + "\n\n"
+				+ power.tech_cost_tooltip(tag, cat)) if cost > 0 else ""
+	# o nome do próximo nível também mostra as parcelas do custo e a situação à frente do tempo
+	var rn := t.find_child("tech_research_name", true, false) as Control
+	if rn and cost > 0:
+		var ya := power.years_ahead(tag, cat)
+		rn.mouse_filter = Control.MOUSE_FILTER_PASS
+		rn.tooltip_text = power.tech_cost_tooltip(tag, cat) + "\n\n" + (Loc.clean(Loc.f("TECH_YEARS_AHEAD",
+				{"YEARS": str(ya)}, "%d anos à frente do tempo." % ya)) if ya > 0 else Loc.clean(Loc.t("TECH_NOT_AHEAD",
+				"Não está à frente do tempo nesta tecnologia.")))
 	view._txt(t, "time_value", str(int(nxt.get("year", 0))) if not nxt.is_empty() else "", \
 			Loc.s("Ano da tecnologia (pesquisar antes custa mais)", "Technology year (researching ahead of time costs more)"))
 	# instituições esperadas e construções liberadas pelo próximo nível

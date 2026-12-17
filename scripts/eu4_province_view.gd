@@ -379,7 +379,7 @@ func _income(p: Dictionary) -> float:
 	var gid: String = p.get("trade_goods", "")
 	var price := float(map.trade_goods[gid]["price"]) if map.trade_goods.has(gid) else 0.0
 	return int(p.get("base_tax", 0)) * _tax_eff(p) / 12.0 \
-			+ map.goods_produced(p) * price * (1.0 + map.building_mod(p, "local_production_efficiency")) / 12.0
+			+ (power.economy.province_production(p) if power and power.economy else map.trade_value(p) / 12.0)
 
 
 ## Aba do estado: nome da área, renda das províncias do dono nela, "No Edict" e a lista das
@@ -857,7 +857,8 @@ func show_province(id: int) -> void:
 	var gid: String = p.get("trade_goods", "")
 	var price := float(map.trade_goods[gid]["price"]) if map.trade_goods.has(gid) else 0.0
 	var tax := bt * _tax_eff(p) / 12.0 * (1.0 - aut / 100.0)
-	var prod := map.goods_produced(p) * price * (1.0 + map.building_mod(p, "local_production_efficiency")) / 12.0 * (1.0 - aut / 100.0)
+	var prod := power.economy.province_production(p) if power and power.economy and str(p.get("owner", "")) != "" \
+			else map.trade_value(p) / 12.0 * (1.0 - aut / 100.0)
 	_txt("tax_value", _num(tax))
 	_txt("production_value", _num(prod))
 	_txt("total_value", _num(tax + prod))

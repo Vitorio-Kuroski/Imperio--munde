@@ -392,6 +392,16 @@ func province_modifier(name: String) -> Dictionary:
 
 ## Bens produzidos por ano: (produção base × 0,2 + trade_goods_size das construções e modificadores)
 ## × (1 + trade_goods_size_modifier).
+## Valor comercial anual da província (wiki Production#Formula): (preço × bens produzidos + trade_value)
+## × (1 + trade_value_modifier); os dois são modificadores locais (common/event_modifiers).
+## APROXIMAÇÃO: sem os modificadores de preço por evento (change_price ainda não existe).
+func trade_value(p: Dictionary) -> float:
+	var gid: String = p.get("trade_goods", "")
+	var price := float(trade_goods[gid]["price"]) if trade_goods.has(gid) else 0.0
+	return maxf(0.0, (goods_produced(p) * price + building_mod(p, "trade_value"))
+			* (1.0 + building_mod(p, "trade_value_modifier")))
+
+
 func goods_produced(p: Dictionary) -> float:
 	return (float(p.get("base_production", float(p["development"]) / 3.0)) * 0.2 + building_mod(p, "trade_goods_size")) \
 			* maxf(0.0, 1.0 + building_mod(p, "trade_goods_size_modifier") + _leader_mod(p))

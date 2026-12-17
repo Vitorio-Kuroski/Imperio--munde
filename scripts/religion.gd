@@ -9,10 +9,17 @@ extends RefCounted
 ##    heréticos (mesmo grupo religioso) ou pagãos (outro grupo) − resistência da província
 ##    (desenvolvimento × 0,1%, do modificador estático `development` do EU4). Sem força líquida
 ##    positiva não dá para converter.
-##  - Manutenção de cada missionário (despesa "Manutenção de missionários"): 0,5 + 5% do
-##    desenvolvimento da província por mês, × a barra de missionários da aba Economia (que também
-##    reduz a força na mesma proporção).
-##  - O país pode mudar a religião do Estado para a religião da sua capital (convert_country).
+##  - Manutenção de cada missionário (wiki Religion#Missionary maintenance, NEconomy MISSIONARY_MAINTENANCE_*):
+##    0,5 × desenvolvimento (até 30) ^ (1 + autonomia × 0,75) × (1 + 0,5% por ano desde 1444) ÷ 12,
+##    × (1 + missionary_maintenance_cost) × a barra de missionários (que também reduz a força).
+##  - Força local (wiki): modificadores estáticos non_core / territory_core / territory_non_core e
+##    non_accepted_culture (−2%), o bloco `province` da religião da província (common/religions:
+##    ortodoxa −1%, muçulmanas −2%...) e os modificadores da província (religious_zeal_at_conv −100%
+##    por 30 anos depois de converter, posto ao converter; on_province_religion_converted roda).
+##  - Tolerância a hereges/pagãos até +3 (wiki; APROXIMAÇÃO: os acréscimos ao teto de ideias/reformas não
+##    existem como modificador nos arquivos e ficam de fora).
+##  - O país pode mudar a religião do Estado para a religião da sua capital (convert_country): em paz,
+##    estabilidade ≥ 0, uma vez a cada CONVERSION_COOLDOWN (120) meses; on_religion_change roda.
 ##  - IA (a cada 3 meses): manda os missionários livres para a província de outra religião onde
 ##    converte mais depressa, se o saldo cobrir a manutenção.
 
@@ -20,6 +27,9 @@ signal changed(tag: String)
 
 const COST_BASE := 0.5
 const COST_PER_DEV := 0.05
+const MAX_TOLERANCE := 3.0          # wiki Religion#Tolerance: máximo usual de hereges e pagãos
+const ZEAL_YEARS := 30              # wiki: religious_zeal_at_conv por 30 anos (regra do motor)
+var converted_at := {}             # tag -> ano×12+mês da última conversão do país
 
 var map: MapView
 var clock: GameClock
@@ -99,7 +109,8 @@ func tolerance(tag: String, rid: String) -> float:
 		var same: bool = map.religions.has(rid) and map.religions.has(own) \
 				and map.religions[rid]["group"] == map.religions[own]["group"]
 		kind = "tolerance_heretic" if same else "tolerance_heathen"
-	return _base(kind, {"tolerance_own": 3.0, "tolerance_heretic": -2.0, "tolerance_heathen": -3.0}[kind]) + power.modifier(tag, kind)
+	var v := _base(kind, {"tolerance_own": 3.0, "tolerance_heretic": -2.0, "tolerance_heathen": -3.0}[kind]) + power.modifier(tag, kind)
+	return v if kind == "tolerance_own" else minf(v, MAX_TOLERANCE)
 
 
 ## [[religião, desenvolvimento que conta, contribuição 0–1], ...] do maior para o menor.
@@ -186,8 +197,41 @@ func strength(tag: String, pid: int) -> float:
 	s += float(p["development"]) * float(map.trade_rules.get("dev_missionary_strength", -0.001))
 	s += map.building_mod(p, "local_missionary_strength")      # catedral
 	if Cultures.penalty(map, tag, str(p.get("culture", ""))) == 2:      # non_accepted_culture: −2%
-		s += float(WarExhaustion._nums(Eu4Data.merged("common/static_modifiers").get("non_accepted_culture", [])).get("local_missionary_strength", -0.02))
+		s += _static("non_accepted_culture", -0.02)
+	# núcleo e território (modificadores estáticos core/non_core/territory_core/territory_non_core)
+	var core: bool = not p.has("cores") or tag in p["cores"]
+	var terr: bool = power.states != null and not power.states.is_state(tag, str(p.get("area", "")))
+	s += _static(("territory_" if terr else "") + ("core" if core else "non_core"), 0.0 if core and not terr else -0.02)
+	s += float(_religion_province(pr).get("local_missionary_strength", 0.0))
 	return s * budget_of(tag)
+
+
+var _st_cache := {}
+
+
+func _static(block: String, default: float) -> float:
+	if not _st_cache.has(block):
+		_st_cache[block] = float(WarExhaustion._nums(Eu4Data.merged("common/static_modifiers").get(block, [])).get("local_missionary_strength", default))
+	return _st_cache[block]
+
+
+var _rel_prov := {}
+
+
+## Bloco `province` da religião em common/religions (vale nas províncias dessa religião).
+func _religion_province(rid: String) -> Dictionary:
+	if _rel_prov.has(rid):
+		return _rel_prov[rid]
+	var out := {}
+	for gv in Eu4Data.merged("common/religions").values():
+		if gv is Array:
+			for rv in gv:
+				if rv is Array and str(rv[0]) == rid and rv[1] is Array:
+					for x in rv[1]:
+						if x[0] == "province" and x[1] is Array:
+							out = WarExhaustion._nums(x[1])
+	_rel_prov[rid] = out
+	return out
 
 
 func can_convert(tag: String, pid: int) -> bool:
@@ -235,7 +279,16 @@ func months_left(tag: String, pid: int) -> int:
 
 ## Manutenção mensal de um missionário na província (já com a barra).
 func mission_cost(pid: int, tag: String) -> float:
-	return (COST_BASE + COST_PER_DEV * float(map.provinces[pid]["development"])) * budget_of(tag)
+	var p: Dictionary = map.provinces[pid]
+	var dev := minf(float(p["development"]), float(Eu4Data.define("NEconomy", "MISSIONARY_MAINTENANCE_DEVELOPMENT_CAP", 30)))
+	var aut := clampf(float(p.get("local_autonomy", 0.0)) / 100.0, 0.0, 1.0)
+	var ex := float(Eu4Data.define("NEconomy", "MISSIONARY_MAINTENANCE_AUTONOMY_BASE", 1.0)) \
+			+ aut * float(Eu4Data.define("NEconomy", "MISSIONARY_MAINTENANCE_AUTONOMY_FACTOR", 0.75))
+	var c := float(Eu4Data.define("NEconomy", "MISSIONARY_MAINTENANCE_FACTOR", 0.0)) \
+			+ float(Eu4Data.define("NEconomy", "MISSIONARY_MAINTENANCE_DEVELOPMENT_FACTOR", COST_BASE)) * pow(maxf(dev, 0.0), ex)
+	var years := maxi(0, clock.year - 1444)
+	c *= 1.0 + float(Eu4Data.define("NCountry", "ADVISOR_COST_INCREASE_PER_YEAR", 0.005)) * years
+	return c / 12.0 * maxf(0.0, 1.0 + power.modifier(tag, "missionary_maintenance_cost")) * budget_of(tag)
 
 
 ## Despesa mensal com missionários do país.
@@ -251,19 +304,36 @@ func set_budget(tag: String, v: float) -> void:
 	_changed(tag)
 
 
-## Religiões para as quais o país pode se converter: a da capital (se for outra).
+## Religiões para as quais o país pode se converter: a da capital (se for outra), em paz, estabilidade ≥ 0
+## e depois de CONVERSION_COOLDOWN meses da última conversão (wiki Religion#By direct action).
 func can_convert_country(tag: String, rid: String) -> bool:
 	var cap := int(map.countries.get(tag, {}).get("capital", 0))
 	return map.religions.has(rid) and rid != state_religion(tag) and cap > 0 and cap < map.provinces.size() \
-			and map.provinces[cap].get("religion", "") == rid
+			and map.provinces[cap].get("religion", "") == rid and why_not_convert_country(tag) == ""
+
+
+func why_not_convert_country(tag: String) -> String:
+	if economy and economy.war and economy.war.at_war(tag):
+		return Loc.s("Só em paz.", "Only at peace.")
+	if power.stability and power.stability.value.get(tag, 0) < 0:
+		return Loc.s("Precisa de estabilidade 0 ou mais.", "Needs stability of 0 or more.")
+	if converted_at.has(tag):
+		var left := int(converted_at[tag]) + int(Eu4Data.define("NCountry", "CONVERSION_COOLDOWN", 120)) \
+				- (clock.year * 12 + clock.month)
+		if left > 0:
+			return Loc.s("Converteu há pouco: faltam %d meses.", "Converted recently: %d months left.") % left
+	return ""
 
 
 func convert_country(tag: String, rid: String) -> bool:
 	if not can_convert_country(tag, rid):
 		return false
 	map.countries[tag]["religion"] = rid
+	converted_at[tag] = clock.year * 12 + clock.month
 	if power.prestige:            # wiki Prestige: −100 por mudar de religião
 		power.prestige.add(tag, -100.0)
+	if power.effects and power.effects.events:
+		power.effects.events.on_action("on_religion_change", tag)
 	# missões em províncias que já são da nova religião acabam
 	for pid in missions.get(tag, {}).keys():
 		if map.provinces[pid].get("religion", "") == rid:
@@ -295,9 +365,20 @@ func _on_month() -> void:
 			if ms[pid] >= 100.0:
 				ms.erase(pid)
 				map.set_religion_of(pid, state_religion(tag))
+				_after_conversion(tag, pid)
 	if clock.month % 3 == 1:          # a IA escolhe missões a cada 3 meses (percorre todas as províncias)
 		_ai()
 	changed.emit(power.player)
+
+
+## Província convertida por missionário: religious_zeal_at_conv por ZEAL_YEARS anos e o gatilho do EU4.
+func _after_conversion(tag: String, pid: int) -> void:
+	if power.effects == null:
+		return
+	power.effects.run_province([["add_province_modifier", [["name", "religious_zeal_at_conv"],
+			["duration", ZEAL_YEARS * 365]]]], pid, tag)
+	if power.effects.events:
+		power.effects.events.on_action("on_province_religion_converted", tag, pid)
 
 
 ## IA: missionários livres vão para a província de outra religião que converte mais depressa.
