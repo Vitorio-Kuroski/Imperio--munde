@@ -303,6 +303,21 @@ func _cond(k: String, v: Variant, scope: Dictionary, root: String, from: String)
 			return papacy != null and papacy.curia_treasury >= float(str(v))
 		"land_maintenance":                # barra de manutenção do exército (0–1)
 			return army != null and army.budget_of(tag) >= float(str(v)) - 0.0001
+		"has_cardinal":                    # província com cardeal
+			return (papacy != null and pid >= 0 and papacy.cardinals.has(pid)) == _yes(v)
+		"is_reformation_center":
+			return (papacy != null and pid >= 0 and papacy.centers.has(pid)) == _yes(v)
+		"is_council_enabled":
+			return (papacy != null and papacy.council_active) == _yes(v)
+		"council_position":
+			return papacy != null and papacy.council_active and str(papacy.council_pos.get(tag, "neutral")) == str(v)
+		"religion_years":                  # { religião = anos }: liberada há pelo menos N anos
+			if not (v is Array) or papacy == null:
+				return null
+			for x in v:
+				if papacy.religion_years(str(x[0])) < int(float(str(x[1]))):
+					return false
+			return true
 		"is_papal_controller":
 			return (papacy != null and papacy.controller == tag) == _yes(v)
 		"papal_influence":
@@ -360,6 +375,27 @@ func _cond(k: String, v: Variant, scope: Dictionary, root: String, from: String)
 				if r == null:
 					res = null
 			return res
+		"any_province":                    # todas as províncias do mundo (com "area = PREV", só as da área da província atual)
+			if not (v is Array):
+				return null
+			var blk: Array = v
+			var only_area := ""
+			if pid >= 0:
+				for x in v:
+					if x is Array and str(x[0]) == "area" and str(x[1]).to_upper() == "PREV":
+						only_area = str(map.provinces[pid].get("area", ""))
+						blk = (v as Array).filter(func(y): return not (y is Array and str(y[0]) == "area" and str(y[1]).to_upper() == "PREV"))
+						break
+			var resp: Variant = false
+			for p in map.provinces:
+				if p["sea"] or (only_area != "" and str(p.get("area", "")) != only_area):
+					continue
+				var r: Variant = _test(blk, {"pid": int(p["id"])}, root, from)
+				if r == true:
+					return true
+				if r == null:
+					resp = null
+			return resp
 		"any_friendly_coast_border_province", "any_trade_node_member_province":
 			# common/institutions: vizinhas por terra ou a uma zona de mar de distância, do mesmo dono ou de país
 			# com opinião positiva (`Institutions.coast_border`); ou as províncias do mesmo nó de comércio
@@ -705,7 +741,7 @@ func _country_cond(k: String, v: Variant, tag: String, root: String, from: Strin
 		"ruler_has_personality", "ruler_has_personality_ancestor", "heir_has_personality", "consort_has_personality", "heir_has_personality_ancestor", "consort_has_personality_ancestor", "faction_in_power", "has_faction", "has_adopted_cult", "has_personal_deity", "has_states_general_mechanic", "has_government_mechanic", "has_consort_flag", "has_heir_flag", "has_ruler_flag", "government_power_frozen", "has_government_power", "primitives", "uses_piety", "uses_doom", "uses_authority", "uses_isolationism", "uses_karma", "uses_church_aspects", "uses_fervor", "uses_patriarch_authority", "uses_harmony", "uses_syncretic_faiths", "has_unlocked_cult", "has_active_debate", "has_seat_in_parliament":
 			return false
 		"has_monsoon", "holy_order", "is_federation_leader", "is_federation_nation", "has_church_aspect", "current_icon", "has_estate_led_regency", "estate_led_regency_influence", "has_great_project", "has_trade_company_investment_in_area", "is_owned_by_trade_company", "any_hired_mercenary_company":
-			return false
+			return v is String and str(v) == "no"      # mecânica que não existe: só "= no" vale
 		"innovativeness", "num_federation_advancements", "num_of_colonies", "num_of_streltsy", "num_of_colonists":
 			return s.is_valid_float() and 0.0 >= float(s)
 		"development_of_overlord_fraction":        # desenvolvimento do súdito ÷ o do suserano
@@ -1308,8 +1344,8 @@ func _prov_cond(k: String, v: Variant, pid: int, root: String, from: String) -> 
 			if trade == null or pid >= trade.prov_power.size():
 				return null
 			return float(trade.prov_power[pid]) >= float(s)
-		"has_monsoon", "is_owned_by_trade_company", "has_trade_company_investment_in_area", "holy_order", "has_great_project", "has_seat_in_parliament", "has_cardinal", "expelling_minorities", "is_in_trade_league":
-			return false
+		"has_monsoon", "is_owned_by_trade_company", "has_trade_company_investment_in_area", "holy_order", "has_great_project", "has_seat_in_parliament", "expelling_minorities", "is_in_trade_league":
+			return v is String and str(v) == "no"      # mecânica que não existe: só "= no" vale
 		"trade_share":                    # { country = X share = N }: parte de X (%) no poder do nó da província
 			if not (v is Array) or trade == null:
 				return null
@@ -1438,6 +1474,8 @@ func _prov_cond(k: String, v: Variant, pid: int, root: String, from: String) -> 
 			return s.is_valid_float() and float(p.get(k, 0)) >= float(s)
 		"province_id":
 			return s.is_valid_int() and int(s) == pid
+		"has_climate":                     # map/climate.txt (Army.climate_of)
+			return army != null and pid >= 0 and str(v) in army.climate_of(pid)
 		"has_terrain":
 			return str(map.terrains.get(p.get("terrain", ""), {}).get("eu4", "")) == s
 		"fort_level":
@@ -1572,7 +1610,11 @@ func _advisor_type(k: String) -> bool:
 	return false
 
 
+## Religião liberada: por evento (enable_religion) ou pela `date` de common/religions já passada no INÍCIO da
+## partida (wiki: o protestantismo só existe em partidas depois de 1517 ou depois do evento da Reforma).
 func _religion_enabled(rid: String) -> bool:
+	if papacy and papacy.enabled_rel.has(rid):
+		return true
 	for gv in Eu4Data.merged("common/religions").values():
 		if not (gv is Array):
 			continue
@@ -1581,7 +1623,7 @@ func _religion_enabled(rid: String) -> bool:
 				for x in rv[1]:
 					if x[0] == "date" and power != null and power.clock != null:
 						var d := str(x[1]).split(".")
-						var today := power.clock.year * 10000 + power.clock.month * 100 + power.clock.day
+						var today := 14441111                # início da partida (11/11/1444)
 						return today >= int(d[0]) * 10000 + (int(d[1]) if d.size() > 1 else 1) * 100 + (int(d[2]) if d.size() > 2 else 1)
 				return true
 	return true

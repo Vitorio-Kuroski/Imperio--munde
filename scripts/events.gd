@@ -30,6 +30,7 @@ var cbs: CasusBelli
 var effects: Eu4Effects
 var player := ""
 var fired_once := {}                  # id -> true (fire_only_once)
+var _mtth_major := []                 # eventos de país "major" com MTTH: valem para a IA também (Reforma, Concílio...)
 var pending := []                     # [{id, tag, pid, from, day}] eventos mandados com atraso
 var waiting := []                     # eventos do jogador esperando resposta (o primeiro está na janela)
 var history := {}                     # "id|tag" -> dia em que aconteceu (para condições had_event)
@@ -88,6 +89,8 @@ func load_events() -> void:
 			_events[id] = e
 			if str(e.get("is_triggered_only", "no")) != "yes" and e.get("mean_time_to_happen") is Array:
 				(_mtth_country if e["kind"] == "country" else _mtth_province).append(id)
+				if e["kind"] == "country" and str(e.get("major", "no")) == "yes":
+					_mtth_major.append(id)
 	for f in Eu4Data.folder("common/on_actions").values():
 		for kv in f:
 			if not (kv[1] is Array):
@@ -331,13 +334,61 @@ func _on_day() -> void:
 	# MTTH do país do jogador: um terço dos eventos a cada dia do rodízio de 20 dias (cada evento a cada 20)
 	# (um evento por vez, pela fila do relógio: não para a tela)
 	var slot := d % _offset
-	clock.steps([_day_country.bind(slot), _day_provinces.bind(slot)])
+	clock.steps([_day_country.bind(slot), _day_provinces.bind(slot), _day_major.bind(slot)])
 	# pulsos: o país do jogador no seu dia do ano
 	if _day_of_year() == absi(hash(player + "pulse")) % 365 + 1:
 		for name in _pulses:
 			var every: int = PULSES[name]
 			if (clock.year - 1444) % every == absi(hash(name + player)) % every:
 				clock.steps([_pulse.bind(name, player)])
+
+
+## Eventos "major" por MTTH para a IA (APROXIMAÇÃO: a IA não recebe os outros eventos por MTTH, por desempenho; os
+## "major" — a Reforma, o Concílio de Trento, as grandes viradas — mudam o mundo todo). Cada país uma vez por ano,
+## no seu dia, com a chance do MTTH para 365 dias (o tempo esperado é o mesmo do rodízio de 20 dias — APROXIMAÇÃO);
+## os que não têm `tag = X` no alto do gatilho (valem para qualquer país: preços, mercenários...) só a cada
+## MAJOR_GENERIC_YEARS, com a chance desse intervalo (desempenho; ~1 s/mês com todos por ano). Candidatos filtrados
+## só pelas condições baratas do alto do gatilho (tag, religião, governo...).
+const MAJOR_GENERIC_YEARS := 5
+func _day_major(_slot: int) -> void:
+	if _mtth_major.is_empty():
+		return
+	var doy := _day_of_year()
+	var todo := []
+	for t in map.countries:
+		if t != player and absi(hash(t + "major")) % 365 + 1 == doy and map.owns_any(t):
+			todo.append(t)
+	clock.each(todo, func(t):
+		if not map.owns_any(t):
+			return
+		var generic_turn := (clock.year + absi(hash(t))) % MAJOR_GENERIC_YEARS == 0
+		for id in _mtth_major:
+			var trig: Variant = event(id).get("trigger")
+			var tagged := _has_tag(trig)
+			if not tagged and not generic_turn:
+				continue
+			if _cheap_only(trig, t) and can_fire(id, t, -1):
+				var chance := 1.0 - pow(0.5, 365.0 * (1 if tagged else MAJOR_GENERIC_YEARS) / mtth_days(id, t, -1))
+				if _rng.randf() < chance:
+					fire(id, t, -1))
+
+
+func _has_tag(trig: Variant) -> bool:
+	if trig is Array:
+		for x in trig:
+			if str(x[0]) == "tag" and not (x[1] is Array):
+				return true
+	return false
+
+
+## Só as condições baratas (CHEAP) do alto do gatilho; as outras ficam para o can_fire.
+func _cheap_only(trig: Variant, tag: String) -> bool:
+	if not (trig is Array):
+		return true
+	for x in trig:
+		if str(x[0]) in CHEAP and not (x[1] is Array) and cbs.check([x], tag, "") == false:
+			return false
+	return true
 
 
 func _day_country(slot: int) -> void:

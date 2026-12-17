@@ -13,15 +13,23 @@ extends Control
 ##    pick_golden_bull_button que abre golden_bulls_window (bull_list de golden_bull_entry, custo do tesouro).
 ##  - Cardeais ativos (active_cardinal_list de cardinal_window: escudo, cardeais, influência, investido, chance),
 ##    ordenados pelos botões sort_*.
-## O Concílio de Trento (passo 4) fica escondido. Fundo: papacy_top_emperor_bg/papacy_bottom_bg (a versão com
-## o tesouro da cúria, como o print).
+## Fundo: papacy_top_emperor_bg + papacy_bottom_bg sem concílio (como o print do usuário); com o Concílio de Trento
+## aberto papacy_bottom_emperor_bg, council_of_trent_window e a lista active_cardinal_list_with_council; depois dele
+## papacy_bottom_emperor_finished_bg, council_of_trent_finished_window e active_cardinal_list_with_finished_council.
+##  - Concílio: harsh_button/concilatory_button escolhem a posição (países com cardeal), harsh/concilatory_cardinals
+##    = cardeais de cada lado, harsh_list/concilatory_list com os escudos (council_support_window na grade de
+##    council_of_trent_side_list), harsh_concessions/concilatory_concessions com council_concession_left/right (ícone
+##    GFX_<n>_concession_<lado>, brilho `selected` na escolhida; clicar = o controlador decide a concessão);
+##    terminado, picked_concessions com council_concession_picked.
 
 signal country_requested(tag: String)
 signal message(text: String)
 
-const HIDE := ["papacy_top_bg", "papacy_bottom_emperor_bg", "papacy_bottom_emperor_finished_bg", "council_of_trent_window",
-		"council_of_trent_finished_window", "active_cardinal_list_with_council", "active_cardinal_list_with_finished_council",
-		"TableHeaderText", "diplomatic_actions_icon"]
+const HIDE := ["papacy_top_bg", "TableHeaderText", "diplomatic_actions_icon"]
+## Partes que mudam com o Concílio de Trento: [sem concílio, aberto, terminado].
+const COUNCIL_PARTS := [["papacy_bottom_bg", "active_cardinal_list"],
+		["papacy_bottom_emperor_bg", "council_of_trent_window", "active_cardinal_list_with_council"],
+		["papacy_bottom_emperor_finished_bg", "council_of_trent_finished_window", "active_cardinal_list_with_finished_council"]]
 
 var gui: Eu4Gui
 var map: MapView
@@ -61,6 +69,8 @@ func setup(g: Eu4Gui, m: MapView, p: Papacy) -> bool:
 	_btn("buy_indulgence_button", func(): _do(papacy.why_not_indulgence(player), func(): papacy.buy_indulgence(player)))
 	_btn("appoint_cardinal_button", func(): _do(papacy.why_not_appoint(player), func(): papacy.appoint_cardinal(player)))
 	_btn("ecumenical_council_button", func(): _do(papacy.why_not_council(player), func(): papacy.call_council(player)))
+	_btn("harsh_button", func(): _do(papacy.why_not_position(player, "harsh"), func(): papacy.set_position(player, "harsh")))
+	_btn("concilatory_button", func(): _do(papacy.why_not_position(player, "concilatory"), func(): papacy.set_position(player, "concilatory")))
 	_btn("pick_golden_bull_button", func():
 		if _bulls:
 			_bulls.visible = not _bulls.visible
@@ -220,7 +230,14 @@ func refresh() -> void:
 	_shield(_n("crusade_target_shield"), papacy.crusade_target)
 	_fill_actions()
 	_fill_bull()
-	_fill_cardinals()
+	var stage := 1 if papacy.council_active else (2 if papacy.council_finished else 0)
+	for i in COUNCIL_PARTS.size():
+		for n in COUNCIL_PARTS[i]:
+			var c := _n(n)
+			if c:
+				c.visible = i == stage
+	_fill_council(stage)
+	_fill_cardinals(COUNCIL_PARTS[stage][COUNCIL_PARTS[stage].size() - 1])
 
 
 func _tip_btn(n: String, why: String, tip: String) -> void:
@@ -311,7 +328,93 @@ func _bull_tip(id: String) -> String:
 	return Loc.t(id, id) + ("\n" + str(fmt_mods.call(m)) if fmt_mods.is_valid() and not m.is_empty() else "")
 
 
-func _fill_cardinals() -> void:
+func _fill_council(stage: int) -> void:
+	if stage == 0:
+		return
+	var win := _n("council_of_trent_window" if stage == 1 else "council_of_trent_finished_window")
+	if win == null:
+		return
+	_txt(win, "council_title", Loc.t("COUNCIL_OF_TRENT", "Concílio de Trento"))
+	if stage == 2:
+		# picked_concessions é horizontal no .gui (horizontal = 1): os itens lado a lado, espaço 2
+		var lst := win.find_child("picked_concessions", true, false) as Control
+		if lst == null:
+			return
+		gui.fill_list(lst, "", 0)
+		var x := 0.0
+		for c in papacy.concessions:
+			var row := gui.build("council_concession_picked")
+			if row == null:
+				break
+			row.set_anchors_preset(Control.PRESET_TOP_LEFT)
+			row.position = lst.position + Vector2(x, 0)
+			win.add_child(row)
+			_dyn.append(row)
+			_concession_icon(row, str(c), str(papacy.concessions[c]))
+			x += maxf(row.size.x, row.custom_minimum_size.x) + 2.0
+		return
+	for side in ["harsh", "concilatory"]:
+		_txt(win, side + "_title", Loc.t("PAPACY_HARSH" if side == "harsh" else "PAPACY_CONCILATORY", side))
+		_txt(win, side + "_cardinals", str(papacy.side_cardinals(side)))
+		var b := win.find_child(side + "_button", true, false) as BaseButton
+		if b:
+			var why := papacy.why_not_position(player, side)
+			Eu4Gui.set_enabled(b, why == "")
+			var mods: Dictionary = papacy._positions.get(side, {})
+			b.tooltip_text = Loc.t("PAPACY_HARSH" if side == "harsh" else "PAPACY_CONCILATORY", side) \
+					+ ("\n" + str(fmt_mods.call(mods)) if fmt_mods.is_valid() else "") + ("" if why == "" else "\n" + why)
+		# escudos dos países do lado
+		var holder := win.find_child(side + "_list", true, false) as Control
+		if holder:
+			var tags := []
+			for t in papacy.council_pos:
+				if papacy.council_pos[t] == side and map.owns_any(t):
+					tags.append(t)
+			for i in tags.size():
+				var c := gui.build("council_support_window")
+				if c == null:
+					break
+				c.set_anchors_preset(Control.PRESET_TOP_LEFT)
+				c.position = holder.position + Vector2((i % 4) * 34, (i / 4) * 34)
+				win.add_child(c)
+				_dyn.append(c)
+				_shield(c.find_child("shield", true, false) as Control, tags[i])
+		# concessões
+		var cl := win.find_child(side + "_concessions", true, false) as Control
+		var order := papacy.concession_order()
+		var rows := gui.fill_list(cl, "council_concession_left" if side == "harsh" else "council_concession_right", order.size()) if cl else []
+		for i in rows.size():
+			var c: String = order[i]
+			_concession_icon(rows[i], c, side)
+			var sel := rows[i].find_child("selected", true, false) as Control
+			if sel:
+				sel.visible = str(papacy.concessions.get(c, "")) == side
+			var ab := rows[i].find_child("action_button", true, false) as BaseButton
+			if ab:
+				var why := papacy.why_not_concession(player, c, side)
+				var mods := papacy.concession_mods(c, side)
+				ab.tooltip_text = Loc.t(c, c) + "\n" + Loc.s("Custo: %d do tesouro da cúria", "Cost: %d from the Curia treasury") \
+						% roundi(papacy.concession_cost(side)) + ("\n" + str(fmt_mods.call(mods)) if fmt_mods.is_valid() else "") \
+						+ ("" if why == "" else "\n" + why)
+				var cc := c
+				var sd: String = side
+				ab.pressed.connect(func(): _do(papacy.why_not_concession(player, cc, sd), func(): papacy.pick_concession(player, cc, sd)))
+
+
+func _concession_icon(row: Control, c: String, side: String) -> void:
+	var spr := "GFX_%s_%s" % [c, side]
+	var ab := row.find_child("action_button", true, false)
+	if ab is Eu4Gui.Button2:
+		(ab as Eu4Gui.Button2).sprite = spr
+		(ab as Eu4Gui.Button2).set_frame(0)
+	var si := row.find_child("selected_icon", true, false)
+	if si is Eu4Gui.Icon:
+		(si as Eu4Gui.Icon).set_sprite(gui, spr)
+	elif si:
+		(si as Control).hide()
+
+
+func _fill_cardinals(list_name := "active_cardinal_list") -> void:
 	_txt(_root, "active_label", Loc.t("PAPACY_ACTIVE_CARDINALS", "Cardeais ativos"))
 	var tags := []
 	for pid in papacy.cardinals:
@@ -333,7 +436,7 @@ func _fill_cardinals() -> void:
 				return -float(tags.find(t))
 		return papacy.chance(t) * 1000.0 + papacy.invested_of(t)
 	tags.sort_custom(func(a, b): return keyf.call(a) > keyf.call(b))
-	var lst := _n("active_cardinal_list")
+	var lst := _n(list_name)
 	if lst == null:
 		return
 	var rows := gui.fill_list(lst, "cardinal_window", tags.size())

@@ -22,7 +22,8 @@ const SYSTEMS := ["power", "economy", "advisors", "institutions", "trade", "reli
 		"policies", "build_ai", "diplo_ai", "declare_ai", "country_maker", "effects", "peace", "diplomacy", "hre",
 		"diplo", "events", "navy", "mind", "states", "unions", "devastation", "trust", "favors", "interests", "access", "econ_diplo", "great_powers", "defender", "papacy"]
 ## Variáveis grandes que são só dados lidos dos arquivos do EU4 (refeitas ao carregar): fora do arquivo.
-const SKIP := {"events": ["_events", "_mtth_country", "_mtth_province", "_pulses"],
+const SKIP := {"events": ["_events", "_mtth_country", "_mtth_province", "_pulses", "_mtth_major"],
+		"papacy": ["_actions", "_bulls", "_positions", "_concession_defs", "_concession_order", "_tm", "_statics", "_eff_cache"],
 		"institutions": ["_defs", "_border", "_node_members"]}
 ## Variáveis do mapa salvas.
 const MAP_VARS := ["provinces", "countries", "country_index", "emperor", "celestial_emperor", "owner_version"]

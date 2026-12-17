@@ -3,7 +3,22 @@ extends RefCounted
 ## Papado (wiki Papacy e Christian denominations#Catholic; bloco `papacy` da religião católica em
 ## common/religions, NReligion do defines.lua). Feito em passos — 1 influência papal, cardeais, controlador
 ## e ações com influência (FEITO); 2 tesouro da cúria, bulas de ouro, excomunhão e cruzada (FEITO); 3 a tela
-## papacy.gui; 4 desejo de reforma e Concílio de Trento.
+## papacy.gui (FEITO); 4 desejo de reforma, Reforma e Concílio de Trento (FEITO).
+## Passo 4 (wiki Christian denominations, Religion#Centers of reformation, Papacy#Council of Trent; NReligion):
+##  - A Reforma vem dos eventos do EU4 ("major", que a IA também recebe por MTTH — Events): o 2001 com 100% de desejo de
+##    reforma; os efeitos enable_religion (religião liberada; `enabled_rel`, ano em `religion_years`) e add_reform_center.
+##  - Centros de reforma (`centers[pid]` = religião): no máximo MAX_CHRISTIAN_RELIGIOUS_CENTERS (3) por religião; cada um
+##    converte uma província por vez do mesmo grupo religioso, de outra religião, sem religious_zeal_at_conv, a até
+##    MAX_RELIGIOUS_CENTER_SPREAD_DISTANCE (150) px, a mais perto (APROXIMAÇÃO: o motor pesa autonomia e desenvolvimento
+##    por RELIGIOUS_CONVERSION_*_WEIGHT); força = 2% básico + 5% (a wiki: "5% extra conversion strength") − 0,1% por
+##    desenvolvimento (APROXIMAÇÃO), por mês; ao converter religious_zeal_at_conv por CONVERSION_ZEAL_DURATION dias e
+##    on_province_religion_converted; param na era do absolutismo; somem se a província muda de religião.
+##  - Concílio de Trento: enable_council (evento flavor_pap.7) abre, finish_council (flavor_pap.21) fecha. Posições
+##    (`council_pos`): países com cardeal escolhem harsh/concilatory (uma vez — APROXIMAÇÃO: o EU4 deixa trocar com
+##    governante novo), os outros ficam neutral; o modificador da posição (bloco harsh/neutral/concilatory do `papacy`)
+##    vale enquanto o concílio está aberto. Concessões (`concessions`): o controlador escolhe um lado em cada uma das 4,
+##    custo COUNCIL_BASE_COST (1000) + COUNCIL_CARDINAL_SPREAD (500) × (parte dos cardeais do outro lado − do mesmo),
+##    do tesouro da cúria (APROXIMAÇÃO da fórmula); o modificador vale para todos da religião para sempre.
 ##  - Religião com papado: a que tem o bloco `papacy` (católica); `papal_tag` (PAP) é o Estado Papal.
 ##  - Cardeais (`cardinals[pid]`, o dono da província controla): no máximo MAX_CARDINALS (49) e
 ##    MAX_CARDINALS_PER_COUNTRY (7) por país; província da religião, de dono da religião, com desenvolvimento
@@ -74,6 +89,16 @@ var indulgence_until := {}          # tag -> ano×12+mês
 var heresy_mult := 1.0              # investigar heresia: o desejo de reforma sobe 50% mais rápido
 var appointed_at := {}              # Estado Papal -> ano do último cardeal leal
 var _bulls := {}                    # id -> {modifier, trigger, mechanics, ai}
+var enabled_rel := {}               # religião liberada por evento -> ano
+var centers := {}                   # pid -> religião do centro de reforma
+var center_work := {}               # pid do centro -> [pid alvo, progresso 0..1]
+var council_active := false
+var council_finished := false
+var council_pos := {}               # tag -> "harsh" / "concilatory"
+var concessions := {}               # concessão -> "harsh" / "concilatory"
+var _positions := {}                # harsh/neutral/concilatory -> modificadores
+var _concession_defs := {}          # concessão -> {harsh, concilatory}
+var _concession_order := []
 var _eff_cache := {}
 var _eff_day := -1
 
@@ -116,6 +141,16 @@ func setup(m: MapView, c: GameClock, pw: MonarchPower, r: Religion, cb: CasusBel
 								papal_tag = str(y[1])
 							"election_cost":
 								election_cost = float(y[1])
+							"harsh", "neutral", "concilatory":
+								_positions[str(y[0])] = WarExhaustion._nums(y[1])
+							"concessions":
+								for z in y[1]:
+									if z[1] is Array:
+										var cd := {}
+										for w in z[1]:
+											cd[str(w[0])] = WarExhaustion._nums(w[1])
+										_concession_defs[str(z[0])] = cd
+										_concession_order.append(str(z[0]))
 							_:
 								if y[1] is Array:
 									for z in y[1]:
@@ -241,6 +276,10 @@ func effects_of(tag: String) -> Dictionary:
 			add.call(_bulls[active_bull]["modifier"])
 		if int(indulgence_until.get(tag, 0)) > clock.year * 12 + clock.month:
 			add.call(_static("bought_indulgence"))
+		if council_active:
+			add.call(_positions.get(council_pos.get(tag, "neutral"), {}))
+		for c in concessions:
+			add.call(_concession_defs.get(c, {}).get(concessions[c], {}))
 		for tm in ["excommunication", "crusader"]:
 			var t := _triggered(tm)
 			if not t.is_empty() and cbs.check(t["potential"], tag, "") == true and cbs.check(t["trigger"], tag, "") == true:
@@ -734,6 +773,7 @@ func _on_month() -> void:
 	if not enabled():
 		return
 	_check_cardinals()
+	_spread_centers()
 	if crusade_target != "" and (clock.year >= crusade_until or not map.owns_any(crusade_target)):
 		crusade_target = ""
 		_invalidate_all()
@@ -768,6 +808,7 @@ func _on_year() -> void:
 
 
 func _ai(tag: String) -> void:
+	_ai_council(tag)
 	if tag == papal_tag:
 		return
 	if why_not_invest(tag) == "" and influence_of(tag) >= invest_cost(tag) + 50.0:
@@ -818,3 +859,189 @@ func _ai_weight(tag: String, block: Array) -> float:
 			if cbs.check(cond, tag, "") == true:
 				f *= mf
 	return f
+
+
+# ------------------------------------------------------------------ Reforma e centros de reforma
+func enable_religion(r: String) -> void:
+	if not enabled_rel.has(r):
+		enabled_rel[r] = clock.year
+		changed.emit()
+
+
+func religion_years(r: String) -> int:
+	return clock.year - int(enabled_rel[r]) if enabled_rel.has(r) else -1
+
+
+func add_center(pid: int, r: String) -> void:
+	var n := 0
+	for c in centers:
+		if centers[c] == r:
+			n += 1
+	if n >= int(_d("MAX_CHRISTIAN_RELIGIOUS_CENTERS", 3)) or centers.has(pid):
+		return
+	centers[pid] = r
+	changed.emit()
+
+
+func _spread_centers() -> void:
+	if centers.is_empty():
+		return
+	var age := cbs._current_age()
+	if age == "age_of_absolutism" or age == "age_of_revolutions":
+		return
+	for c in centers.keys():
+		var r: String = centers[c]
+		if str(map.provinces[int(c)].get("religion", "")) != r:      # o centro foi convertido: some
+			centers.erase(c)
+			center_work.erase(c)
+			continue
+		var w: Array = center_work.get(c, [-1, 0.0])
+		if w[0] < 0 or not _center_can(int(w[0]), r):
+			w = [_center_pick(int(c), r), 0.0]
+		if int(w[0]) < 0:
+			center_work.erase(c)
+			continue
+		var p: Dictionary = map.provinces[int(w[0])]
+		var st := 0.02 + 0.05 - float(p["development"]) * 0.001 + map.building_mod(p, "local_missionary_strength")
+		w[1] = float(w[1]) + maxf(0.0, st)
+		if float(w[1]) >= 1.0:
+			map.set_religion_of(int(w[0]), r)
+			if effects:
+				effects.run_province([["add_province_modifier", [["name", "religious_zeal_at_conv"],
+						["duration", int(_d("CONVERSION_ZEAL_DURATION", 10950))]]]], int(w[0]), str(p["owner"]))
+				if effects.events and str(p["owner"]) != "":
+					effects.events.on_action("on_province_religion_converted", str(p["owner"]), int(w[0]))
+			w = [-1, 0.0]
+		center_work[c] = w
+
+
+func _center_can(pid: int, r: String) -> bool:
+	var p: Dictionary = map.provinces[pid]
+	var pr := str(p.get("religion", ""))
+	return not p["sea"] and pr != r and pr != "" and map.religions.get(pr, {}).get("group", "") == map.religions.get(r, {}).get("group", "?") \
+			and not ("religious_zeal_at_conv" in p.get("modifiers", []))
+
+
+func _center_pick(c: int, r: String) -> int:
+	var best := -1
+	var bd := float(_d("MAX_RELIGIOUS_CENTER_SPREAD_DISTANCE", 150.0))
+	var cc := map.province_center(c)
+	for p in map.provinces:
+		var pid := int(p["id"])
+		if not _center_can(pid, r):
+			continue
+		var d := map.wrap_distance(cc, map.province_center(pid))
+		if d <= bd:
+			bd = d
+			best = pid
+	return best
+
+
+# ------------------------------------------------------------------ Concílio de Trento
+func has_cardinal_country(tag: String) -> bool:
+	return cardinals_of(tag) > 0
+
+
+func why_not_position(tag: String, side: String) -> String:
+	if not council_active:
+		return Loc.s("O Concílio de Trento não está aberto.", "The Council of Trent is not in session.")
+	if not is_catholic(tag) or not has_cardinal_country(tag):
+		return Loc.s("Só países com cardeal escolhem uma posição.", "Only countries with a cardinal pick a position.")
+	if council_pos.has(tag):
+		return Loc.s("Já escolhemos a posição.", "We already picked a position.")
+	if not (side in ["harsh", "concilatory"]):
+		return "?"
+	return ""
+
+
+func set_position(tag: String, side: String) -> bool:
+	if why_not_position(tag, side) != "":
+		return false
+	council_pos[tag] = side
+	_invalidate_all()
+	changed.emit()
+	return true
+
+
+## Cardeais de cada lado (os do país vão com a posição dele).
+func side_cardinals(side: String) -> int:
+	var n := 0
+	for pid in cardinals:
+		if council_pos.get(map.provinces[int(pid)]["owner"], "neutral") == side:
+			n += 1
+	return n
+
+
+func concession_cost(side: String) -> float:
+	var other := "concilatory" if side == "harsh" else "harsh"
+	var tot := maxf(1.0, float(cardinals.size()))
+	var c := _d("COUNCIL_BASE_COST", 1000.0) + _d("COUNCIL_CARDINAL_SPREAD", 500.0) * (side_cardinals(other) - side_cardinals(side)) / tot
+	return clampf(c, 500.0, 2000.0) * powers_cost(controller)
+
+
+func concession_order() -> Array:
+	return _concession_order
+
+
+func concession_mods(c: String, side: String) -> Dictionary:
+	return _concession_defs.get(c, {}).get(side, {})
+
+
+func why_not_concession(tag: String, c: String, side: String) -> String:
+	if not council_active:
+		return Loc.s("O Concílio de Trento não está aberto.", "The Council of Trent is not in session.")
+	if tag != controller:
+		return Loc.s("Só o controlador da cúria.", "Only the Curia controller.")
+	if concessions.has(c):
+		return Loc.s("Esta concessão já foi decidida.", "This concession was already decided.")
+	if curia_treasury < concession_cost(side):
+		return Loc.s("O tesouro da cúria precisa de %d ducados.", "The Curia treasury needs %d ducats.") % roundi(concession_cost(side))
+	return ""
+
+
+func pick_concession(tag: String, c: String, side: String) -> bool:
+	if why_not_concession(tag, c, side) != "":
+		return false
+	curia_treasury -= concession_cost(side)
+	concessions[c] = side
+	_invalidate_all()
+	changed.emit()
+	return true
+
+
+func enable_council() -> void:
+	if council_active or council_finished:
+		return
+	council_active = true
+	_invalidate_all()
+	changed.emit()
+
+
+func finish_council() -> void:
+	if not council_active:
+		return
+	council_active = false
+	council_finished = true
+	_invalidate_all()
+	changed.emit()
+
+
+## IA no concílio: escolhe a posição pelo grupo religioso dos vizinhos (com hereges perto, harsh — APROXIMAÇÃO) e o
+## controlador decide as concessões do lado com mais cardeais quando o tesouro paga.
+func _ai_council(tag: String) -> void:
+	if not council_active:
+		return
+	if why_not_position(tag, "harsh") == "":
+		var heretic := false
+		for n in cbs._neighbors(tag):
+			if religion.state_religion(n) != rid and map.religions.get(religion.state_religion(n), {}).get("group", "") \
+					== map.religions.get(rid, {}).get("group", "?"):
+				heretic = true
+				break
+		set_position(tag, "harsh" if heretic else "concilatory")
+	if tag == controller:
+		var side := "harsh" if side_cardinals("harsh") >= side_cardinals("concilatory") else "concilatory"
+		for c in _concession_order:
+			if why_not_concession(tag, c, side) == "":
+				pick_concession(tag, c, side)
+				break

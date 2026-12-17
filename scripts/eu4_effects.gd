@@ -528,6 +528,15 @@ func _country_effect(k: String, v: Variant, tag: String, scope: Dictionary, prev
 		"add_papal_influence":
 			if papacy:
 				papacy.add_influence(tag, n)
+		"enable_religion":
+			if papacy:
+				papacy.enable_religion(str(v))
+		"enable_council":
+			if papacy and str(v) == "yes":
+				papacy.enable_council()
+		"finish_council":
+			if papacy and str(v) == "yes":
+				papacy.finish_council()
 		"add_curia_treasury":
 			if papacy:
 				papacy.curia_treasury = maxf(0.0, papacy.curia_treasury + n)
@@ -716,6 +725,9 @@ func _province_effect(k: String, v: Variant, pid: int, scope: Dictionary, prev: 
 	var p: Dictionary = map.provinces[pid]
 	var n := _num(v)
 	match k:
+		"add_reform_center":              # centro de reforma da religião na província
+			if papacy:
+				papacy.add_center(pid, str(v))
 		"set_province_flag":
 			if not province_flags.has(pid):
 				province_flags[pid] = {}
