@@ -14,9 +14,10 @@ const HIDE := ["secondary_religion_banner", "secondary_religion_name", "secondar
 		"catholic_specific_window", "protestant_specific_window", "jewish_specific_window", "anglican_specific_window",
 		"fervor_specific_window", "show_subjects", "show_subjects_title", "automatic_missionariy_BG",
 		"automatic_missionary_title", "missionary_icon_list", "assign_automatic_missionary", "full_unity_bg", "full_unity",
-		"defender_of_the_faith_tier", "become_Defender_of_the_Faith", "defender_of_the_faith_emperor_button",
-		"defender_of_the_faith_button", "defender_of_the_faith_shield", "defender_of_the_faith_emperor_shield",
-		"defender_title", "deity_selection_screen", "power_enabled"]
+		"become_Defender_of_the_Faith", "defender_of_the_faith_emperor_button", "defender_of_the_faith_emperor_shield",
+		"deity_selection_screen", "power_enabled"]
+## Defensor da Fé (sem o "emperor_" — com a DLC Emperor o EU4 usa esses dois e o nível; aqui o nível vale).
+const DOF_NODES := ["defender_of_the_faith_tier", "defender_of_the_faith_button", "defender_of_the_faith_shield", "defender_title"]
 const GOOD := Color(0.55, 0.9, 0.45)
 const BAD := Color(1.0, 0.42, 0.35)
 
@@ -97,7 +98,7 @@ func _missionary(row: Control, tag: String, pid: int) -> void:
 		btn.pressed.disconnect(cn["callable"])
 	if active:
 		view._txt(row, "send_missionary_text", Loc.t("RECALL", "Chamar"))
-		btn.disabled = false
+		Eu4Gui.set_enabled(btn, true)
 		btn.modulate = Color.WHITE
 		btn.tooltip_text = Loc.s("Convertendo: %d%% (%s%% por mês, %s ducados por mês)",
 				"Converting: %d%% (%s%% per month, %s ducats per month)") % [roundi(rel.progress(tag, pid)),
@@ -107,8 +108,7 @@ func _missionary(row: Control, tag: String, pid: int) -> void:
 			view.refresh())
 	else:
 		view._txt(row, "send_missionary_text", Loc.t("SEND", "Enviar"))
-		btn.disabled = not rel.can_send(tag, pid)
-		btn.modulate = Color(0.6, 0.6, 0.6) if btn.disabled else Color.WHITE
+		Eu4Gui.set_enabled(btn, rel.can_send(tag, pid))
 		btn.tooltip_text = Loc.s("Força líquida %s%% por mês (%d meses), %s ducados por mês",
 				"Net strength %s%% per month (%d months), %s ducats per month") % [AdvisorsWindow._n(s * 100.0),
 				ceili(100.0 / (s * 100.0)) if s > 0.0 else 0, AdvisorsWindow._n(rel.mission_cost(pid, tag))] if s > 0.0 \
@@ -163,15 +163,72 @@ func _show_convert(on: bool) -> void:
 			b.disabled = not ok
 			b.modulate = Color.WHITE if ok else Color(0.6, 0.6, 0.6)
 			b.tooltip_text = Loc.s("Converter o país a %s", "Convert the country to %s") % map.religions.get(rid, {}).get("name", rid) if ok \
-					else Loc.s("Só dá para adotar a religião da sua capital", "Only the religion of your capital can be adopted")
+					else (rel.why_not_convert_country(_tag) if rel.why_not_convert_country(_tag) != "" \
+					else Loc.s("Só dá para adotar a religião da sua capital", "Only the religion of your capital can be adopted"))
 			b.pressed.connect(func():
 				if rel.convert_country(_tag, rid):
 					_show_convert(false)
 					view.refresh())
 
 
+## Defensor da Fé: nível (GFX_defender_of_the_faith_tier, quadro = nível − 1), escudo de quem tem o título ou
+## o botão de reivindicar (só no país do jogador; confirmação CONFIRMDOF/CONFIRMDOFDESC).
+func _fill_defender(tag: String) -> void:
+	var dof: DefenderOfFaith = view.defender
+	var rid := str(view.map.countries[tag].get("religion", ""))
+	var on := dof != null and dof.enabled() and dof.has_title(rid)
+	for n in DOF_NODES:
+		var nd := root.find_child(n, true, false) as Control
+		if nd:
+			nd.visible = on
+	if not on:
+		return
+	var tip := dof.tooltip(tag, view.fmt_mods)
+	var t := dof.tier_of(rid)
+	var ic := root.find_child("defender_of_the_faith_tier", true, false)
+	if ic and ic.has_method("set_frame"):
+		ic.set_frame(maxi(0, int(t.get("level", 1)) - 1))
+	if ic:
+		(ic as Control).tooltip_text = tip
+	var h := dof.holder(rid)
+	var btn := root.find_child("defender_of_the_faith_button", true, false) as BaseButton
+	var sh := root.find_child("defender_of_the_faith_shield", true, false) as BaseButton
+	if sh:
+		sh.visible = h != ""
+		if h != "" and sh.has_method("set_flag"):
+			var ft := view.map.flag_texture(h)
+			var img := ft.get_image() if ft else null
+			sh.set_flag(ImageTexture.create_from_image(img) if img else null)
+		sh.tooltip_text = tip
+	if btn:
+		btn.visible = h == ""
+		btn.tooltip_text = tip
+	for b in [btn, sh]:
+		if b == null:
+			continue
+		for cn in b.pressed.get_connections():
+			b.pressed.disconnect(cn["callable"])
+		var can := tag == view.player and dof.why_not_claim(tag) == ""
+		if b == btn:
+			Eu4Gui.set_enabled(b, can)
+		b.pressed.connect(func():
+			if not (tag == view.player and dof.why_not_claim(tag) == ""):
+				return
+			var dlg := ConfirmationDialog.new()
+			dlg.title = Loc.clean(Loc.t("CONFIRMDOF", "Reivindicar o título de Defensor da Fé!"))
+			dlg.dialog_text = Loc.clean(Loc.t("CONFIRMDOFDESC", "Reivindicar o título de Defensor da Fé?"))
+			dlg.confirmed.connect(func():
+				dof.claim(tag)
+				view.refresh()
+				dlg.queue_free())
+			dlg.canceled.connect(dlg.queue_free)
+			root.add_child(dlg)
+			dlg.popup_centered())
+
+
 func fill(tag: String) -> void:
 	_tag = tag
+	_fill_defender(tag)
 	var map := view.map
 	var pw := view.power
 	var c: Dictionary = map.countries[tag]
@@ -196,8 +253,8 @@ func fill(tag: String) -> void:
 		view._txt(rows[i], "modifier_bonus", str(view.fmt_mods.call(one)) if view.fmt_mods.is_valid() else str(keys[i]))
 	# tolerância (valores básicos do EU4 + efeitos de ideias, religião etc.)
 	var tol := {"own": _base("tolerance_own") + pw.modifier(tag, "tolerance_own"),
-			"heretic": _base("tolerance_heretic") + pw.modifier(tag, "tolerance_heretic"),
-			"heathen": _base("tolerance_heathen") + pw.modifier(tag, "tolerance_heathen")}
+			"heretic": minf(Religion.MAX_TOLERANCE, _base("tolerance_heretic") + pw.modifier(tag, "tolerance_heretic")),
+			"heathen": minf(Religion.MAX_TOLERANCE, _base("tolerance_heathen") + pw.modifier(tag, "tolerance_heathen"))}
 	var names := {"own": Loc.t("tolerance_own", "Tolerância da própria fé"), "heretic": Loc.t("tolerance_heretic",
 			"Tolerância a heréticos (mesmo grupo)"), "heathen": Loc.t("tolerance_heathen", "Tolerância a pagãos (outros grupos)")}
 	for k in tol:
@@ -212,19 +269,13 @@ func fill(tag: String) -> void:
 			ic.tooltip_text = names[k]
 	_religion_icon(root.find_child("icon_tolerance_own", true, false) as Eu4Gui.Icon, rid)
 	# unidade religiosa e força missionária
-	var total := 0.0
-	var same := 0.0
 	var provs := []
 	for p in map.provinces:
 		if p["owner"] == tag and not p["sea"]:
 			provs.append(p)
-			total += float(p["development"])
-			if p.get("religion", "") == rid:
-				same += float(p["development"])
-	var unity := same / total if total > 0.0 else 1.0
-	view._txt(root, "religiousunity_value", "%d%%" % roundi(unity * 100.0),
-			Loc.t("religious_unity", "Unidade religiosa") + Loc.s(": parte do desenvolvimento das províncias com a religião do Estado",
-			": share of province development with the state religion"))
+	if view.religion:
+		view._txt(root, "religiousunity_value", "%d%%" % roundi(view.religion.unity(tag) * 100.0),
+				view.religion.unity_tooltip(tag, view.fmt_mods))
 	var ms := _base("global_missionary_strength") + pw.modifier(tag, "global_missionary_strength")
 	view._txt(root, "missionary_strength_value", ("%+.1f%%" % (ms * 100.0)).replace(".", Loc.dec), Loc.t("GLOBAL_MISSIONARY_STRENGTH", "Força missionária"))
 	var rg := view.religion

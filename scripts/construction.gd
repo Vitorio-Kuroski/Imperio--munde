@@ -74,8 +74,57 @@ func local_mod(pid: int, key: String) -> float:
 
 func slots(pid: int) -> int:
 	var p: Dictionary = map.provinces[pid]
-	return mini(MAX_SLOTS, int(floor(BASE_SLOTS + SLOTS_PER_DEV * float(p["development"]) \
-			+ local_mod(pid, "allowed_num_of_buildings"))))
+	return mini(max_slots(pid), int(floor(BASE_SLOTS + SLOTS_PER_DEV * float(p["development"]) \
+			+ local_mod(pid, "allowed_num_of_buildings") + terrain_slots(pid))) \
+			+ (-1 if _is_arctic(pid) else 0) + (1 if _big_center(str(p.get("area", ""))) else 0))
+
+
+## Máximo de vagas (wiki do EU4, Buildings): 12, ou 10 numa província com centro de comércio (MAX_BUILDING_SLOTS −
+## COT_BUILDING_SLOTS, NEconomy).
+func max_slots(pid: int) -> int:
+	var mx := int(Eu4Data.define("NEconomy", "MAX_BUILDING_SLOTS", MAX_SLOTS))
+	return mx - int(Eu4Data.define("NEconomy", "COT_BUILDING_SLOTS", 2)) if int(map.provinces[pid].get("center_of_trade", 0)) > 0 else mx
+
+
+var _arctic = null                 # pid -> true (map/climate.txt): −1 vaga (modificador estático `arctic`)
+var _centers = null                # área -> true: centro de comércio de nível 3 em alguma província dela (+1 vaga)
+
+
+func _is_arctic(pid: int) -> bool:
+	if _arctic == null:
+		_arctic = {}
+		for top in Eu4Data.folder("map").get("climate", []):
+			if str(top[0]) == "arctic" and top[1] is Array:
+				for kv in top[1]:
+					_arctic[int(str(kv[1]))] = true
+	return _arctic.has(pid)
+
+
+func _big_center(area: String) -> bool:
+	if _centers == null:
+		_centers = {}
+		for p in map.provinces:
+			if int(p.get("center_of_trade", 0)) >= 3:
+				_centers[str(p.get("area", ""))] = true
+	return area != "" and _centers.has(area)
+
+
+var _terrain_slots = null          # nome eu4 do terreno -> allowed_num_of_buildings (map/terrain.txt)
+
+## Vagas extras do terreno (no EU4 farmlands, grasslands e drylands dão +1: map/terrain.txt).
+func terrain_slots(pid: int) -> float:
+	if _terrain_slots == null:
+		_terrain_slots = {}
+		var tree = Eu4Data.folder("map").get("terrain", [])
+		for top in (tree if tree is Array else []):
+			if top is Array and top.size() == 2 and top[0] == "categories" and top[1] is Array:
+				for cat in top[1]:
+					if cat is Array and cat.size() == 2 and cat[1] is Array:
+						for kv in cat[1]:
+							if kv is Array and kv.size() == 2 and kv[0] == "allowed_num_of_buildings":
+								_terrain_slots[str(cat[0])] = float(kv[1])
+	var t: Dictionary = map.terrains.get(map.provinces[pid].get("terrain", ""), {})
+	return float(_terrain_slots.get(str(t.get("eu4", "")), 0.0))
 
 
 ## Vagas ocupadas: cada construção ocupa uma (as que se substituem já saíram da lista);
@@ -118,13 +167,42 @@ func buildable_ids(tag: String) -> Array:
 	return out
 
 
-func cost(tag: String, bid: String) -> float:
-	return float(map.buildings.get(bid, {}).get("cost", 0)) * maxf(0.1, 1.0 + power.modifier(tag, "build_cost"))
+## Preço (wiki do EU4, Buildings): × (1 + build_cost do país + 1% por ponto de inflação + local_build_cost da
+## província e do produto). Com a província (`pid`), o preço da construção que esta substitui sai da conta.
+func cost(tag: String, bid: String, pid := -1) -> float:
+	var base := float(map.buildings.get(bid, {}).get("cost", 0))
+	var f := 1.0 + power.modifier(tag, "build_cost") + economy.inflation_of(tag) * _inflation_cost()
+	if pid >= 0:
+		var p: Dictionary = map.provinces[pid]
+		for old in _upgrades.get(bid, []):
+			if old in p.get("buildings", []):
+				base -= float(map.buildings.get(old, {}).get("cost", 0))
+				break
+		f += map.building_mod(p, "local_build_cost")
+	return maxf(0.0, base) * maxf(0.1, f)
 
 
-func months(tag: String, bid: String) -> int:
-	return maxi(1, roundi(float(map.buildings.get(bid, {}).get("time", 12)) \
-			* maxf(0.1, 1.0 + power.modifier(tag, "build_time"))))
+## Prazo em meses: × (1 + build_time + local_build_time da província e do produto − 1% por imposto base).
+func months(tag: String, bid: String, pid := -1) -> int:
+	var f := 1.0 + power.modifier(tag, "build_time")
+	if pid >= 0:
+		var p: Dictionary = map.provinces[pid]
+		f += map.building_mod(p, "local_build_time") \
+				+ _static("provincial_tax_income", "local_build_time", -0.01) * float(p.get("base_tax", 0))
+	return maxi(1, roundi(float(map.buildings.get(bid, {}).get("time", 12)) * maxf(0.1, f)))
+
+
+var _statics := {}
+
+
+func _static(block: String, key: String, default: float) -> float:
+	if not _statics.has(block):
+		_statics[block] = WarExhaustion._nums(Eu4Data.merged("common/static_modifiers").get(block, []))
+	return float(_statics[block].get(key, default))
+
+
+func _inflation_cost() -> float:
+	return _static("inflation", "build_cost", 0.01)
 
 
 ## "" se dá para construir `bid` na província `pid`, senão o motivo (para a dica).
@@ -159,9 +237,11 @@ func why_not(tag: String, pid: int, bid: String) -> String:
 		for q in map.provinces:
 			if q["owner"] == tag and (bid in q.get("buildings", [])):
 				return Loc.s("Só uma por país", "One per country")
-	if not _is_upgrade(pid, bid) and used_slots(pid) >= slots(pid):
+	# as que dão vaga (tribunal, universidade...) ocupam a própria vaga nova (até o máximo da província)
+	var own := int(b.get("modifiers", {}).get("allowed_num_of_buildings", 0))
+	if not _is_upgrade(pid, bid) and used_slots(pid) >= maxi(slots(pid), mini(max_slots(pid), slots(pid) + own)):
 		return Loc.s("Sem vaga (%d/%d)", "No free slot (%d/%d)") % [used_slots(pid), slots(pid)]
-	if economy.money(tag) < cost(tag, bid):
+	if economy.money(tag) < cost(tag, bid, pid):
 		return Loc.s("Faltam ducados", "Not enough ducats")
 	return ""
 
@@ -173,10 +253,10 @@ func can_build(tag: String, pid: int, bid: String) -> bool:
 func build(tag: String, pid: int, bid: String) -> bool:
 	if not can_build(tag, pid, bid):
 		return false
-	var c := cost(tag, bid)
+	var c := cost(tag, bid, pid)
 	if not economy.spend(tag, c):
 		return false
-	var m := months(tag, bid)
+	var m := months(tag, bid, pid)
 	queue[pid] = {"tag": tag, "id": bid, "left": m, "total": m, "paid": c}
 	_changed(tag)
 	return true
@@ -201,15 +281,52 @@ func progress(pid: int) -> float:
 
 
 func _finish(pid: int, q: Dictionary) -> void:
-	var p: Dictionary = map.provinces[pid]
-	if p["owner"] != q["tag"]:
+	if map.provinces[pid]["owner"] != q["tag"]:
 		return                         # a província mudou de dono: a obra se perde
+	give(pid, q["id"])
+
+
+## Põe a construção pronta na província (obra acabada ou efeito add_building), no lugar das que ela
+## substitui. Falso se ela já tem essa ou uma melhoria dela.
+func give(pid: int, bid: String) -> bool:
+	var p: Dictionary = map.provinces[pid]
 	var have: Array = p.get("buildings", []).duplicate()
-	for old in _upgrades.get(q["id"], []):
+	if not map.buildings.has(bid) or bid in have:
+		return false
+	for b in have:
+		if bid in _upgrades.get(b, []):
+			return false
+	for old in _upgrades.get(bid, []):
 		have.erase(old)
-	have.append(q["id"])
+	have.append(bid)
 	p["buildings"] = have
-	_province_changed(q["tag"])
+	if queue.has(pid) and (queue[pid]["id"] == bid or queue[pid]["id"] in _upgrades.get(bid, [])):
+		cancel(pid)                    # a obra igual (ou inferior) em andamento é devolvida
+	_province_changed(str(p["owner"]))
+	return true
+
+
+## Tira a construção (efeito remove_building).
+func take_away(pid: int, bid: String) -> void:
+	var p: Dictionary = map.provinces[pid]
+	if bid in p.get("buildings", []):
+		var have: Array = p["buildings"].duplicate()
+		have.erase(bid)
+		p["buildings"] = have
+		_province_changed(str(p["owner"]))
+
+
+## Começa uma obra paga pelo efeito add_building_construction: `speed` e `cost` são frações do prazo e do
+## preço normais (0 = de graça).
+func start_paid(pid: int, bid: String, speed: float, cost_f: float) -> void:
+	var tag := str(map.provinces[pid]["owner"])
+	if tag == "" or queue.has(pid) or not map.buildings.has(bid) or bid in map.provinces[pid].get("buildings", []):
+		return
+	var c := cost(tag, bid, pid) * cost_f
+	economy.treasury[tag] = economy.money(tag) - c
+	var m := maxi(1, roundi(months(tag, bid, pid) * speed))
+	queue[pid] = {"tag": tag, "id": bid, "left": m, "total": m, "paid": c}
+	_changed(tag)
 
 
 # ------------------------------------------------------------------ desenvolvimento
@@ -220,18 +337,19 @@ func dev_cost(tag: String, pid: int) -> int:
 	for d in range(10, dev + 1):            # 3% por ponto acima de 9, dobrando a cada 10
 		scaled += DEV_SCALED * float(1 + (d - 10) / 10)
 	var terr := float(map.terrains.get(p.get("terrain", ""), {}).get("local_development_cost", 0.0))
-	var mod := power.modifier(tag, "development_cost") + terr + local_mod(pid, "local_development_cost") + scaled
+	var mod := power.power_cost(tag, "development_cost") + terr + map.building_mod(map.provinces[pid], "local_development_cost") + scaled
 	return maxi(1, roundi(DEV_BASE_COST * maxf(0.1, 1.0 + mod)))
 
 
 func can_develop(tag: String, pid: int, kind: String) -> bool:
 	var p: Dictionary = map.provinces[pid]
-	return DEV_KINDS.has(kind) and p["owner"] == tag and not p["sea"] \
+	return DEV_KINDS.has(kind) and p["owner"] == tag and not p["sea"] and (not p.has("cores") or tag in p["cores"]) \
 			and power.points(tag, DEV_KINDS[kind][1]) >= dev_cost(tag, pid)
 
 
 ## +1 de imposto/produção/efetivo na província, pagando com os pontos de monarca da categoria.
-func develop(tag: String, pid: int, kind: String) -> bool:
+## `refresh` falso deixa para quem chama refazer as contas uma vez (`province_changed`), como a IA.
+func develop(tag: String, pid: int, kind: String, refresh := true) -> bool:
 	if not can_develop(tag, pid, kind):
 		return false
 	var p: Dictionary = map.provinces[pid]
@@ -239,13 +357,23 @@ func develop(tag: String, pid: int, kind: String) -> bool:
 	power.state[tag]["points"][cat] -= dev_cost(tag, pid)
 	p[DEV_KINDS[kind][0]] = int(p.get(DEV_KINDS[kind][0], 0)) + 1
 	p["development"] = int(p["development"]) + 1
+	p["times_improved"] = int(p.get("times_improved", 0)) + 1      # condição num_of_times_improved
+	if map.devastation:
+		map.devastation.on_develop(pid)                              # desenvolver tira devastação
+	if power.institutions:
+		power.institutions.on_develop(pid)                           # e espalha a instituição mais antiga
 	power.notify(tag)
-	_province_changed(tag)
+	if refresh:
+		_province_changed(tag)
 	return true
 
 
 # ------------------------------------------------------------------
 ## Renda, comércio e o desenvolvimento total são refeitos (como numa troca de dono).
+func province_changed(tag: String) -> void:
+	_province_changed(tag)
+
+
 func _province_changed(tag: String) -> void:
 	map.owner_version += 1
 	economy._recount()
