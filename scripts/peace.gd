@@ -40,6 +40,7 @@ var coalition: Coalition          # main.gd define (expansão agressiva ao assin
 var war_exhaustion: WarExhaustion
 var mind: AIMind                     # main.gd define (entusiasmo de guerra)
 var rivals: Rivals                   # main.gd define (interesse em anular tratados)
+var defender: DefenderOfFaith      # main.gd define (perde o título ao perder para infiéis)
 var country_maker: CountryMaker      # main.gd define (libertar países anexados) # main.gd define (a IA cansada aceita paz mais fácil)
 var _defs := {}
 var _rng := RandomNumberGenerator.new()
@@ -814,6 +815,8 @@ func sign(deal: Dictionary) -> void:
 			(map.provinces[pid]["cores"] as Array).erase(giv)
 	for t in losers:
 		_fix_capital(t)
+	if defender and not deal_is_empty(deal):                   # o Defensor da Fé perde o título para infiéis
+		defender.on_lost_war(giv, rec)
 	if power.great_powers and not deal_is_empty(deal):          # hegemon que perde uma guerra perde a hegemonia
 		power.great_powers.on_lost_war(giv)
 	var bloc_before := giver_bloc(w, giv)

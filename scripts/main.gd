@@ -56,6 +56,7 @@ var interests := Interests.new()       # províncias de interesse e atitude esco
 var access := Access.new()             # acesso militar, bases da frota, avisos, vassalagem, ameaça, impor a paz
 var econ_diplo := EconDiplo.new()      # presente, subsídios, poder comercial, embargo, conhecimento, vendas
 var great_powers := GreatPowers.new()  # grandes potências e hegemonia
+var defender := DefenderOfFaith.new()  # Defensor da Fé
 var great_powers_view: Eu4GreatPowersView   # tela das grandes potências do EU4
 var declare_ai := DeclareAI.new()       # IA que declara guerra
 var country_maker := CountryMaker.new()   # países criados em jogo (libertar na paz)
@@ -673,6 +674,17 @@ func _setup_eu4_hud() -> void:
 	diplo.great_powers = great_powers
 	cbs.great_powers = great_powers
 	power.great_powers = great_powers
+	defender.setup(map, clock, power, economy, war, diplomacy, religion, cbs)
+	defender.trust = trust
+	defender.eff_sys = effects
+	defender.notice.connect(_toast)
+	defender.ask.connect(_on_ask)
+	power.defender = defender
+	war.defender = defender
+	peace.defender = defender
+	diplo.defender = defender
+	cbs.defender = defender
+	religion.defender = defender
 	liberty.setup(map, clock, power, diplomacy)
 	war_ai.liberty = liberty
 	liberty.diplo = diplo
@@ -746,6 +758,7 @@ func _setup_eu4_hud() -> void:
 		country_view.advisors = advisors
 		country_view.institutions = institutions
 		country_view.religion = religion
+		country_view.defender = defender
 		country_view.diplomacy = diplomacy
 		country_view.diplo = diplo
 		country_view.policies = policies

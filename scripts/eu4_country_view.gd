@@ -55,6 +55,7 @@ var economy: Economy
 var advisors: Advisors
 var institutions: Institutions
 var religion: Religion            # main.gd define (conversão religiosa)
+var defender: DefenderOfFaith     # main.gd define (Defensor da Fé, aba Religião)
 var fmt_mods: Callable              # efeitos -> texto (IdeasWindow.fmt_mods)
 var player := ""                    # país do jogador (só ele pesquisa e compra ideias)
 var tag := ""

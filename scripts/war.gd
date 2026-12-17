@@ -53,6 +53,7 @@ func setup(m: MapView, c: GameClock, pw: MonarchPower, d: Diplomacy) -> void:
 var cbs: CasusBelli                  # main.gd define
 var navy: Navy                       # main.gd define
 var mind: AIMind                     # main.gd define (aliados defensivos não entram em ataques)
+var defender: DefenderOfFaith        # main.gd define (o Defensor da Fé defende os da sua religião)
 var hre: HRE                         # main.gd define (o imperador defende os príncipes)
 var cb_for_sides := ""               # casus belli da guerra que `sides` está montando (o imperador entra sem cb)
 
@@ -322,6 +323,8 @@ func declare(a: String, b: String, cb := "", goal := "", coalition: Array = [], 
 			trust.add(d, a, -5.0)
 	if hre:
 		hre.on_war_declared(w, a, b, cb)
+	if defender:
+		defender.on_war_declared(w, a, b)
 		if cb == "cb_religious_league":
 			hre.on_league_war(w, a, b)
 	changed.emit()
@@ -380,6 +383,13 @@ func sides(a: String, b: String, coalition: Array = [], called: Variant = null) 
 				if not (x in defenders):
 					defenders.append(x)
 	# o imperador defende o príncipe (WARDEC_COBELLI_FOR_HOLY_ROMAN_EMPEROR; a IA decide aqui, o jogador depois)
+	# o Defensor da Fé defende o alvo principal da sua religião atacado por infiéis (WARDEC_COBELLI_FOR_DEFENDER_OF_THE_FAITH)
+	if defender and not indep:
+		var dh: String = defender.called(a, b)
+		if dh != "" and defender.accepts(dh, a) and not (dh in _bloc(a)):
+			for x in _bloc(dh):
+				if not (x in defenders) and not (x in _bloc(a)):
+					defenders.append(x)
 	if hre and hre.emperor_called(a, b, cb_for_sides) and hre.emperor_accepts(a):
 		for x in _bloc(map.emperor):
 			if not (x in defenders) and not (x in _bloc(a)):

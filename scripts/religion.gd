@@ -312,7 +312,12 @@ func can_convert_country(tag: String, rid: String) -> bool:
 			and map.provinces[cap].get("religion", "") == rid and why_not_convert_country(tag) == ""
 
 
+var defender: DefenderOfFaith      # main.gd define (o defensor não muda de religião, CONVREL_DEF)
+
+
 func why_not_convert_country(tag: String) -> String:
+	if defender and defender.is_defender(tag):
+		return Loc.clean(Loc.t("CONVREL_DEF", "O Defensor da Fé não pode mudar de religião."))
 	if economy and economy.war and economy.war.at_war(tag):
 		return Loc.s("Só em paz.", "Only at peace.")
 	if power.stability and power.stability.value.get(tag, 0) < 0:

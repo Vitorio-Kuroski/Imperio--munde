@@ -254,7 +254,7 @@ func _yes(v: Variant) -> bool:
 
 
 ## Coisas que o jogo ainda não tem (flags, missões, eventos...): sempre falsas.
-const ALWAYS_FALSE := ["mission_completed", "has_ruler_flag", "is_excommunicated", "is_defender_of_faith",
+const ALWAYS_FALSE := ["mission_completed", "has_ruler_flag", "is_excommunicated",
 		"trade_embargo_by", "trade_league_embargoed_by", "is_trade_league_leader", "is_colonial_nation_of", "has_privateers",
 		"has_spawned_supported_rebels", "is_revolution_target",
 		"crusade_target", "is_religion_reformed",
@@ -295,6 +295,8 @@ func _cond(k: String, v: Variant, scope: Dictionary, root: String, from: String)
 			return (great_powers != null and great_powers.is_great(tag)) == _yes(v)
 		"is_hegemon":
 			return (great_powers != null and great_powers.is_hegemon(tag)) == _yes(v)
+		"is_defender_of_faith":
+			return (defender != null and defender.is_defender(tag)) == _yes(v)
 		"AND":
 			return _test(v, scope, root, from) if v is Array else null
 		"OR", "or":
@@ -1437,6 +1439,7 @@ const COUNTRY_SCOPES := {"any_neighbor_country": "neighbors", "every_neighbor_co
 		"any_rival_country": "rivals", "every_rival_country": "rivals", "any_ally": "allies", "every_ally": "allies",
 		"any_subject_country": "subjects", "every_subject_country": "subjects", "all_subject_country": "subjects",
 		"any_other_great_power": "great_powers", "every_other_great_power": "great_powers"}
+var defender: DefenderOfFaith      # main.gd define (is_defender_of_faith)
 var great_powers: GreatPowers     # main.gd define (is_great_power, is_hegemon, any_other_great_power)
 var rivals: Rivals                # main.gd define (any_rival_country)
 

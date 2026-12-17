@@ -56,6 +56,7 @@ var favors: Favors                 # main.gd define (favores)
 var interests: Interests           # main.gd define (províncias de interesse)
 var access: Access                 # main.gd define (acesso, avisos, vassalagem, marca, ameaça, impor a paz)
 var econ_diplo: EconDiplo          # main.gd define (presente, subsídios, comércio, embargo, vendas)
+var defender: DefenderOfFaith      # main.gd define (opinião defender_of_faith)
 var great_powers: GreatPowers      # main.gd define (ações das grandes potências, opinião do hegemon)
 var mind: AIMind                   # main.gd define (atitudes, na aceitação de aliança)
 var navy: Navy                     # main.gd define (força naval, na aceitação de aliança)
@@ -123,6 +124,9 @@ func breakdown(a: String, b: String) -> Array:
 			out.append(["opinion_military_access", _mod("opinion_military_access", "opinion", 10)])
 		if access.has_fleet(a, b):
 			out.append(["opinion_fleet_access", _mod("opinion_fleet_access", "opinion", 10)])
+	if defender and a != b and defender.is_defender(b) and power.religion \
+			and power.religion.state_religion(a) == power.religion.state_religion(b):     # defender_of_faith (+10)
+		out.append(["defender_of_faith", _mod("defender_of_faith", "opinion", 10)])
 	if great_powers and great_powers.is_hegemon(b):       # is_hegemon (−50) de todos menos dos súditos
 		var ovh := diplomacy.overlord(a)
 		if ovh.is_empty() or str(ovh[0]) != b:
