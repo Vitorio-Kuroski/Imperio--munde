@@ -81,7 +81,7 @@ var _counted_occ := 0               # ocupações contadas (a província ocupada
 
 
 func _occ_hash() -> int:
-	return war.controller.hash() if war else 0
+	return (war.controller.hash() if war else 0) + (devastation.siege.sieges.keys().hash() if devastation and devastation.siege else 0)
 var _fort_cache := {}                  # tag -> [fortes pagos, manutenção] (limpo com _inc_cache)
 var _inc_cache := {}                   # tag -> income() (limpo todo mês e quando os efeitos mudam)
 
@@ -132,16 +132,22 @@ func _recount() -> void:
 		var loc_eff := map.building_mod(p, "local_production_efficiency")
 		var gid: String = p.get("trade_goods", "")
 		if not _base.has(tag):
-			_base[tag] = {"tax": 0.0, "tax_base": 0.0, "prod": 0.0, "prod_local": 0.0, "gold": 0.0, "dev": 0.0}
+			_base[tag] = {"tax": 0.0, "tax_base": 0.0, "prod": 0.0, "prod_local": 0.0, "prod_g": 0.0, "prod_g_local": 0.0,
+					"gold": 0.0, "dev": 0.0}
 		_base[tag]["tax"] += bt * local_tax_efficiency(p)
 		_base[tag]["tax_base"] += bt
 		_base[tag]["dev"] += float(p["development"])
 		if gid == "gold":
 			_base[tag]["gold"] += goods
 		else:
-			var v := map.trade_value(p) if map.trade_goods.has(gid) else goods * DEFAULT_PRICE
+			# sem o global_trade_goods_size_modifier do dono (cansaço de guerra...), aplicado em `income` pelo
+			# coeficiente prod_g (APROXIMAÇÃO: sem o piso 0 dos bens por província nessa parte)
+			var v := map.trade_value(p, false) if map.trade_goods.has(gid) else goods * DEFAULT_PRICE
+			var vg := map.trade_value_per_global(p) if map.trade_goods.has(gid) else 0.0
 			_base[tag]["prod"] += v * aut
 			_base[tag]["prod_local"] += v * aut * loc_eff
+			_base[tag]["prod_g"] += vg * aut
+			_base[tag]["prod_g_local"] += vg * aut * loc_eff
 	_overlord.clear()
 	_vassals.clear()
 	if diplomacy:
@@ -273,8 +279,9 @@ func income(tag: String) -> Dictionary:
 	var tax := _tax(tag)
 	# a soma das eficiências do país tem mínimo de 1% (wiki); APROXIMAÇÃO: o piso 0 vale no total do país,
 	# não província a província
-	var prod: float = maxf(0.0, float(b["prod"]) * maxf(0.01, 1.0 + power.modifier(tag, "production_efficiency"))
-			+ float(b.get("prod_local", 0.0))) / 12.0
+	var gg := power.modifier(tag, "global_trade_goods_size_modifier")
+	var prod: float = maxf(0.0, (float(b["prod"]) + gg * float(b.get("prod_g", 0.0))) * maxf(0.01, 1.0 + power.modifier(tag, "production_efficiency"))
+			+ float(b.get("prod_local", 0.0)) + gg * float(b.get("prod_g_local", 0.0))) / 12.0
 	var gold: float = b["gold"] * GOLD_PER_UNIT / 12.0
 	var vas := 0.0
 	for v in _vassals.get(tag, []):

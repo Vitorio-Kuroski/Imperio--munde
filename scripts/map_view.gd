@@ -395,16 +395,45 @@ func province_modifier(name: String) -> Dictionary:
 ## Valor comercial anual da província (wiki Production#Formula): (preço × bens produzidos + trade_value)
 ## × (1 + trade_value_modifier); os dois são modificadores locais (common/event_modifiers).
 ## APROXIMAÇÃO: sem os modificadores de preço por evento (change_price ainda não existe).
-func trade_value(p: Dictionary) -> float:
+func trade_value(p: Dictionary, with_global := true) -> float:
 	var gid: String = p.get("trade_goods", "")
 	var price := float(trade_goods[gid]["price"]) if trade_goods.has(gid) else 0.0
-	return maxf(0.0, (goods_produced(p) * price + building_mod(p, "trade_value"))
+	return maxf(0.0, (goods_produced(p, with_global) * price + building_mod(p, "trade_value"))
 			* (1.0 + building_mod(p, "trade_value_modifier")))
 
 
-func goods_produced(p: Dictionary) -> float:
-	return (float(p.get("base_production", float(p["development"]) / 3.0)) * 0.2 + building_mod(p, "trade_goods_size")) \
-			* maxf(0.0, 1.0 + building_mod(p, "trade_goods_size_modifier") + _leader_mod(p))
+## Quanto o valor comercial sobe por +100% de global_trade_goods_size_modifier do dono (a Economy guarda
+## por país e aplica o modificador do mês sem refazer as províncias).
+func trade_value_per_global(p: Dictionary) -> float:
+	var gid: String = p.get("trade_goods", "")
+	var price := float(trade_goods[gid]["price"]) if trade_goods.has(gid) else 0.0
+	return goods_base(p) * price * (1.0 + building_mod(p, "trade_value_modifier"))
+
+
+## Wiki Production#Formula: (produção base × 0,2 + trade_goods_size) × (1 + trade_goods_size_modifier da
+## província + global_trade_goods_size_modifier do dono — cansaço de guerra, ideias, estamentos — + ocupada
+## `occupied` −50% / cercada `under_siege` −25%, modificadores estáticos).
+func goods_produced(p: Dictionary, with_global := true) -> float:
+	return goods_base(p) * maxf(0.0, 1.0 + building_mod(p, "trade_goods_size_modifier") + _leader_mod(p)
+			+ _goods_state_mod(p, with_global))
+
+
+## Parte dos bens antes dos modificadores percentuais (produção base × 0,2 + trade_goods_size).
+func goods_base(p: Dictionary) -> float:
+	return float(p.get("base_production", float(p["development"]) / 3.0)) * 0.2 + building_mod(p, "trade_goods_size")
+
+
+func _goods_state_mod(p: Dictionary, with_global := true) -> float:
+	if devastation == null or str(p.get("owner", "")) == "":
+		return 0.0
+	var o := str(p["owner"])
+	var pid := int(p["id"])
+	var m := devastation.power.modifier(o, "global_trade_goods_size_modifier") if devastation.power and with_global else 0.0
+	if devastation.war and devastation.war.controller.has(pid) and str(devastation.war.controller[pid]) != o:
+		m += float(devastation.static_mod("occupied").get("trade_goods_size_modifier", 0.0))
+	if devastation.siege and devastation.siege.sieges.has(pid):
+		m += float(devastation.static_mod("under_siege").get("trade_goods_size_modifier", 0.0))
+	return m
 
 
 ## Maior produtor do produto: +10% do que produz dele (modificador estático production_leader).
