@@ -69,6 +69,7 @@ var peace := Peace.new()
 var peace_view: Eu4PeaceView        # tela de paz do EU4
 var siege_view: Eu4SiegeView        # janela de cerco do EU4
 var hre_view: Eu4HreView            # tela do Sacro Império do EU4
+var papacy_view: Eu4PapacyView      # tela "The Holy See" do EU4
 var frontend: Eu4Frontend
 var main_menu: Eu4MainMenu          # menu principal do EU4 (primeira tela)
 var map_names: MapNames            # nomes dos países e províncias no mapa
@@ -525,7 +526,7 @@ var gui_design_height := EU4_GUI_HEIGHT
 func _apply_gui_scale() -> void:
 	var vp := get_viewport().get_visible_rect().size
 	gui_scale = clampf(vp.y / gui_design_height, 0.5, 3.0)
-	for c in [eu4_hud, province_view, country_view, macro_builder, unit_panel, peace_view, siege_view, hre_view, great_powers_view, frontend, main_menu,
+	for c in [eu4_hud, province_view, country_view, macro_builder, unit_panel, peace_view, siege_view, hre_view, papacy_view, great_powers_view, frontend, main_menu,
 			event_window, watch_panel]:
 		if c:
 			c.set_anchors_preset(Control.PRESET_TOP_LEFT)
@@ -941,8 +942,14 @@ func _setup_eu4_hud() -> void:
 						c.hide()
 				hre_view.open())
 			eu4_hud.papacy_pressed.connect(func():
-				if country_view:
-					hre_view.close()
+				hre_view.close()
+				if papacy_view:
+					papacy_view.player = player_tag
+					for c in [country_view, province_view, macro_builder, peace_view, siege_view]:
+						if c:
+							c.hide()
+					papacy_view.open()
+				elif country_view:
 					country_view.player = player_tag
 					country_view.tab = "religion"
 					country_view.show_country(player_tag))
@@ -956,6 +963,20 @@ func _setup_eu4_hud() -> void:
 	else:
 		hre_view.queue_free()
 		hre_view = null
+	papacy_view = Eu4PapacyView.new()
+	ui.add_child(papacy_view)
+	if papacy_view.setup(g, map, papacy):
+		papacy_view.message.connect(_toast)
+		if country_view:
+			papacy_view.fmt_mods = country_view.fmt_mods
+		papacy_view.country_requested.connect(func(t: String):
+			papacy_view.close()
+			if country_view:
+				country_view.player = player_tag
+				country_view.show_country(t))
+	else:
+		papacy_view.queue_free()
+		papacy_view = null
 	_setup_frontend(g)
 	unit_panel = Eu4UnitPanel.new()
 	ui.add_child(unit_panel)
