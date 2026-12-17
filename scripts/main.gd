@@ -689,6 +689,9 @@ func _setup_eu4_hud() -> void:
 	papacy.setup(map, clock, power, religion, cbs, effects)
 	papacy.diplo = diplo
 	papacy.notice.connect(_toast)
+	for k in ["economy", "estates", "army", "war", "defender"]:
+		papacy.set(k, get(k))
+	diplo.papacy = papacy
 	power.papacy = papacy
 	cbs.papacy = papacy
 	effects.papacy = papacy

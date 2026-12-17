@@ -254,10 +254,10 @@ func _yes(v: Variant) -> bool:
 
 
 ## Coisas que o jogo ainda não tem (flags, missões, eventos...): sempre falsas.
-const ALWAYS_FALSE := ["mission_completed", "has_ruler_flag", "is_excommunicated",
+const ALWAYS_FALSE := ["mission_completed", "has_ruler_flag",
 		"trade_embargo_by", "trade_league_embargoed_by", "is_trade_league_leader", "is_colonial_nation_of", "has_privateers",
 		"has_spawned_supported_rebels", "is_revolution_target",
-		"crusade_target", "is_religion_reformed",
+		"is_religion_reformed",
 		"invasion_nation", "colony_claim", "cb_on_government_enemies"]
 var unknown := {}                 # condições que o jogo não conhece (para depurar): chave -> vezes
 var root_pid := -1
@@ -295,6 +295,14 @@ func _cond(k: String, v: Variant, scope: Dictionary, root: String, from: String)
 			return (great_powers != null and great_powers.is_great(tag)) == _yes(v)
 		"is_hegemon":
 			return (great_powers != null and great_powers.is_hegemon(tag)) == _yes(v)
+		"is_excommunicated":
+			return (papacy != null and papacy.is_excommunicated(tag)) == _yes(v)
+		"is_crusade_target":
+			return (papacy != null and papacy.crusade_target == tag and tag != "") == _yes(v)
+		"curia_treasury_size":
+			return papacy != null and papacy.curia_treasury >= float(str(v))
+		"land_maintenance":                # barra de manutenção do exército (0–1)
+			return army != null and army.budget_of(tag) >= float(str(v)) - 0.0001
 		"is_papal_controller":
 			return (papacy != null and papacy.controller == tag) == _yes(v)
 		"papal_influence":
@@ -332,6 +340,10 @@ func _cond(k: String, v: Variant, scope: Dictionary, root: String, from: String)
 				return false
 			var loc := int(map.trade_nodes.get(trade.nodes[ni], {}).get("location", capx))
 			return _test(v, {"pid": loc}, root, from)
+		"crusade_target":                  # escopo: o alvo da cruzada
+			if papacy == null or papacy.crusade_target == "" or not (v is Array):
+				return false
+			return _test(v, {"tag": papacy.crusade_target}, root, from)
 		"capital_scope":
 			if tag == "" or not (v is Array):
 				return null

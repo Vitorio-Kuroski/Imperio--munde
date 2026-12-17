@@ -528,6 +528,15 @@ func _country_effect(k: String, v: Variant, tag: String, scope: Dictionary, prev
 		"add_papal_influence":
 			if papacy:
 				papacy.add_influence(tag, n)
+		"add_curia_treasury":
+			if papacy:
+				papacy.curia_treasury = maxf(0.0, papacy.curia_treasury + n)
+		"excommunicate":                  # excommunicate = TAG: o país do escopo excomunga (sem as condições do botão)
+			if papacy:
+				var et := _who(v, scope, prev, root, from)
+				if et != "":
+					papacy.excommunicated[et] = true
+					papacy._invalidate_all()
 		"add_reform_desire":
 			if papacy:
 				papacy.reform_desire = clampf(papacy.reform_desire + n, 0.0, 1.0)

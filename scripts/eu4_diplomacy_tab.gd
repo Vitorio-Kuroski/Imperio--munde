@@ -101,17 +101,20 @@ const ACTIONS := {"improve": ["IMPROVERELATIONTITLE", "Melhorar relações", "GF
 		"sell_ships": ["SELLSHIPSTITLE", "Vender navios", "GFX_diplomacy_action_economy"],
 		"take_on_debt": ["TAKEONDEBTTITLE", "Assumir dívida externa", "GFX_diplomacy_action_great_powers"],
 		"influence_nation": ["INFLUENCENATIONTITLE", "Influenciar nação", "GFX_diplomacy_action_great_powers"],
-		"force_break_alliance": ["BREAKALLIANCETITLE", "Forçar a romper aliança", "GFX_diplomacy_action_great_powers"]}
+		"force_break_alliance": ["BREAKALLIANCETITLE", "Forçar a romper aliança", "GFX_diplomacy_action_great_powers"],
+		"excommunicate": ["EXCOMMUNICATETITLE", "Excomungar", "GFX_diplomacy_action_papacy"],
+		"lift_excommunication": ["EXCOMMUNICATETITLE", "Revogar a excomunhão", "GFX_diplomacy_action_papacy"],
+		"call_crusade": ["CALL_CRUSADETITLE", "Convocar cruzada", "GFX_diplomacy_action_papacy"]}
 ## Categorias da lista de ações do EU4, na ordem (chave DIPLOMACYACTION_CATEGORY_<id>, ícone) e as
 ## ações de cada uma (as nossas de DiploActions e, apagadas, as do EU4 que ainda não existem aqui).
 const CATEGORIES := [["alliance", "GFX_diplomacy_action_alliance"], ["influence", "GFX_diplomacy_action_influence"],
 		["relation", "GFX_diplomacy_action_relation"], ["dynasty", "GFX_diplomacy_action_dynasty"],
 		["covert", "GFX_diplomacy_action_covert"], ["economy", "GFX_diplomacy_action_economy"],
 		["access", "GFX_diplomacy_action_access"], ["favors", "GFX_diplomacy_action_favors"],
-		["great_powers", "GFX_diplomacy_action_great_powers"]]
+		["great_powers", "GFX_diplomacy_action_great_powers"], ["papacy", "GFX_diplomacy_action_papacy"]]
 const CATEGORY_NAMES := {"alliance": "Ações de aliança", "influence": "Ações de influência", "relation": "Ações de relações",
 		"dynasty": "Ações dinásticas", "covert": "Ações secretas", "economy": "Ações econômicas",
-		"access": "Ações de acesso", "favors": "Favores", "great_powers": "Ações de grande potência"}
+		"access": "Ações de acesso", "favors": "Favores", "great_powers": "Ações de grande potência", "papacy": "Ações papais"}
 const CATEGORY_OF := {"alliance": "alliance", "break_alliance": "alliance", "join_coalition": "alliance",
 		"leave_coalition": "alliance", "guarantee": "influence", "improve": "relation", "insult": "relation",
 		"royal_marriage": "dynasty", "break_marriage": "dynasty", "build_spy_network": "covert", "support_rebels": "covert",
@@ -130,7 +133,8 @@ const CATEGORY_OF := {"alliance": "alliance", "break_alliance": "alliance", "joi
 		"threaten_war": "influence", "enforce_peace": "influence", "send_gift": "economy", "give_subsidies": "economy",
 		"transfer_trade_power": "economy", "embargo": "economy", "knowledge_sharing": "economy", "sell_province": "economy",
 		"sell_ships": "economy", "take_on_debt": "great_powers", "influence_nation": "great_powers",
-		"force_break_alliance": "great_powers"}
+		"force_break_alliance": "great_powers", "excommunicate": "papacy", "lift_excommunication": "papacy",
+		"call_crusade": "papacy"}
 ## Ações do EU4 que o jogo ainda não tem: categoria -> [[chave do título, nome em português]].
 const TODO_ACTIONS := {"alliance": [["OFFERCONDOTTIERITITLE", "Oferecer condottieri"]],
 		"influence": [
@@ -997,6 +1001,12 @@ func _fill_actions(tag: String) -> void:
 				continue
 		if a == "alliance" and tag in view.diplomacy.allies(player):
 			continue
+		var ppc: Papacy = dip.papacy
+		if a in ["excommunicate", "lift_excommunication", "call_crusade"] and (ppc == null or ppc.controller != player
+				or (a == "excommunicate" and (not ppc.is_catholic(tag) or ppc.is_excommunicated(tag)))
+				or (a == "lift_excommunication" and not ppc.is_excommunicated(tag))
+				or (a == "call_crusade" and ppc.is_catholic(tag))):
+			continue
 		var gpw: GreatPowers = dip.great_powers
 		if a in ["take_on_debt", "influence_nation", "force_break_alliance"] and (gpw == null or not gpw.is_great(player) or gpw.is_great(tag)):
 			continue
@@ -1234,6 +1244,10 @@ func _action_row(row: Control, a: String, tag: String, player: String) -> void:
 							"COST": str(roundi(dip.great_powers.influence_cost(tag)))}, ""))
 				"force_break_alliance":
 					tip += String.chr(10) + Loc.clean(Loc.f("FORCEBREAKALLIANCEDESC", {"WITH": view.map.country_name(dip.great_powers.break_target(tag))}, ""))
+		elif dip.papacy and a == "excommunicate":
+			tip += String.chr(10) + Loc.clean(Loc.t("EXCOMMUNICATEDESC", ""))
+		elif dip.papacy and a == "call_crusade":
+			tip += String.chr(10) + Loc.clean(Loc.t("CALL_CRUSADEDESC", ""))
 		elif dip.access and a == "warn":
 			tip += String.chr(10) + Loc.t("WARNDESC", "")
 		elif dip.access and a == "enforce_peace":

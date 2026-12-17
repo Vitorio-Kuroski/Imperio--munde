@@ -32,7 +32,7 @@ const ACTIONS := ["improve", "alliance", "royal_marriage", "guarantee", "break_a
 		"favors_for_men", "favors_for_sailors", "ask_military_access", "offer_military_access", "revoke_military_access",
 		"ask_fleet_basing", "warn", "vassalize", "break_vassal", "toggle_march", "threaten_war", "enforce_peace",
 		"send_gift", "give_subsidies", "transfer_trade_power", "embargo", "knowledge_sharing", "sell_province", "sell_ships",
-		"take_on_debt", "influence_nation", "force_break_alliance"]
+		"take_on_debt", "influence_nation", "force_break_alliance", "excommunicate", "lift_excommunication", "call_crusade"]
 const IMPROVE_BASE := 3.0
 
 var liberty: Liberty                 # main.gd define (apoiar a independência)
@@ -57,6 +57,7 @@ var interests: Interests           # main.gd define (províncias de interesse)
 var access: Access                 # main.gd define (acesso, avisos, vassalagem, marca, ameaça, impor a paz)
 var econ_diplo: EconDiplo          # main.gd define (presente, subsídios, comércio, embargo, vendas)
 var defender: DefenderOfFaith      # main.gd define (opinião defender_of_faith)
+var papacy: Papacy                 # main.gd define (excomunhão, cruzada, opinião excommunicated)
 var great_powers: GreatPowers      # main.gd define (ações das grandes potências, opinião do hegemon)
 var mind: AIMind                   # main.gd define (atitudes, na aceitação de aliança)
 var navy: Navy                     # main.gd define (força naval, na aceitação de aliança)
@@ -127,6 +128,10 @@ func breakdown(a: String, b: String) -> Array:
 	if defender and a != b and defender.is_defender(b) and power.religion \
 			and power.religion.state_religion(a) == power.religion.state_religion(b):     # defender_of_faith (+10)
 		out.append(["defender_of_faith", _mod("defender_of_faith", "opinion", 10)])
+	if papacy and a != b and papacy.is_excommunicated(b) and papacy.is_catholic(a):   # excommunicated (−50; teocracias −200)
+		var theo := str(map.countries.get(a, {}).get("government", "")) == "theocracy"
+		var em := "excommunicated_theocracy" if theo else "excommunicated"
+		out.append([em, _mod(em, "opinion", -200 if theo else -50)])
 	if great_powers and great_powers.is_hegemon(b):       # is_hegemon (−50) de todos menos dos súditos
 		var ovh := diplomacy.overlord(a)
 		if ovh.is_empty() or str(ovh[0]) != b:
@@ -509,6 +514,12 @@ func _why_not(action: String, actor: String, target: String) -> String:
 			return econ_diplo.why_not_embargo(actor, target) if econ_diplo else "?"
 		"take_on_debt", "influence_nation", "force_break_alliance":
 			return great_powers.why_not_action(action, actor, target) if great_powers else "?"
+		"excommunicate":
+			return papacy.why_not_excommunicate(actor, target) if papacy else "?"
+		"lift_excommunication":
+			return "" if papacy and papacy.controller == actor and papacy.is_excommunicated(target) else "?"
+		"call_crusade":
+			return papacy.why_not_crusade(actor, target) if papacy else "?"
 		"knowledge_sharing":
 			return econ_diplo.why_not_knowledge(actor, target) if econ_diplo else "?"
 		"favors_for_trust", "favors_for_gold", "favors_for_men", "favors_for_sailors":
@@ -713,6 +724,15 @@ func act(action: String, actor: String, target: String) -> String:
 		"influence_nation":
 			great_powers.influence(actor, target)
 			msg = Loc.t("INFLUENCENATIONTITLE", "Influenciar nação") + ": " + name
+		"excommunicate":
+			papacy.excommunicate(actor, target)
+			msg = Loc.t("EXCOMMUNICATETITLE", "Excomungar") + ": " + name
+		"lift_excommunication":
+			papacy.lift_excommunication(actor, target)
+			msg = Loc.s("Excomunhão revogada", "Excommunication lifted") + ": " + name
+		"call_crusade":
+			papacy.call_crusade(actor, target)
+			msg = Loc.t("CALL_CRUSADETITLE", "Convocar cruzada") + ": " + name
 		"force_break_alliance":
 			var other := great_powers.break_target(target)
 			msg = (Loc.s("%s rompeu a aliança com %s", "%s broke its alliance with %s") if great_powers.force_break(actor, target)

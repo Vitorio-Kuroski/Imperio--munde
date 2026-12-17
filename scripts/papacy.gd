@@ -2,7 +2,7 @@ class_name Papacy
 extends RefCounted
 ## Papado (wiki Papacy e Christian denominations#Catholic; bloco `papacy` da religião católica em
 ## common/religions, NReligion do defines.lua). Feito em passos — 1 influência papal, cardeais, controlador
-## e ações com influência (ESTE); 2 tesouro da cúria, bulas de ouro, excomunhão e cruzada; 3 a tela
+## e ações com influência (FEITO); 2 tesouro da cúria, bulas de ouro, excomunhão e cruzada (FEITO); 3 a tela
 ## papacy.gui; 4 desejo de reforma e Concílio de Trento.
 ##  - Religião com papado: a que tem o bloco `papacy` (católica); `papal_tag` (PAP) é o Estado Papal.
 ##  - Cardeais (`cardinals[pid]`, o dono da província controla): no máximo MAX_CARDINALS (49) e
@@ -26,6 +26,27 @@ extends RefCounted
 ##    scripts): `why_not_action`/`act`.
 ##  - IA (uma vez por ano no seu mês; APROXIMAÇÃO das prioridades do motor): investe com cardeal e influência
 ##    ≥ o custo + 50, e usa a ação de maior ai_will_do que pode pagar guardando 50.
+## Passo 2 (wiki Papacy#Curia treasury/#Golden bulls/#Papal actions, NReligion e NDiplomacy):
+##  - Tesouro da cúria (`curia_treasury`): por mês cada país da religião (menos o Estado Papal) dá o dízimo =
+##    renda mensal × max(PAPAL_TITHE_MINIMUM_DIVISION_OF_LAND 0,1, terras do clero) × PAPAL_TITHE_PERCENTAGE
+##    (0,1) × (1 + curia_treasury_contribution), sem sair do tesouro dele (APROXIMAÇÃO: a wiki não diz que é
+##    despesa). Interações (custo × (1 + curia_powers_cost)): comprar indulgência (`buy_indulgence`, CURIA_*:
+##    BUY_INDULGENCE_COST 0,5 ano de renda, ×2 excomungado, metade ao tesouro, bought_indulgence por
+##    BUY_INDULGENCE_DURATION 5 anos, opinião bought_indulgence do Estado Papal, acaba com a excomunhão); do
+##    Estado Papal: concílio ecumênico (CALL_ECUMENICAL_COUNCIL_COST 0,5 ano de renda, 25% ao tesouro, +10
+##    investido), cardeal leal (APPOINT_CARDINAL_MINIMUM_COST 25 + _TOTAL_FACTOR 2 × cardeais + _COUNTRY_FACTOR 20
+##    × os dele, +APPOINT_CARDINAL_CORRUPTION 0,5) e investigar heresia (500 do tesouro, controlador, −5% de
+##    desejo de reforma, que passa a subir 50% mais rápido — wiki).
+##  - Bulas de ouro (common/golden_bulls): o controlador escolhe uma cujo trigger vale, PICK_GOLDEN_BULL_COST
+##    (400) do tesouro; o `modifier` vale para todos da religião até o papa morrer; on_golden_bull_enacted.
+##  - Excomunhão (EXCOMMUNICATETITLE, controlador): alvo da religião, não o defensor da fé, com influência <
+##    MIN_PAPAL_INFLUENCE_TO_PREVENT_EXCOMMUNICATION (50) e, se o Estado Papal existe, opinião dele negativa;
+##    espera EXCOMMUNICATE_ACTION_MONTHS (36) entre usos; triggered modifier excommunication, opinião excommunicated
+##    (−50; teocracias −200) dos países da religião, excommunicated_us do alvo; revogar dá lifted_excommunication.
+##  - Cruzada (CALL_CRUSADETITLE, controlador): alvo de outro grupo religioso (CRUSADE_SAME_RELIGION), vizinho de
+##    um país da religião (APROXIMAÇÃO de CRUSADE_TOO_DISTANT), fora das eras do absolutismo/revoluções sem a bula
+##    crusades_after_age_limit (CRUSADES_ENDED); dura CRUSADE_TIMEOUT_YEARS (30); triggered modifier crusader;
+##    condições crusade_target/is_crusade_target dão o cb_crusade.
 
 signal changed
 signal notice(text: String)
@@ -37,6 +58,24 @@ var religion: Religion
 var cbs: CasusBelli
 var effects: Eu4Effects
 var diplo: DiploActions
+var economy: Economy                # main.gd define (renda, tesouro)
+var estates: Estates                # main.gd define (terras do clero no dízimo)
+var army: Army                      # main.gd define (manutenção cheia do cruzado)
+var war: War                        # main.gd define
+var defender: DefenderOfFaith       # main.gd define (o defensor não é excomungado)
+
+var curia_treasury := 0.0
+var active_bull := ""               # bula de ouro em vigor até o papa morrer
+var excommunicated := {}            # tag -> true
+var excom_at := {}                  # controlador -> ano×12+mês da última excomunhão
+var crusade_target := ""
+var crusade_until := 0              # ano
+var indulgence_until := {}          # tag -> ano×12+mês
+var heresy_mult := 1.0              # investigar heresia: o desejo de reforma sobe 50% mais rápido
+var appointed_at := {}              # Estado Papal -> ano do último cardeal leal
+var _bulls := {}                    # id -> {modifier, trigger, mechanics, ai}
+var _eff_cache := {}
+var _eff_day := -1
 
 var cardinals := {}                 # pid -> ano em que chegou
 var influence := {}                 # tag -> influência papal
@@ -83,6 +122,21 @@ func setup(m: MapView, c: GameClock, pw: MonarchPower, r: Religion, cb: CasusBel
 										if z is Array and str(z[0]) == "cost":
 											_actions.append([str(y[0]), y[1]])
 											break
+	var gb := Eu4Data.merged("common/golden_bulls")
+	for id in gb:
+		var b := {"modifier": {}, "trigger": [], "mechanics": [], "ai": []}
+		for kv in gb[id]:
+			match str(kv[0]):
+				"modifier":
+					b["modifier"] = WarExhaustion._nums(kv[1])
+				"trigger":
+					b["trigger"] = kv[1]
+				"mechanics":
+					for x in kv[1]:
+						b["mechanics"].append(str(x[1]) if str(x[0]) == "" else str(x[0]))
+				"ai_will_do":
+					b["ai"] = kv[1]
+		_bulls[str(id)] = b
 	clock.month_passed.connect(_on_month)
 	clock.year_passed.connect(_on_year)
 
@@ -164,8 +218,319 @@ func add_influence(tag: String, v: float) -> void:
 
 
 # ------------------------------------------------------------------ efeitos
+## Efeitos (fora do cache do MonarchPower): curia_controller, a bula em vigor (todos da religião), indulgência
+## comprada e os triggered modifiers excommunication/crusader; em cache pelo dia.
 func effects_of(tag: String) -> Dictionary:
-	return _static("curia_controller") if tag != "" and tag == controller else {}
+	if tag == "" or not enabled():
+		return {}
+	var day := clock.year * 400 + clock.month * 32 + clock.day
+	if _eff_day != day:
+		_eff_day = day
+		_eff_cache.clear()
+	if _eff_cache.has(tag):
+		return _eff_cache[tag]
+	_eff_cache[tag] = {}
+	var out := {}
+	var add := func(d: Dictionary):
+		for k in d:
+			out[k] = float(out.get(k, 0.0)) + float(d[k])
+	if tag == controller:
+		add.call(_static("curia_controller"))
+	if is_catholic(tag):
+		if active_bull != "" and _bulls.has(active_bull):
+			add.call(_bulls[active_bull]["modifier"])
+		if int(indulgence_until.get(tag, 0)) > clock.year * 12 + clock.month:
+			add.call(_static("bought_indulgence"))
+		for tm in ["excommunication", "crusader"]:
+			var t := _triggered(tm)
+			if not t.is_empty() and cbs.check(t["potential"], tag, "") == true and cbs.check(t["trigger"], tag, "") == true:
+				add.call(t["mods"])
+	_eff_cache[tag] = out
+	return out
+
+
+var _tm := {}
+
+
+func _triggered(name: String) -> Dictionary:
+	if not _tm.has(name):
+		var tree = Eu4Data.merged("common/triggered_modifiers").get(name, [])
+		var t := {"potential": [], "trigger": [], "mods": {}}
+		if tree is Array:
+			for kv in tree:
+				match str(kv[0]):
+					"potential":
+						t["potential"] = kv[1]
+					"trigger":
+						t["trigger"] = kv[1]
+			t["mods"] = WarExhaustion._nums(tree)
+		_tm[name] = t if tree is Array and not (tree as Array).is_empty() else {}
+	return _tm[name]
+
+
+func _invalidate_all() -> void:
+	_eff_day = -1
+	for t in map.countries:
+		if is_catholic(t):
+			power.invalidate(t)
+
+
+# ------------------------------------------------------------------ tesouro da cúria
+func powers_cost(tag: String) -> float:
+	return maxf(0.0, 1.0 + power.modifier(tag, "curia_powers_cost"))
+
+
+func tithe(tag: String) -> float:
+	if not is_catholic(tag) or tag == papal_tag or economy == null:
+		return 0.0
+	var clergy := estates.land_of(tag, "estate_church") / 100.0 if estates else 0.0
+	return maxf(0.0, float(economy.income(tag)["total"])) * maxf(_d("PAPAL_TITHE_MINIMUM_DIVISION_OF_LAND", 0.1), clergy) \
+			* _d("PAPAL_TITHE_PERCENTAGE", 0.1) * maxf(0.0, 1.0 + power.modifier(tag, "curia_treasury_contribution"))
+
+
+func _yearly_income(tag: String) -> float:
+	return float(economy.income(tag)["total"]) * 12.0 if economy else 0.0
+
+
+func indulgence_cost(tag: String) -> float:
+	return _d("BUY_INDULGENCE_COST", 0.5) * _yearly_income(tag) * (_d("BUY_INDULGENCE_COST_EXCOMMUNICATE_MULTIPLIER", 2.0)
+			if excommunicated.has(tag) else 1.0) * powers_cost(tag)
+
+
+func why_not_indulgence(tag: String) -> String:
+	if not is_catholic(tag) or tag == papal_tag:
+		return "?"
+	if int(indulgence_until.get(tag, 0)) > clock.year * 12 + clock.month:
+		return Loc.clean(Loc.t("CURIA_BUY_INDULGENCE_ALREADY_BOUGHT", "Já compramos a indulgência."))
+	if economy.money(tag) < indulgence_cost(tag):
+		return Loc.clean(Loc.f("CURIA_BUY_INDULGENCE_NOT_ENOUGH_MONEY", {"COST": str(roundi(indulgence_cost(tag))),
+				"AVAILABLE": str(roundi(economy.money(tag)))}, "Precisamos de %d ducados." % roundi(indulgence_cost(tag))))
+	return ""
+
+
+func buy_indulgence(tag: String) -> bool:
+	if why_not_indulgence(tag) != "":
+		return false
+	var c := indulgence_cost(tag)
+	economy.treasury[tag] = economy.money(tag) - c
+	curia_treasury += c * _d("BUY_INDULGENCE_TREASURY_CONTRIBUTION", 0.5)
+	indulgence_until[tag] = clock.year * 12 + clock.month + int(_d("BUY_INDULGENCE_DURATION", 5)) * 12
+	if diplo and map.owns_any(papal_tag):
+		diplo._add_timed(papal_tag, tag, "bought_indulgence")
+	if excommunicated.erase(tag):
+		pass
+	_invalidate_all()
+	changed.emit()
+	return true
+
+
+func council_cost(tag: String) -> float:
+	return _d("CALL_ECUMENICAL_COUNCIL_COST", 0.5) * _yearly_income(tag) * powers_cost(tag)
+
+
+func why_not_council(tag: String) -> String:
+	if tag != papal_tag:
+		return "?"
+	if economy.money(tag) < council_cost(tag):
+		return Loc.clean(Loc.f("CURIA_CALL_ECUMENICAL_COUNCIL_NOT_ENOUGH_MONEY", {"COST": str(roundi(council_cost(tag))),
+				"AVAILABLE": str(roundi(economy.money(tag)))}, "Precisamos de %d ducados." % roundi(council_cost(tag))))
+	return ""
+
+
+func call_council(tag: String) -> bool:
+	if why_not_council(tag) != "":
+		return false
+	var c := council_cost(tag)
+	economy.treasury[tag] = economy.money(tag) - c
+	curia_treasury += c * _d("CALL_ECUMENICAL_COUNCIL_TREASURY_CONTRIBUTION", 0.25)
+	invested[tag] = float(invested.get(tag, 0.0)) + _d("INVEST_PAPAL_INFLUENCE", 10.0)
+	changed.emit()
+	return true
+
+
+func appoint_cost(tag: String) -> float:
+	return maxf(_d("APPOINT_CARDINAL_MINIMUM_COST", 25.0), _d("APPOINT_CARDINAL_MINIMUM_COST", 25.0)
+			+ _d("APPOINT_CARDINAL_TOTAL_FACTOR", 2) * cardinals.size() + _d("APPOINT_CARDINAL_COUNTRY_FACTOR", 20) * cardinals_of(tag)) \
+			* powers_cost(tag)
+
+
+func _appoint_pid(tag: String) -> int:
+	for p in map.provinces_of(tag):
+		if not cardinals.has(int(p["id"])) and _eligible(p):
+			return int(p["id"])
+	return -1
+
+
+func why_not_appoint(tag: String) -> String:
+	if tag != papal_tag:
+		return "?"
+	if cardinals.size() >= int(_d("MAX_CARDINALS", 49)) or cardinals_of(tag) >= int(_d("MAX_CARDINALS_PER_COUNTRY", 7)) \
+			or _appoint_pid(tag) < 0:
+		return Loc.s("Sem vaga para outro cardeal.", "No room for another cardinal.")
+	# APROXIMAÇÃO: APPOINT_CARDINAL_COOLDOWN (4) em anos
+	if clock.year - int(appointed_at.get(tag, -100)) < int(_d("APPOINT_CARDINAL_COOLDOWN", 4)):
+		return Loc.s("Espere alguns anos.", "Wait a few years.")
+	if economy.money(tag) < appoint_cost(tag):
+		return Loc.s("Precisa de %d ducados.", "Needs %d ducats.") % roundi(appoint_cost(tag))
+	return ""
+
+
+func appoint_cardinal(tag: String) -> bool:
+	if why_not_appoint(tag) != "":
+		return false
+	economy.treasury[tag] = economy.money(tag) - appoint_cost(tag)
+	cardinals[_appoint_pid(tag)] = clock.year
+	appointed_at[tag] = clock.year
+	if effects:
+		effects.run([["add_corruption", str(_d("APPOINT_CARDINAL_CORRUPTION", 0.5))]], tag)
+	changed.emit()
+	return true
+
+
+const HERESY_COST := 500.0          # wiki Papacy (Investigate Heresy; o valor não está no defines)
+
+
+func why_not_heresy(tag: String) -> String:
+	if tag != papal_tag or tag != controller:
+		return Loc.clean(Loc.t("CURIA_TREASURY_NOT_CURIA_CONTROLLER", "Só o controlador da cúria usa o tesouro."))
+	if curia_treasury < HERESY_COST * powers_cost(tag):
+		return Loc.s("O tesouro da cúria precisa de %d ducados.", "The Curia treasury needs %d ducats.") % roundi(HERESY_COST * powers_cost(tag))
+	return ""
+
+
+func investigate_heresy(tag: String) -> bool:
+	if why_not_heresy(tag) != "":
+		return false
+	curia_treasury -= HERESY_COST * powers_cost(tag)
+	reform_desire = maxf(0.0, reform_desire - 0.05)
+	heresy_mult *= 1.5
+	changed.emit()
+	return true
+
+
+# ------------------------------------------------------------------ bulas de ouro
+func bulls() -> Dictionary:
+	return _bulls
+
+
+func bull_cost(tag: String) -> float:
+	return _d("PICK_GOLDEN_BULL_COST", 400) * powers_cost(tag)
+
+
+func why_not_bull(tag: String, id: String) -> String:
+	if tag != controller:
+		return Loc.clean(Loc.t("CURIA_TREASURY_NOT_CURIA_CONTROLLER", "Só o controlador da cúria usa o tesouro."))
+	if active_bull != "":
+		return Loc.s("Já há uma bula em vigor até o papa morrer.", "A bull is already in force until the Pope dies.")
+	if not _bulls.has(id) or cbs.check(_bulls[id]["trigger"], tag, "") != true:
+		return Loc.s("As condições não valem.", "The conditions are not met.")
+	if curia_treasury < bull_cost(tag):
+		return Loc.s("O tesouro da cúria precisa de %d ducados.", "The Curia treasury needs %d ducats.") % roundi(bull_cost(tag))
+	return ""
+
+
+func pick_bull(tag: String, id: String) -> bool:
+	if why_not_bull(tag, id) != "":
+		return false
+	curia_treasury -= bull_cost(tag)
+	active_bull = id
+	_invalidate_all()
+	if effects and effects.events:
+		effects.events.on_action("on_golden_bull_enacted", tag)
+	if power.player != "" and is_catholic(power.player):
+		notice.emit(Loc.clean(Loc.f("GOLDEN_BULL_PICKED_LOG", {"BULL": Loc.t(id, id)}, "Bula escolhida: %s" % id)))
+	changed.emit()
+	return true
+
+
+func crusades_allowed() -> bool:
+	var age := cbs._current_age()
+	if age != "age_of_absolutism" and age != "age_of_revolutions":
+		return true
+	return active_bull != "" and "crusades_after_age_limit" in _bulls[active_bull]["mechanics"]
+
+
+# ------------------------------------------------------------------ excomunhão e cruzada
+func is_excommunicated(tag: String) -> bool:
+	return excommunicated.has(tag)
+
+
+func why_not_excommunicate(actor: String, target: String) -> String:
+	if actor != controller:
+		return Loc.s("Só o controlador da cúria.", "Only the Curia controller.")
+	if actor == target or not is_catholic(target):
+		return "?"
+	if excommunicated.has(target):
+		return Loc.s("Já está excomungado.", "Already excommunicated.")
+	if defender and defender.is_defender(target):
+		return Loc.s("Não se excomunga o Defensor da Fé.", "The Defender of the Faith cannot be excommunicated.")
+	if influence_of(target) >= _d("MIN_PAPAL_INFLUENCE_TO_PREVENT_EXCOMMUNICATION", 50.0):
+		return Loc.s("Tem influência papal demais.", "Has too much papal influence.")
+	if diplo and map.owns_any(papal_tag) and target != papal_tag and diplo.opinion(papal_tag, target) >= 0.0:
+		return Loc.s("O Estado Papal não tem opinião negativa dele.", "The Papal State does not dislike them.")
+	var left := int(excom_at.get(actor, -1000)) + int(Eu4Data.define("NDiplomacy", "EXCOMMUNICATE_ACTION_MONTHS", 36)) \
+			- (clock.year * 12 + clock.month)
+	if left > 0:
+		return Loc.s("Espere %d meses.", "Wait %d months.") % left
+	return ""
+
+
+func excommunicate(actor: String, target: String) -> bool:
+	if why_not_excommunicate(actor, target) != "":
+		return false
+	excommunicated[target] = true
+	excom_at[actor] = clock.year * 12 + clock.month
+	if diplo:
+		diplo._add_timed(target, actor, "excommunicated_us")
+	_invalidate_all()
+	changed.emit()
+	return true
+
+
+func lift_excommunication(actor: String, target: String) -> bool:
+	if actor != controller or not excommunicated.has(target):
+		return false
+	excommunicated.erase(target)
+	if diplo:
+		diplo._add_timed(target, actor, "lifted_excommunication")
+	_invalidate_all()
+	changed.emit()
+	return true
+
+
+func why_not_crusade(actor: String, target: String) -> String:
+	if actor != controller:
+		return Loc.s("Só o controlador da cúria.", "Only the Curia controller.")
+	if crusade_target != "":
+		return Loc.s("Já há uma cruzada.", "A crusade is already called.")
+	if not crusades_allowed():
+		return Loc.clean(Loc.t("CRUSADES_ENDED", "As cruzadas acabaram."))
+	var tr := religion.state_religion(target)
+	if map.religions.get(tr, {}).get("group", "") == map.religions.get(rid, {}).get("group", "?"):
+		return Loc.clean(Loc.t("CRUSADE_SAME_RELIGION", "Não contra cristãos."))
+	var near := false
+	if cbs:
+		for n in cbs._neighbors(target):
+			if is_catholic(n):
+				near = true
+				break
+	if not near:
+		return Loc.clean(Loc.t("CRUSADE_TOO_DISTANT", "Longe demais."))
+	return ""
+
+
+func call_crusade(actor: String, target: String) -> bool:
+	if why_not_crusade(actor, target) != "":
+		return false
+	crusade_target = target
+	crusade_until = clock.year + int(Eu4Data.define("NDiplomacy", "CRUSADE_TIMEOUT_YEARS", 30))
+	if power.player != "":
+		notice.emit(Loc.clean(Loc.f("CRUSADEONUS_LOG" if target == power.player else "CRUSADEONOTHER_LOG",
+				{"ACTOR": map.country_name(actor), "RECIPIENT": map.country_name(target)}, "Cruzada contra %s." % map.country_name(target))))
+	_invalidate_all()
+	changed.emit()
+	return true
+
 
 
 func effect(tag: String, key: String) -> float:
@@ -220,6 +585,8 @@ func elect() -> void:
 	var old := controller
 	controller = win
 	invested.clear()
+	active_bull = ""                   # a bula vale até o papa morrer
+	_invalidate_all()
 	for t in [old, win]:
 		if t != "":
 			power.invalidate(t)
@@ -367,6 +734,16 @@ func _on_month() -> void:
 	if not enabled():
 		return
 	_check_cardinals()
+	if crusade_target != "" and (clock.year >= crusade_until or not map.owns_any(crusade_target)):
+		crusade_target = ""
+		_invalidate_all()
+	for t in excommunicated.keys():
+		if not map.owns_any(t) or not is_catholic(t):
+			excommunicated.erase(t)
+	if economy:
+		for t in map.countries:
+			if is_catholic(t) and map.owns_any(t):
+				curia_treasury += tithe(t)
 	if controller != "" and (not map.owns_any(controller) or not is_catholic(controller)):
 		power.invalidate(controller)
 		controller = ""
@@ -385,7 +762,7 @@ func _on_month() -> void:
 func _on_year() -> void:
 	if not enabled():
 		return
-	reform_desire += _d("REFORM_DESIRE_PER_YEAR", 0.002)
+	reform_desire = minf(1.0, reform_desire + _d("REFORM_DESIRE_PER_YEAR", 0.002) * heresy_mult)
 	_new_cardinal()
 	changed.emit()
 
@@ -407,6 +784,18 @@ func _ai(tag: String) -> void:
 			best = id
 	if best != "":
 		act(tag, best)
+	# controlador da IA: escolhe a bula de maior ai_will_do que pode pagar
+	if tag == controller and active_bull == "":
+		var bb := ""
+		var bwb := -1.0
+		for id in _bulls:
+			if why_not_bull(tag, id) == "":
+				var w2 := _ai_weight(tag, [["ai_will_do", _bulls[id]["ai"]]])
+				if w2 > bwb:
+					bwb = w2
+					bb = id
+		if bb != "":
+			pick_bull(tag, bb)
 
 
 func _ai_weight(tag: String, block: Array) -> float:
